@@ -1,0 +1,218 @@
+namespace spur.ui.nav
+  -- Pure-Spur cross-platform mobile/desktop navigation stack and multi-tab
+  -- navigator with system Back dispatch (Android Back / iOS edge swipe).
+
+  record NavStack
+    entries: List<String>
+  end
+
+  record TabEntry
+    name: String
+    stack: NavStack
+  end
+
+  record TabNav
+    tabs: List<TabEntry>
+    activeIndex: Int
+    homeIndex: Int
+  end
+
+  choice BackAction
+    ClosedOverlay
+    PoppedStack
+    SwitchedToHomeTab
+    Unhandled
+  end
+
+  record BackResult
+    nav: TabNav
+    action: BackAction
+  end
+
+  private function normalizeRoot(rootPath: String) returns String
+  do
+    if stringLength(rootPath) == 0
+      return "/"
+    end
+    return rootPath
+  end
+
+  function navStackNew(rootPath: String) returns NavStack effects [alloc]
+  do
+    var entries: List<String> = listNew()
+    listPush(edit entries, normalizeRoot(rootPath))
+    return NavStack(entries: entries)
+  end
+
+  function navCurrent(stack: NavStack) returns String
+  do
+    let n = listLength(stack.entries)
+    if n <= 0
+      return "/"
+    end
+    return listGet(stack.entries, n - 1)
+  end
+
+  function navDepth(stack: NavStack) returns Int
+  do
+    return listLength(stack.entries)
+  end
+
+  function navCanPop(stack: NavStack) returns Bool
+  do
+    return listLength(stack.entries) > 1
+  end
+
+  function navPush(stack: NavStack, path: String) returns NavStack effects [alloc]
+  do
+    var next = listClone(stack.entries)
+    listPush(edit next, path)
+    return NavStack(entries: next)
+  end
+
+  function navReplace(stack: NavStack, path: String) returns NavStack effects [alloc]
+  do
+    var next = listClone(stack.entries)
+    let n = listLength(next)
+    if n <= 0
+      listPush(edit next, path)
+    else
+      let _ = listSet(edit next, n - 1, path)
+    end
+    return NavStack(entries: next)
+  end
+
+  function navPop(stack: NavStack) returns Result<NavStack, String> effects [alloc]
+  do
+    let n = listLength(stack.entries)
+    if n <= 1
+      return Err("cannot pop root navigation entry")
+    end
+    var next: List<String> = listNew()
+    for i in 0..n - 1
+      listPush(edit next, listGet(stack.entries, i))
+    end
+    return Ok(NavStack(entries: next))
+  end
+
+  function navPopToRoot(stack: NavStack) returns NavStack effects [alloc]
+  do
+    if listLength(stack.entries) <= 0
+      return navStackNew("/")
+    end
+    return navStackNew(listGet(stack.entries, 0))
+  end
+
+  function navReset(rootPath: String) returns NavStack effects [alloc]
+  do
+    return navStackNew(rootPath)
+  end
+
+  private function cloneTabEntry(entry: TabEntry) returns TabEntry effects [alloc]
+  do
+    return TabEntry(name: entry.name, stack: NavStack(entries: listClone(entry.stack.entries)))
+  end
+
+  private function cloneTabs(tabs: List<TabEntry>) returns List<TabEntry> effects [alloc]
+  do
+    var out: List<TabEntry> = listNew()
+    for i in 0..listLength(tabs)
+      listPush(edit out, cloneTabEntry(listGet(tabs, i)))
+    end
+    return out
+  end
+
+  private function cloneTabNav(nav: TabNav) returns TabNav effects [alloc]
+  do
+    return TabNav(tabs: cloneTabs(nav.tabs), activeIndex: nav.activeIndex, homeIndex: nav.homeIndex)
+  end
+
+  function tabNavNew(homeName: String, homeRootPath: String) returns TabNav effects [alloc]
+  do
+    var tabs: List<TabEntry> = listNew()
+    listPush(edit tabs, TabEntry(name: homeName, stack: navStackNew(homeRootPath)))
+    return TabNav(tabs: tabs, activeIndex: 0, homeIndex: 0)
+  end
+
+  function tabNavAdd(nav: TabNav, name: String, rootPath: String) returns TabNav effects [alloc]
+  do
+    var nextTabs = cloneTabs(nav.tabs)
+    listPush(edit nextTabs, TabEntry(name: name, stack: navStackNew(rootPath)))
+    return TabNav(tabs: nextTabs, activeIndex: nav.activeIndex, homeIndex: nav.homeIndex)
+  end
+
+  function tabNavSwitch(nav: TabNav, index: Int) returns TabNav effects [alloc]
+  do
+    let count = listLength(nav.tabs)
+    if index < 0 or index >= count
+      return cloneTabNav(nav)
+    end
+    var nextTabs = cloneTabs(nav.tabs)
+    if index == nav.activeIndex
+      let cur = listGet(nextTabs, index)
+      let popped = TabEntry(name: cur.name, stack: navPopToRoot(cur.stack))
+      let _ = listSet(edit nextTabs, index, popped)
+    end
+    return TabNav(tabs: nextTabs, activeIndex: index, homeIndex: nav.homeIndex)
+  end
+
+  function tabNavPush(nav: TabNav, path: String) returns TabNav effects [alloc]
+  do
+    let count = listLength(nav.tabs)
+    if nav.activeIndex < 0 or nav.activeIndex >= count
+      return cloneTabNav(nav)
+    end
+    var nextTabs = cloneTabs(nav.tabs)
+    let cur = listGet(nextTabs, nav.activeIndex)
+    let updated = TabEntry(name: cur.name, stack: navPush(cur.stack, path))
+    let _ = listSet(edit nextTabs, nav.activeIndex, updated)
+    return TabNav(tabs: nextTabs, activeIndex: nav.activeIndex, homeIndex: nav.homeIndex)
+  end
+
+  function tabNavPop(nav: TabNav) returns Result<TabNav, String> effects [alloc]
+  do
+    let count = listLength(nav.tabs)
+    if nav.activeIndex < 0 or nav.activeIndex >= count
+      return Err("no active tab")
+    end
+    let cur = listGet(nav.tabs, nav.activeIndex)
+    let nextStack = try navPop(cur.stack)
+    var nextTabs = cloneTabs(nav.tabs)
+    let _ = listSet(edit nextTabs, nav.activeIndex, TabEntry(name: cur.name, stack: nextStack))
+    return Ok(TabNav(tabs: nextTabs, activeIndex: nav.activeIndex, homeIndex: nav.homeIndex))
+  end
+
+  function tabNavCurrentPath(nav: TabNav) returns String
+  do
+    if nav.activeIndex < 0 or nav.activeIndex >= listLength(nav.tabs)
+      return "/"
+    end
+    return navCurrent(listGet(nav.tabs, nav.activeIndex).stack)
+  end
+
+  function tabNavActiveName(nav: TabNav) returns String
+  do
+    if nav.activeIndex < 0 or nav.activeIndex >= listLength(nav.tabs)
+      return ""
+    end
+    return listGet(nav.tabs, nav.activeIndex).name
+  end
+
+  function handleBack(nav: TabNav, hasOpenOverlay: Bool) returns BackResult effects [alloc]
+  do
+    if hasOpenOverlay
+      return BackResult(nav: cloneTabNav(nav), action: BackAction::ClosedOverlay)
+    end
+    match tabNavPop(nav)
+      case Ok(popped)
+        return BackResult(nav: popped, action: BackAction::PoppedStack)
+      case Err(_)
+    end
+    let count = listLength(nav.tabs)
+    if nav.activeIndex != nav.homeIndex and nav.homeIndex >= 0 and nav.homeIndex < count
+      let switched = tabNavSwitch(nav, nav.homeIndex)
+      return BackResult(nav: switched, action: BackAction::SwitchedToHomeTab)
+    end
+    return BackResult(nav: cloneTabNav(nav), action: BackAction::Unhandled)
+  end
+end

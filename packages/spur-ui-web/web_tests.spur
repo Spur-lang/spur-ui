@@ -397,4 +397,17 @@ namespace packages.spur_ui_web.tests
         assert(contains(error.message, "unsupported extension"))
     end
   end
+
+  test "packages.spur_ui_web renderIndexHtmlWithPrerender embeds SSR HTML with data-spur-ssr=1" effects [alloc]
+  do
+    let config = defaultWebAppConfig("SSR App")
+    let inner = "<div class=\"spur-col\"><h1 class=\"spur-heading spur-h1\">Hello SSR</h1></div>"
+    let ssrHtml = renderIndexHtmlWithPrerender(config, inner)
+    assert(contains(ssrHtml, "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">" + inner + "</div>"))
+    assert(contains(ssrHtml, "mountSpurApp({"))
+    let plainHtml = renderIndexHtmlWithPrerender(config, "")
+    assertEq(plainHtml, renderIndexHtml(config))
+    assert(contains(plainHtml, "<div id=\"app\" class=\"spur-root\"></div>"))
+    assert(not contains(plainHtml, "data-spur-ssr"))
+  end
 end

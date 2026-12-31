@@ -1,0 +1,285 @@
+namespace spur.ui.style_compose_tests
+  use spur::ui
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  private function encodeNodeSx(rs: ResponsiveStyle) returns String effects [alloc]
+  do
+    var t = uiTreeNew()
+    let b = box(edit t, defaultStyle())
+    let _ = setCustomStyle(edit t, b, rs)
+    return encodeFrame(frameNew("sx-test", t, b))
+  end
+
+  test "mergePatch preserves base fields and overrides explicitly set fields" effects [alloc]
+  do
+    var base = sxEmpty()
+    base = sxBg(base, colorHex("#112233"))
+    base = sxFg(base, colorToken("fg"))
+    base = sxBorder(base, 2, UiBorderStyle::Solid, colorToken("border"))
+    base = sxShadow(base, UiShadow::Md)
+    base = sxOpacity(base, 90)
+    base = sxRadiusPx(base, 12)
+    base = sxSize(base, lenPct(100), lenPx(200))
+    base = sxPadXY(base, lenPx(16), lenPx(12))
+    base = sxGapPx(base, 8)
+    base = sxDisplay(base, UiDisplay::FlexCol)
+    base = sxFontPx(base, 14)
+    base = sxCursor(base, UiCursor::Pointer)
+    base = sxTransition(base, UiTransition::Fast)
+    base = sxItalic(base)
+
+    var over = sxEmpty()
+    over = sxBg(over, colorHex("#445566"))
+    over = sxShadow(over, UiShadow::Xl)
+    over = sxHeight(over, lenPx(320))
+    over = sxDisplay(over, UiDisplay::Grid)
+    over = sxCols(over, 3)
+    over = sxUppercase(over)
+    over = sxContainer(over)
+
+    let merged = mergePatch(base, over)
+    let wire = encodeNodeSx(rsOf(merged))
+    assert(parseJsonOk(wire))
+
+    assert(stdlib::text::contains(wire, "\"bg\":\"#445566\""))
+    assert(stdlib::text::contains(wire, "\"fg\":\"var(--spur-fg)\""))
+    assert(stdlib::text::contains(wire, "\"borderColor\":\"var(--spur-border)\""))
+    assert(stdlib::text::contains(wire, "\"borderW\":2"))
+    assert(stdlib::text::contains(wire, "\"borderStyle\":\"solid\""))
+    assert(stdlib::text::contains(wire, "\"shadow\":\"xl\""))
+    assert(stdlib::text::contains(wire, "\"opacity\":90"))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":12"))
+    assert(stdlib::text::contains(wire, "\"w\":\"100%\",\"h\":\"320px\""))
+    assert(stdlib::text::contains(wire, "\"padX\":\"16px\",\"padY\":\"12px\""))
+    assert(stdlib::text::contains(wire, "\"gapPx\":8"))
+    assert(stdlib::text::contains(wire, "\"display\":\"grid\",\"cols\":3"))
+    assert(stdlib::text::contains(wire, "\"fontPx\":14"))
+    assert(stdlib::text::contains(wire, "\"italic\":true"))
+    assert(stdlib::text::contains(wire, "\"uppercase\":true"))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"pointer\""))
+    assert(stdlib::text::contains(wire, "\"transition\":\"fast\""))
+    assert(stdlib::text::contains(wire, "\"container\":true"))
+
+    var hostile = sxEmpty()
+    hostile.bg = UiColor::Hex(value: "red;color:blue")
+    let safeMerged = mergePatch(base, hostile)
+    let safeWire = encodeNodeSx(rsOf(safeMerged))
+    assert(stdlib::text::contains(safeWire, "\"bg\":\"#112233\""))
+  end
+
+  test "mergePatch overrides base values with explicit zeros and none sentinels" effects [alloc]
+  do
+    var base = sxEmpty()
+    base = sxBorder(base, 4, UiBorderStyle::Dashed, colorHex("#ffffff"))
+    base = sxShadow(base, UiShadow::Lg)
+    base = sxOpacity(base, 85)
+    base = sxBlur(base, 8)
+    base = sxBackdropBlur(base, 12)
+    base = sxRadiusPx(base, 24)
+    base = sxWidth(base, lenPx(400))
+    base = sxGapPx(base, 16)
+    base = sxZ(base, 50)
+    base = sxShrink(base, 1)
+    base = sxTrack(base, 10)
+    base = sxTransition(base, UiTransition::Spring)
+    base = sxTranslate(base, 12, -8)
+    base = sxRotate(base, 45)
+
+    var over = sxEmpty()
+    over = sxBorder(over, 0, UiBorderStyle::NoBorder, UiColor::Unset)
+    over = sxShadow(over, UiShadow::NoShadow)
+    over = sxOpacity(over, 0)
+    over = sxBlur(over, 0)
+    over = sxBackdropBlur(over, 0)
+    over = sxRadiusPx(over, 0)
+    over = sxWidth(over, lenPx(0))
+    over = sxGapPx(over, 0)
+    over = sxZ(over, 0)
+    over = sxShrink(over, 0)
+    over = sxTrack(over, 0)
+    over = sxTransition(over, UiTransition::NoTransition)
+    over = sxTranslate(over, 0, 0)
+    over = sxRotate(over, 0)
+
+    let merged = mergePatch(base, over)
+    let wire = encodeNodeSx(rsOf(merged))
+    assert(parseJsonOk(wire))
+
+    assert(stdlib::text::contains(wire, "\"borderColor\":\"#ffffff\""))
+    assert(stdlib::text::contains(wire, "\"borderW\":0"))
+    assert(stdlib::text::contains(wire, "\"borderStyle\":\"none\""))
+    assert(stdlib::text::contains(wire, "\"shadow\":\"none\""))
+    assert(stdlib::text::contains(wire, "\"opacity\":0"))
+    assert(stdlib::text::contains(wire, "\"blur\":0"))
+    assert(stdlib::text::contains(wire, "\"backdropBlur\":0"))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":0"))
+    assert(stdlib::text::contains(wire, "\"w\":\"0px\""))
+    assert(stdlib::text::contains(wire, "\"gapPx\":0"))
+    assert(stdlib::text::contains(wire, "\"z\":0"))
+    assert(stdlib::text::contains(wire, "\"shrink\":0"))
+    assert(stdlib::text::contains(wire, "\"track\":0"))
+    assert(stdlib::text::contains(wire, "\"transition\":\"none\""))
+    assert(stdlib::text::contains(wire, "\"tx\":0,\"ty\":0,\"rot\":0"))
+  end
+
+  test "composePatches folds left to right from empty patch" effects [alloc]
+  do
+    var noneList: List<StylePatch> = listNew()
+    assertEq(isPatchEmpty(composePatches(noneList)), true)
+
+    var layers: List<StylePatch> = listNew()
+    listPush(edit layers, sxRadiusPx(sxBg(sxEmpty(), colorHex("#111111")), 8))
+    listPush(edit layers, sxFg(sxBg(sxEmpty(), colorHex("#222222")), colorHex("#eeeeee")))
+    listPush(edit layers, sxOpacity(sxRadiusPx(sxEmpty(), 0), 75))
+
+    let composed = composePatches(layers)
+    let wire = encodeNodeSx(rsOf(composed))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"bg\":\"#222222\""))
+    assert(stdlib::text::contains(wire, "\"fg\":\"#eeeeee\""))
+    assert(stdlib::text::contains(wire, "\"opacity\":75"))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":0"))
+  end
+
+  test "mergeStyle merges slots independently and appends custom rules without aliasing" effects [alloc]
+  do
+    var a = rsOf(sxBg(sxRadiusPx(sxEmpty(), 12), colorHex("#101010")))
+    a = rsHover(a, sxShadow(sxEmpty(), UiShadow::Md))
+    a = rsMd(a, sxCols(sxEmpty(), 2))
+    a = rsMinWidth(a, 500, sxGapPx(sxEmpty(), 12))
+
+    var b = rsOf(sxFg(sxEmpty(), colorHex("#fafafa")))
+    b = rsHover(b, sxScale(sxEmpty(), 102))
+    b = rsFocus(b, sxBorder(sxEmpty(), 2, UiBorderStyle::Solid, colorToken("focus")))
+    b = rsLg(b, sxCols(sxEmpty(), 4))
+    b = rsPrefersDark(b, sxBg(sxEmpty(), colorHex("#050505")))
+
+    let merged = mergeStyle(a, b)
+    assertEq(listLength(a.rules), 1)
+    assertEq(listLength(b.rules), 1)
+    assertEq(listLength(merged.rules), 2)
+
+    let wire = encodeNodeSx(merged)
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"base\":{\"bg\":\"#101010\",\"fg\":\"#fafafa\",\"radiusPx\":12}"))
+    assert(stdlib::text::contains(wire, "\"hover\":{\"shadow\":\"md\",\"scale\":102}"))
+    assert(stdlib::text::contains(wire, "\"focus\":{\"borderColor\":\"var(--spur-focus)\",\"borderW\":2,\"borderStyle\":\"solid\"}"))
+    assert(stdlib::text::contains(wire, "\"md\":{\"cols\":2}"))
+    assert(stdlib::text::contains(wire, "\"lg\":{\"cols\":4}"))
+    assert(stdlib::text::contains(wire, "\"rules\":[{\"q\":{\"k\":\"min_w\",\"px\":500},\"p\":{\"gapPx\":12}},{\"q\":{\"k\":\"dark\"},\"p\":{\"bg\":\"#050505\"}}]"))
+  end
+
+  test "composeStyles performs 3-layer mixin composition" effects [alloc]
+  do
+    var emptyStyles: List<ResponsiveStyle> = listNew()
+    assertEq(isResponsiveEmpty(composeStyles(emptyStyles)), true)
+
+    let surface = rsOf(sxContainer(sxRadiusPx(sxBg(sxEmpty(), colorToken("surface")), 16)))
+
+    var interactive = rsOf(sxTransition(sxCursor(sxEmpty(), UiCursor::Pointer), UiTransition::Fast))
+    interactive = rsHover(interactive, sxShadow(sxEmpty(), UiShadow::Lg))
+    interactive = rsActive(interactive, sxScale(sxEmpty(), 98))
+
+    var responsive = rsMd(rsOf(sxPadXY(sxEmpty(), lenPx(12), lenPx(8))), sxPadXY(sxEmpty(), lenPx(24), lenPx(16)))
+    responsive = rsContainerMin(responsive, 420, sxCols(sxDisplay(sxEmpty(), UiDisplay::Grid), 2))
+    responsive = rsReducedMotion(responsive, sxTransition(sxEmpty(), UiTransition::NoTransition))
+
+    var layers: List<ResponsiveStyle> = listNew()
+    listPush(edit layers, surface)
+    listPush(edit layers, interactive)
+    listPush(edit layers, responsive)
+
+    let composed = composeStyles(layers)
+    let wire = encodeNodeSx(composed)
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"bg\":\"var(--spur-surface)\""))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":16"))
+    assert(stdlib::text::contains(wire, "\"padX\":\"12px\",\"padY\":\"8px\""))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"pointer\",\"transition\":\"fast\""))
+    assert(stdlib::text::contains(wire, "\"container\":true"))
+    assert(stdlib::text::contains(wire, "\"hover\":{\"shadow\":\"lg\"}"))
+    assert(stdlib::text::contains(wire, "\"active\":{\"scale\":98}"))
+    assert(stdlib::text::contains(wire, "\"md\":{\"padX\":\"24px\",\"padY\":\"16px\"}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"cq_min\",\"px\":420},\"p\":{\"display\":\"grid\",\"cols\":2}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"reduced_motion\"},\"p\":{\"transition\":\"none\"}}"))
+  end
+
+  test "all 13 MediaQuery variants and sxContainer encode exact wire JSON" effects [alloc]
+  do
+    var rs = rsOf(sxContainer(sxEmpty()))
+    rs = rsMinWidth(rs, 640, sxCols(sxEmpty(), 2))
+    rs = rsMaxWidth(rs, 480, sxDisplay(sxEmpty(), UiDisplay::FlexCol))
+    rs = rsWidthBetween(rs, 640, 1024, sxGapPx(sxEmpty(), 12))
+    rs = rsContainerMin(rs, 360, sxCols(sxEmpty(), 2))
+    rs = rsContainerMax(rs, 359, sxCols(sxEmpty(), 1))
+    rs = rsTouch(rs, sxPadXY(sxEmpty(), lenPx(16), lenPx(14)))
+    rs = rsMouse(rs, sxCursor(sxEmpty(), UiCursor::Pointer))
+    rs = rsPortrait(rs, sxAspect(sxEmpty(), UiAspect::Square))
+    rs = rsLandscape(rs, sxAspect(sxEmpty(), UiAspect::Wide))
+    rs = rsPrefersDark(rs, sxBg(sxEmpty(), colorHex("#09090b")))
+    rs = rsPrefersLight(rs, sxBg(sxEmpty(), colorHex("#ffffff")))
+    rs = rsReducedMotion(rs, sxTransition(sxEmpty(), UiTransition::NoTransition))
+    rs = rsHighContrast(rs, sxBorder(sxEmpty(), 2, UiBorderStyle::Solid, colorHex("#000000")))
+
+    assertEq(listLength(rs.rules), 13)
+    let wire = encodeNodeSx(rs)
+    assert(parseJsonOk(wire))
+
+    assert(stdlib::text::contains(wire, "\"base\":{\"container\":true}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"min_w\",\"px\":640},\"p\":{\"cols\":2}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"max_w\",\"px\":480},\"p\":{\"display\":\"flex-col\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"between_w\",\"min\":640,\"max\":1024},\"p\":{\"gapPx\":12}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"cq_min\",\"px\":360},\"p\":{\"cols\":2}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"cq_max\",\"px\":359},\"p\":{\"cols\":1}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"touch\"},\"p\":{\"padX\":\"16px\",\"padY\":\"14px\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"mouse\"},\"p\":{\"cursor\":\"pointer\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"portrait\"},\"p\":{\"aspect\":\"1/1\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"landscape\"},\"p\":{\"aspect\":\"16/9\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"dark\"},\"p\":{\"bg\":\"#09090b\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"light\"},\"p\":{\"bg\":\"#ffffff\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"reduced_motion\"},\"p\":{\"transition\":\"none\"}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"high_contrast\"},\"p\":{\"borderColor\":\"#000000\",\"borderW\":2,\"borderStyle\":\"solid\"}}"))
+  end
+
+  test "MediaQuery clamps out-of-range pixel values and omits empty rules" effects [alloc]
+  do
+    var clamped = rsEmpty()
+    clamped = rsMinWidth(clamped, -50, sxCols(sxEmpty(), 1))
+    clamped = rsMaxWidth(clamped, 99999, sxCols(sxEmpty(), 4))
+    clamped = rsWidthBetween(clamped, 0, 25000, sxGapPx(sxEmpty(), 8))
+    clamped = rsWhen(clamped, MediaQuery::ContainerMin(px: -10), sxOpacity(sxEmpty(), 95))
+    clamped = rsWhen(clamped, MediaQuery::ContainerMax(px: 50000), sxOpacity(sxEmpty(), 80))
+    clamped = rsTouch(clamped, sxEmpty())
+
+    assertEq(isResponsiveEmpty(clamped), false)
+    let wire = encodeNodeSx(clamped)
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"min_w\",\"px\":1},\"p\":{\"cols\":1}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"max_w\",\"px\":10000},\"p\":{\"cols\":4}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"between_w\",\"min\":1,\"max\":10000},\"p\":{\"gapPx\":8}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"cq_min\",\"px\":1},\"p\":{\"opacity\":95}}"))
+    assert(stdlib::text::contains(wire, "{\"q\":{\"k\":\"cq_max\",\"px\":10000},\"p\":{\"opacity\":80}}"))
+    assertEq(stdlib::text::contains(wire, "\"touch\""), false)
+
+    var onlyEmptyRules = rsEmpty()
+    onlyEmptyRules = rsMinWidth(onlyEmptyRules, 600, sxEmpty())
+    var hostilePatch = sxEmpty()
+    hostilePatch.bg = UiColor::Token(name: "bad);evil")
+    onlyEmptyRules = rsPrefersDark(onlyEmptyRules, hostilePatch)
+    assertEq(isResponsiveEmpty(onlyEmptyRules), true)
+    let emptyWire = encodeNodeSx(onlyEmptyRules)
+    assert(parseJsonOk(emptyWire))
+    assertEq(stdlib::text::contains(emptyWire, "\"sx\""), false)
+    assertEq(stdlib::text::contains(emptyWire, "\"rules\""), false)
+  end
+end

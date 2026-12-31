@@ -18,6 +18,10 @@ export function tagFor(node, parentK) {
     case "textarea": case "select": case "option": case "dialog": return normalizeKind(node.k);
     case "divider": return "hr";
     case "svg": return "svg";
+    case "span": return "span";
+    case "strong": return "strong";
+    case "em": return "em";
+    case "inline_code": return "code";
     default: return "div";
   }
 }

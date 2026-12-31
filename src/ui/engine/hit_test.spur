@@ -1,0 +1,100 @@
+namespace spur.ui.engine
+  use spur::ui
+
+  function rectContains(r: LayoutRect, x: Int, y: Int) returns Bool
+  do
+    return r.width > 0 and r.height > 0 and x >= r.x and x < r.x + r.width and y >= r.y and y < r.y + r.height
+  end
+
+  private function isInteractiveControl(node: UiNodeRec) returns Bool
+  do
+    if node.disabled
+      return false
+    end
+    let kindInteractive = match node.kind
+      case NodeKind::Button
+        true
+      case NodeKind::Link
+        true
+      case NodeKind::Input
+        true
+      case NodeKind::Textarea
+        true
+      case NodeKind::Toggle
+        true
+      case NodeKind::Select
+        true
+      else
+        false
+    end
+    return kindInteractive or stringLength(node.id) > 0
+  end
+
+  private function resolveInteractiveTarget(tree: UiTree, startId: Int) returns Option<Int>
+  do
+    var cur = startId
+    var guard = nodeCount(tree)
+    while cur >= 0 and guard > 0
+      if not isNodeId(tree, cur)
+        return None
+      end
+      let node = listGet(tree.nodes, cur)
+      if node.disabled
+        return None
+      end
+      if isInteractiveControl(node)
+        return Some(cur)
+      end
+      cur = node.parent
+      guard = guard - 1
+    end
+    return None
+  end
+
+  function hitTest(tree: UiTree, layout: LayoutTree, x: Int, y: Int) returns Option<Int>
+  do
+    var found = false
+    var bestZ = 0
+    var bestId = -1
+    for i in 0..listLength(layout.boxes)
+      let b = listGet(layout.boxes, i)
+      if b.visible and isNodeId(tree, b.nodeId) and rectContains(b.rect, x, y) and rectContains(b.clip, x, y)
+        if not found or b.zIndex >= bestZ
+          found = true
+          bestZ = b.zIndex
+          bestId = b.nodeId
+        end
+      end
+    end
+    if found
+      return Some(bestId)
+    end
+    return None
+  end
+
+  function hitTestInteractive(tree: UiTree, layout: LayoutTree, x: Int, y: Int) returns Option<Int>
+  do
+    var found = false
+    var bestZ = 0
+    var bestId = -1
+    for i in 0..listLength(layout.boxes)
+      let b = listGet(layout.boxes, i)
+      if b.visible and isNodeId(tree, b.nodeId) and rectContains(b.rect, x, y) and rectContains(b.clip, x, y)
+        match resolveInteractiveTarget(tree, b.nodeId)
+          case Some(targetId)
+            if not found or b.zIndex >= bestZ
+              found = true
+              bestZ = b.zIndex
+              bestId = targetId
+            end
+          case None
+            let _ = 0
+        end
+      end
+    end
+    if found
+      return Some(bestId)
+    end
+    return None
+  end
+end

@@ -1,0 +1,337 @@
+namespace spur.ui.devtools
+  -- Pure-Spur MVU time-travel debugger timeline with CoW snapshots and JSON replay.
+
+  record DevEntry
+    seq: Int
+    eventKind: String
+    eventId: String
+    eventJson: String
+    stateBefore: String
+    stateAfter: String
+    cmdCount: Int
+  end
+
+  record DevTimeline
+    entries: List<DevEntry>
+    cursor: Int
+    maxEntries: Int
+    initialState: String
+  end
+
+  private record EventMeta
+    kind: String
+    id: String
+  end
+
+  private function clampMaxEntries(limit: Int) returns Int
+  do
+    if limit < 1
+      return 1
+    end
+    if limit > 10000
+      return 10000
+    end
+    return limit
+  end
+
+  private function putStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, value)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function putInt(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Int) effects [alloc]
+  do
+    let v = stdlib::json::addInt(edit doc, value as Int64)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function optStr(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: String) returns String effects [alloc]
+  do
+    let v = unwrapOr(stdlib::json::objectGet(doc, obj, key), -1)
+    let s = unwrapOr(stdlib::json::asString(doc, v), "")
+    if stringLength(s) > 0
+      return s
+    end
+    return fallback
+  end
+
+  private function parseEventMeta(eventJson: String) returns EventMeta effects [alloc]
+  do
+    var doc = match stdlib::json::parse(eventJson)
+      case Ok(d)
+        d
+      case Err(_)
+        return EventMeta(kind: "unknown", id: "")
+    end
+    let obj = stdlib::json::root(doc)
+    let isObj = stdlib::json::kind(doc, obj) == Some(stdlib::json::JsonKind::Object)
+    let meta = if isObj
+      EventMeta(kind: optStr(doc, obj, "kind", "unknown"), id: optStr(doc, obj, "id", ""))
+    else
+      EventMeta(kind: "unknown", id: "")
+    end
+    stdlib::json::docDrop(take doc)
+    return meta
+  end
+
+  function timelineNew(initialState: String, maxEntries: Int) returns DevTimeline effects [alloc]
+  do
+    return DevTimeline(entries: listNew(), cursor: -1, maxEntries: clampMaxEntries(maxEntries), initialState: initialState)
+  end
+
+  function timelineCurrentState(tl: DevTimeline) returns String
+  do
+    if tl.cursor < 0 or tl.cursor >= listLength(tl.entries)
+      return tl.initialState
+    end
+    return listGet(tl.entries, tl.cursor).stateAfter
+  end
+
+  function timelineLen(tl: DevTimeline) returns Int
+  do
+    return listLength(tl.entries)
+  end
+
+  function timelineCanStepBack(tl: DevTimeline) returns Bool
+  do
+    return tl.cursor >= 0
+  end
+
+  function timelineCanStepForward(tl: DevTimeline) returns Bool
+  do
+    return tl.cursor + 1 < listLength(tl.entries)
+  end
+
+  function timelineRecord(tl: DevTimeline, eventJson: String, stateAfter: String, cmdCount: Int) returns DevTimeline
+    effects [alloc]
+  do
+    let limit = clampMaxEntries(tl.maxEntries)
+    let stateBefore = timelineCurrentState(tl)
+    var keepCount = tl.cursor + 1
+    if keepCount < 0
+      keepCount = 0
+    end
+    if keepCount > listLength(tl.entries)
+      keepCount = listLength(tl.entries)
+    end
+    var kept: List<DevEntry> = listNew()
+    for i in 0..keepCount
+      listPush(edit kept, listGet(tl.entries, i))
+    end
+    var nextSeq = 1
+    if keepCount > 0
+      nextSeq = listGet(kept, keepCount - 1).seq + 1
+    end
+    let meta = parseEventMeta(eventJson)
+    var safeCmds = cmdCount
+    if safeCmds < 0
+      safeCmds = 0
+    end
+    listPush(edit kept, DevEntry(
+      seq: nextSeq,
+      eventKind: meta.kind,
+      eventId: meta.id,
+      eventJson: eventJson,
+      stateBefore: stateBefore,
+      stateAfter: stateAfter,
+      cmdCount: safeCmds,
+    ))
+    let total = listLength(kept)
+    if total <= limit
+      return DevTimeline(entries: kept, cursor: total - 1, maxEntries: limit, initialState: tl.initialState)
+    end
+    let dropCount = total - limit
+    var trimmed: List<DevEntry> = listNew()
+    for i in dropCount..total
+      listPush(edit trimmed, listGet(kept, i))
+    end
+    let nextInitial = listGet(trimmed, 0).stateBefore
+    let _ = listDrop(take kept)
+    return DevTimeline(entries: trimmed, cursor: listLength(trimmed) - 1, maxEntries: limit, initialState: nextInitial)
+  end
+
+  function timelineJump(tl: DevTimeline, index: Int) returns Result<DevTimeline, String> effects [alloc]
+  do
+    if index < -1 or index >= listLength(tl.entries)
+      return Err("timeline index out of range")
+    end
+    return Ok(DevTimeline(entries: listClone(tl.entries), cursor: index, maxEntries: tl.maxEntries, initialState: tl.initialState))
+  end
+
+  function timelineStepBack(tl: DevTimeline) returns Result<DevTimeline, String> effects [alloc]
+  do
+    if tl.cursor < 0
+      return Err("already at initial state")
+    end
+    return timelineJump(tl, tl.cursor - 1)
+  end
+
+  function timelineStepForward(tl: DevTimeline) returns Result<DevTimeline, String> effects [alloc]
+  do
+    if tl.cursor + 1 >= listLength(tl.entries)
+      return Err("already at latest state")
+    end
+    return timelineJump(tl, tl.cursor + 1)
+  end
+
+  function timelineExportJson(tl: DevTimeline) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let top = stdlib::json::addObject(edit doc)
+    putInt(edit doc, top, "v", 1)
+    putStr(edit doc, top, "initialState", tl.initialState)
+    putInt(edit doc, top, "cursor", tl.cursor)
+    putInt(edit doc, top, "maxEntries", clampMaxEntries(tl.maxEntries))
+    let arr = stdlib::json::addArray(edit doc)
+    for i in 0..listLength(tl.entries)
+      let e = listGet(tl.entries, i)
+      let obj = stdlib::json::addObject(edit doc)
+      putInt(edit doc, obj, "seq", e.seq)
+      putStr(edit doc, obj, "eventKind", e.eventKind)
+      putStr(edit doc, obj, "eventId", e.eventId)
+      putStr(edit doc, obj, "eventJson", e.eventJson)
+      putStr(edit doc, obj, "stateBefore", e.stateBefore)
+      putStr(edit doc, obj, "stateAfter", e.stateAfter)
+      putInt(edit doc, obj, "cmdCount", e.cmdCount)
+      let _ = stdlib::json::arrayPush(edit doc, arr, obj)
+    end
+    let _ = stdlib::json::objectSet(edit doc, top, stdlib::json::ObjectEntry(key: "entries", valueId: arr))
+    let _ = stdlib::json::setRoot(edit doc, top)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  private function reqStr(doc: stdlib::json::JsonDoc, obj: Int, key: String) returns Result<String, String> effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case None
+        Err(stringConcat("missing timeline field: ", key))
+      case Some(v)
+        match stdlib::json::asString(doc, v)
+          case Some(s)
+            Ok(s)
+          case None
+            Err(stringConcat("timeline field is not a string: ", key))
+        end
+    end
+  end
+
+  private function reqInt(doc: stdlib::json::JsonDoc, obj: Int, key: String) returns Result<Int, String> effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case None
+        Err(stringConcat("missing timeline field: ", key))
+      case Some(v)
+        match stdlib::json::asInt(doc, v)
+          case Some(i)
+            Ok(i as Int)
+          case None
+            Err(stringConcat("timeline field is not an int: ", key))
+        end
+    end
+  end
+
+  private function readEntry(doc: stdlib::json::JsonDoc, nodeId: Int) returns Result<DevEntry, String> effects [alloc]
+  do
+    if stdlib::json::kind(doc, nodeId) != Some(stdlib::json::JsonKind::Object)
+      return Err("timeline entry must be a JSON object")
+    end
+    let seq = try reqInt(doc, nodeId, "seq")
+    if seq < 0
+      return Err("timeline entry seq must be non-negative")
+    end
+    let eventKind = try reqStr(doc, nodeId, "eventKind")
+    let eventId = try reqStr(doc, nodeId, "eventId")
+    let eventJson = try reqStr(doc, nodeId, "eventJson")
+    let stateBefore = try reqStr(doc, nodeId, "stateBefore")
+    let stateAfter = try reqStr(doc, nodeId, "stateAfter")
+    let cmdCount = try reqInt(doc, nodeId, "cmdCount")
+    if cmdCount < 0
+      return Err("timeline entry cmdCount must be non-negative")
+    end
+    return Ok(DevEntry(
+      seq: seq,
+      eventKind: eventKind,
+      eventId: eventId,
+      eventJson: eventJson,
+      stateBefore: stateBefore,
+      stateAfter: stateAfter,
+      cmdCount: cmdCount,
+    ))
+  end
+
+  private function readTimeline(doc: stdlib::json::JsonDoc) returns Result<DevTimeline, String> effects [alloc]
+  do
+    let obj = stdlib::json::root(doc)
+    if stdlib::json::kind(doc, obj) != Some(stdlib::json::JsonKind::Object)
+      return Err("timeline must be a JSON object")
+    end
+    let ver = try reqInt(doc, obj, "v")
+    if ver != 1
+      return Err("unsupported timeline version")
+    end
+    let initialState = try reqStr(doc, obj, "initialState")
+    let cursor = try reqInt(doc, obj, "cursor")
+    let arrId = unwrapOr(stdlib::json::objectGet(doc, obj, "entries"), -1)
+    let count = match stdlib::json::arrayLen(doc, arrId)
+      case None
+        return Err("timeline entries must be an array")
+      case Some(n)
+        n
+    end
+    if count > 10000
+      return Err("timeline exceeds maximum entry limit")
+    end
+    var maxEntries = 1000
+    if count > maxEntries
+      maxEntries = count
+    end
+    match stdlib::json::objectGet(doc, obj, "maxEntries")
+      case None
+      case Some(v)
+        let m = match stdlib::json::asInt(doc, v)
+          case Some(i)
+            i as Int
+          case None
+            return Err("timeline field is not an int: maxEntries")
+        end
+        if m < 1 or m > 10000
+          return Err("timeline maxEntries out of range")
+        end
+        maxEntries = m
+    end
+    if count > maxEntries
+      return Err("timeline entry count exceeds maxEntries")
+    end
+    if cursor < -1 or cursor >= count
+      return Err("timeline cursor out of range")
+    end
+    var entries: List<DevEntry> = listNew()
+    for i in 0..count
+      let elemId = unwrapOr(stdlib::json::arrayGet(doc, arrId, i), -1)
+      match readEntry(doc, elemId)
+        case Ok(entry)
+          listPush(edit entries, entry)
+        case Err(msg)
+          let _ = listDrop(take entries)
+          return Err(msg)
+      end
+    end
+    return Ok(DevTimeline(entries: entries, cursor: cursor, maxEntries: maxEntries, initialState: initialState))
+  end
+
+  function timelineImportJson(raw: String) returns Result<DevTimeline, String> effects [alloc]
+  do
+    var doc = match stdlib::json::parse(raw)
+      case Ok(d)
+        d
+      case Err(_)
+        return Err("malformed timeline JSON")
+    end
+    let result = readTimeline(doc)
+    stdlib::json::docDrop(take doc)
+    return result
+  end
+end

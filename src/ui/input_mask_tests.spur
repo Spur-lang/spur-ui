@@ -1,0 +1,195 @@
+namespace spur.ui.input_mask_tests
+  use spur::ui
+
+  use spur::ui::mask
+
+  test "inputTypeName covers all 11 InputType variants and omits default Text" effects none
+  do
+    assertEq(inputTypeName(InputType::Text), "")
+    assertEq(inputTypeName(InputType::Password), "password")
+    assertEq(inputTypeName(InputType::Email), "email")
+    assertEq(inputTypeName(InputType::Number), "number")
+    assertEq(inputTypeName(InputType::Search), "search")
+    assertEq(inputTypeName(InputType::Url), "url")
+    assertEq(inputTypeName(InputType::Tel), "tel")
+    assertEq(inputTypeName(InputType::Date), "date")
+    assertEq(inputTypeName(InputType::Time), "time")
+    assertEq(inputTypeName(InputType::Range), "range")
+    assertEq(inputTypeName(InputType::Color), "color")
+  end
+
+  test "setInputType and inputOf configure InputType and omit inputType on wire when default" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let plain = input(edit t, "plain", "", "Name", defaultStyle())
+    let _ = addChild(edit t, root, plain)
+    assert(listGet(t.nodes, plain).inputType == InputType::Text)
+    assertEq(setInputType(edit t, -1, InputType::Email), false)
+    assertEq(setInputType(edit t, 999, InputType::Email), false)
+
+    let wireDefault = encodeFrame(frameNew("default-input", t, root))
+    assert(not stdlib::text::contains(wireDefault, "\"inputType\":"))
+
+    assertEq(setInputType(edit t, plain, InputType::Password), true)
+    assert(listGet(t.nodes, plain).inputType == InputType::Password)
+
+    let emailNode = inputOf(edit t, InputType::Email, "you@example.com", "a@b.c", defaultStyle())
+    let _ = setId(edit t, emailNode, "email")
+    let _ = addChild(edit t, root, emailNode)
+    let emailRec = listGet(t.nodes, emailNode)
+    assert(emailRec.kind == NodeKind::Input)
+    assert(emailRec.inputType == InputType::Email)
+    assertEq(emailRec.placeholder, "you@example.com")
+    assertEq(emailRec.value, "a@b.c")
+
+    let numNode = inputOf(edit t, InputType::Number, "Qty", "3", defaultStyle())
+    let searchNode = inputOf(edit t, InputType::Search, "Find", "", defaultStyle())
+    let urlNode = inputOf(edit t, InputType::Url, "https://", "", defaultStyle())
+    let telNode = inputOf(edit t, InputType::Tel, "(555)", "", defaultStyle())
+    let dateNode = inputOf(edit t, InputType::Date, "", "2026-12-31", defaultStyle())
+    let timeNode = inputOf(edit t, InputType::Time, "", "09:30", defaultStyle())
+    let rangeNode = inputOf(edit t, InputType::Range, "", "50", defaultStyle())
+    let colorNode = inputOf(edit t, InputType::Color, "", "#ff0000", defaultStyle())
+    let textNode = inputOf(edit t, InputType::Text, "Plain", "hi", defaultStyle())
+    let _ = addChild(edit t, root, numNode)
+    let _ = addChild(edit t, root, searchNode)
+    let _ = addChild(edit t, root, urlNode)
+    let _ = addChild(edit t, root, telNode)
+    let _ = addChild(edit t, root, dateNode)
+    let _ = addChild(edit t, root, timeNode)
+    let _ = addChild(edit t, root, rangeNode)
+    let _ = addChild(edit t, root, colorNode)
+    let _ = addChild(edit t, root, textNode)
+
+    let wire = encodeFrame(frameNew("typed-inputs", t, root))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"password\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"email\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"number\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"search\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"url\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"tel\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"date\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"time\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"range\""))
+    assert(stdlib::text::contains(wire, "\"inputType\":\"color\""))
+    assert(not stdlib::text::contains(wire, "\"inputType\":\"text\""))
+    assert(not stdlib::text::contains(wire, "\"inputType\":\"\""))
+    uiTreeDrop(take t)
+  end
+
+  test "TextDir supports ltr/rtl/auto and omits dir on wire when Unset" effects [alloc]
+  do
+    assertEq(textDirName(TextDir::Unset), "")
+    assertEq(textDirName(TextDir::Ltr), "ltr")
+    assertEq(textDirName(TextDir::Rtl), "rtl")
+    assertEq(textDirName(TextDir::Auto), "auto")
+
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    assert(listGet(t.nodes, root).dir == TextDir::Unset)
+    assertEq(setDir(edit t, -1, TextDir::Rtl), false)
+    assertEq(setDir(edit t, 42, TextDir::Rtl), false)
+
+    let wireUnset = encodeFrame(frameNew("dir-unset", t, root))
+    assert(not stdlib::text::contains(wireUnset, "\"dir\":"))
+
+    let rtlBox = box(edit t, defaultStyle())
+    let ltrText = text(edit t, "Hello", defaultStyle())
+    let autoIn = inputOf(edit t, InputType::Text, "Type", "", defaultStyle())
+    assertEq(setDir(edit t, rtlBox, TextDir::Rtl), true)
+    assertEq(setDir(edit t, ltrText, TextDir::Ltr), true)
+    assertEq(setDir(edit t, autoIn, TextDir::Auto), true)
+    let _ = addChild(edit t, root, rtlBox)
+    let _ = addChild(edit t, root, ltrText)
+    let _ = addChild(edit t, root, autoIn)
+
+    let wire = encodeFrame(frameNew("dir-set", t, root))
+    assert(stdlib::text::contains(wire, "\"dir\":\"rtl\""))
+    assert(stdlib::text::contains(wire, "\"dir\":\"ltr\""))
+    assert(stdlib::text::contains(wire, "\"dir\":\"auto\""))
+
+    assertEq(setDir(edit t, rtlBox, TextDir::Unset), true)
+    let wireCleared = encodeFrame(frameNew("dir-cleared", t, root))
+    assert(not stdlib::text::contains(wireCleared, "\"dir\":\"rtl\""))
+    uiTreeDrop(take t)
+  end
+
+  test "stripNonDigits, stripNonAlnum, and applyMask handle #, A, * tokens and conditional literals" effects [alloc]
+  do
+    assertEq(stripNonDigits(""), "")
+    assertEq(stripNonDigits("abc-!@#"), "")
+    assertEq(stripNonDigits("(415) 555-1234"), "4155551234")
+
+    assertEq(stripNonAlnum(""), "")
+    assertEq(stripNonAlnum("A1-b2_C3!"), "A1b2C3")
+
+    -- Empty or non-matching inputs never emit dangling literals
+    assertEq(applyMask("", "(###)"), "")
+    assertEq(applyMask("abc", "(###)"), "")
+    assertEq(applyMask("123", "AA-AA"), "")
+    assertEq(applyMask("123", ""), "")
+
+    -- Digits (#), letters (A), alphanumeric (*)
+    assertEq(applyMask("a1b2c3", "A#-A#-A#"), "a1-b2-c3")
+    assertEq(applyMask("AB1234", "AA-####"), "AB-1234")
+    assertEq(applyMask("AB", "AA-####"), "AB")
+    assertEq(applyMask("AB1", "AA-####"), "AB-1")
+    assertEq(applyMask("9x_Z7!Q", "**-**-**"), "9x-Z7-Q")
+    assertEq(applyMask("123456789", "##-##"), "12-34")
+  end
+
+  test "preset masks format US phone, ISO/US dates, card number/expiry, ZIP, and currency" effects [alloc]
+  do
+    -- maskPhoneUs
+    assertEq(maskPhoneUs(""), "")
+    assertEq(maskPhoneUs("4"), "(4")
+    assertEq(maskPhoneUs("415"), "(415")
+    assertEq(maskPhoneUs("4155"), "(415) 5")
+    assertEq(maskPhoneUs("4155551234"), "(415) 555-1234")
+    assertEq(maskPhoneUs("(415) 555-1234 ext 99"), "(415) 555-1234")
+
+    -- maskDateIso
+    assertEq(maskDateIso(""), "")
+    assertEq(maskDateIso("2026"), "2026")
+    assertEq(maskDateIso("20261"), "2026-1")
+    assertEq(maskDateIso("20261231"), "2026-12-31")
+    assertEq(maskDateIso("2026-12-31-99"), "2026-12-31")
+
+    -- maskDateUs
+    assertEq(maskDateUs(""), "")
+    assertEq(maskDateUs("12"), "12")
+    assertEq(maskDateUs("12312026"), "12/31/2026")
+
+    -- maskCardNumber
+    assertEq(maskCardNumber(""), "")
+    assertEq(maskCardNumber("4242"), "4242")
+    assertEq(maskCardNumber("4242424242424242"), "4242 4242 4242 4242")
+    assertEq(maskCardNumber("4242-4242-4242-4242-9999"), "4242 4242 4242 4242")
+
+    -- maskCardExpiry
+    assertEq(maskCardExpiry(""), "")
+    assertEq(maskCardExpiry("0"), "0")
+    assertEq(maskCardExpiry("09"), "09")
+    assertEq(maskCardExpiry("0928"), "09/28")
+
+    -- maskZipUs
+    assertEq(maskZipUs(""), "")
+    assertEq(maskZipUs("94107"), "94107")
+    assertEq(maskZipUs("94107-1234"), "94107")
+
+    -- maskCurrency
+    assertEq(maskCurrency("", "$"), "")
+    assertEq(maskCurrency("abc", "$"), "")
+    assertEq(maskCurrency("0", "$"), "$0.00")
+    assertEq(maskCurrency("000", "$"), "$0.00")
+    assertEq(maskCurrency("5", "$"), "$0.05")
+    assertEq(maskCurrency("50", "$"), "$0.50")
+    assertEq(maskCurrency("100", "$"), "$1.00")
+    assertEq(maskCurrency("123456", "$"), "$1,234.56")
+    assertEq(maskCurrency("$1,234.56", "$"), "$1,234.56")
+    assertEq(maskCurrency("$0.05", "$"), "$0.05")
+    assertEq(maskCurrency("123456789", "€"), "€1,234,567.89")
+    assertEq(maskCurrency("99999", ""), "999.99")
+  end
+end

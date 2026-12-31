@@ -36,6 +36,13 @@ namespace spur.ui
     let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
   end
 
+  private function putOptBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Bool) effects [alloc]
+  do
+    if value
+      putBool(edit doc, obj, key, true)
+    end
+  end
+
   private function putStyle(edit doc: stdlib::json::JsonDoc, obj: Int, st: UiStyle) effects [alloc]
   do
     let s = stdlib::json::addObject(edit doc)
@@ -81,29 +88,41 @@ namespace spur.ui
     putOptStr(edit doc, o, "alt", n.alt)
     putOptStr(edit doc, o, "placeholder", n.placeholder)
     putOptStr(edit doc, o, "value", n.value)
+    putOptStr(edit doc, o, "inputType", inputTypeName(n.inputType))
     if n.checked
       putBool(edit doc, o, "checked", true)
     end
     if n.disabled
       putBool(edit doc, o, "disabled", true)
     end
+    putOptBool(edit doc, o, "readOnly", n.readOnly)
     if n.level > 0
       putInt(edit doc, o, "level", n.level)
     end
     putOptStr(edit doc, o, "island", n.island)
     putOptStr(edit doc, o, "chunk", n.chunk)
     putOptStr(edit doc, o, "aria", n.ariaLabel)
+    putOptStr(edit doc, o, "dir", textDirName(n.dir))
     if n.open
       putBool(edit doc, o, "open", true)
     end
     putOptStr(edit doc, o, "viewBox", n.viewBox)
     putOptStr(edit doc, o, "svgPath", n.svgPath)
+    if listLength(n.shapes) > 0
+      let shapesArr = encodeSvgShapes(edit doc, n.shapes)
+      if isSome(stdlib::json::arrayGet(doc, shapesArr, 0))
+        let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "shapes", valueId: shapesArr))
+      end
+    end
     putStyle(edit doc, o, n.style)
     if n.hasSx
       putResponsiveStyle(edit doc, o, n.sx)
     end
     if n.hasA11y
       putA11y(edit doc, o, n.a11y)
+    end
+    if n.eventMask > 0
+      putInt(edit doc, o, "ev", n.eventMask)
     end
     return o
   end

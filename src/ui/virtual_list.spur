@@ -1,0 +1,153 @@
+namespace spur.ui.virtual
+  use spur::ui
+
+  -- Pure-Spur scroll/pointer event parsers and O(visible) scroll-linked VirtualList.
+
+  record ScrollPos
+    scrollTop: Int
+    scrollHeight: Int
+    clientHeight: Int
+  end
+
+  record PointerPos
+    phase: String
+    x: Int
+    y: Int
+  end
+
+  record VirtualRange
+    startIndex: Int
+    endIndex: Int
+    topSpacerPx: Int
+    bottomSpacerPx: Int
+    totalHeightPx: Int
+  end
+
+  private function clampNonNeg(n: Int) returns Int
+  do
+    if n < 0
+      return 0
+    end
+    return n
+  end
+
+  private function parseIntPart(raw: String, errMsg: String) returns Result<Int, String>
+  do
+    return match stdlib::text::parseInt64(raw)
+      case Ok(v)
+        Ok(v as Int)
+      case Err(_)
+        Err(errMsg)
+    end
+  end
+
+  function parseScrollEvent(ev: UiEvent) returns Result<ScrollPos, String> effects [alloc]
+  do
+    if ev.kind != UiEventKind::Scroll
+      return Err("expected scroll event")
+    end
+    let parts = stdlib::text::split(ev.value, ",")
+    if listLength(parts) != 3
+      return Err("scroll value must have 3 comma-separated integers")
+    end
+    let rawTop = try parseIntPart(listGet(parts, 0), "invalid scrollTop")
+    let rawHeight = try parseIntPart(listGet(parts, 1), "invalid scrollHeight")
+    let rawClient = try parseIntPart(listGet(parts, 2), "invalid clientHeight")
+    return Ok(ScrollPos(scrollTop: clampNonNeg(rawTop), scrollHeight: clampNonNeg(rawHeight), clientHeight: clampNonNeg(rawClient)))
+  end
+
+  function parsePointerEvent(ev: UiEvent) returns Result<PointerPos, String> effects [alloc]
+  do
+    if ev.kind != UiEventKind::Pointer
+      return Err("expected pointer event")
+    end
+    let parts = stdlib::text::split(ev.value, ",")
+    if listLength(parts) != 3
+      return Err("pointer value must have phase,x,y")
+    end
+    let phase = listGet(parts, 0)
+    if phase != "down" and phase != "move" and phase != "up"
+      return Err("invalid pointer phase")
+    end
+    let x = try parseIntPart(listGet(parts, 1), "invalid pointer x")
+    let y = try parseIntPart(listGet(parts, 2), "invalid pointer y")
+    return Ok(PointerPos(phase: phase, x: x, y: y))
+  end
+
+  function computeVirtualRange(
+    totalCount: Int,
+    rowHeightPx: Int,
+    viewportHeightPx: Int,
+    scrollTopPx: Int,
+    overscan: Int
+  ) returns VirtualRange
+  do
+    let count = clampNonNeg(totalCount)
+    var rowH = rowHeightPx
+    if rowH < 1
+      rowH = 1
+    end
+    let vpH = clampNonNeg(viewportHeightPx)
+    let top = clampNonNeg(scrollTopPx)
+    let over = clampNonNeg(overscan)
+    if count == 0
+      return VirtualRange(startIndex: 0, endIndex: 0, topSpacerPx: 0, bottomSpacerPx: 0, totalHeightPx: 0)
+    end
+    let firstVisible = top / rowH
+    let visibleCount = (vpH + rowH - 1) / rowH + 1
+    var startIndex = firstVisible - over
+    if startIndex < 0
+      startIndex = 0
+    end
+    if startIndex > count
+      startIndex = count
+    end
+    var endIndex = firstVisible + visibleCount + over
+    if endIndex > count
+      endIndex = count
+    end
+    if endIndex < startIndex
+      endIndex = startIndex
+    end
+    let topSpacerPx = startIndex * rowH
+    let bottomSpacerPx = clampNonNeg((count - endIndex) * rowH)
+    let totalHeightPx = count * rowH
+    return VirtualRange(
+      startIndex: startIndex,
+      endIndex: endIndex,
+      topSpacerPx: topSpacerPx,
+      bottomSpacerPx: bottomSpacerPx,
+      totalHeightPx: totalHeightPx,
+    )
+  end
+
+  function virtualList(
+    edit tree: UiTree,
+    id: String,
+    heightPx: Int,
+    range: VirtualRange,
+    visibleRowNodes: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let scrollId = scroll(edit tree, defaultStyle())
+    let _ = setId(edit tree, scrollId, id)
+    let _ = onScroll(edit tree, scrollId)
+    let scrollPatch = sxOverflow(sxHeight(sxEmpty(), lenPx(clampNonNeg(heightPx))), UiOverflow::Auto)
+    let _ = setPatch(edit tree, scrollId, scrollPatch)
+    if range.topSpacerPx > 0
+      let topBox = box(edit tree, defaultStyle())
+      let _ = setPatch(edit tree, topBox, sxHeight(sxEmpty(), lenPx(range.topSpacerPx)))
+      let _ = addChild(edit tree, scrollId, topBox)
+    end
+    for i in 0..listLength(visibleRowNodes)
+      let _ = addChild(edit tree, scrollId, listGet(visibleRowNodes, i))
+    end
+    if range.bottomSpacerPx > 0
+      let bottomBox = box(edit tree, defaultStyle())
+      let _ = setPatch(edit tree, bottomBox, sxHeight(sxEmpty(), lenPx(range.bottomSpacerPx)))
+      let _ = addChild(edit tree, scrollId, bottomBox)
+    end
+    return scrollId
+  end
+end

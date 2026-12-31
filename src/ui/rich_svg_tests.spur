@@ -1,0 +1,202 @@
+namespace spur.ui.rich.tests
+  use spur::ui
+
+  use spur::ui::rich
+
+  private function joinedChildText(tree: UiTree, parent: Int) returns String effects [alloc]
+  do
+    var out = ""
+    let kids = childIds(tree, parent)
+    for i in 0..listLength(kids)
+      let cid = listGet(kids, i)
+      match nodeAt(tree, cid)
+        case Some(n)
+          out = stringConcat(out, n.text)
+        case None
+          let _ = 0
+      end
+    end
+    return out
+  end
+
+  private function hasChildWithTone(tree: UiTree, parent: Int, needle: String, tone: Tone) returns Bool effects [alloc]
+  do
+    let kids = childIds(tree, parent)
+    for i in 0..listLength(kids)
+      match nodeAt(tree, listGet(kids, i))
+        case Some(n)
+          if n.kind == NodeKind::Span and n.text == needle and n.style.tone == tone
+            return true
+          end
+        case None
+          let _ = 0
+      end
+    end
+    return false
+  end
+
+  private function jsonValid(wire: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(wire)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  test "richParagraph builds inline prose children and encodes wire JSON" effects [alloc]
+  do
+    var t = uiTreeNew()
+    var runs: List<InlineRun> = listNew()
+    listPush(edit runs, InlineRun::Plain(text: "Use "))
+    listPush(edit runs, InlineRun::Bold(text: "Spur UI"))
+    listPush(edit runs, InlineRun::Plain(text: " with "))
+    listPush(edit runs, InlineRun::Italic(text: "typed"))
+    listPush(edit runs, InlineRun::Plain(text: " "))
+    listPush(edit runs, InlineRun::Code(text: "richParagraph"))
+    listPush(edit runs, InlineRun::Plain(text: " and "))
+    listPush(edit runs, InlineRun::Link(text: "docs", href: "/docs"))
+    listPush(edit runs, InlineRun::Toned(text: "!", tone: Tone::Accent))
+    let p = richParagraph(edit t, runs, defaultStyle())
+    let kids = childIds(t, p)
+    assertEq(listLength(kids), 9)
+    assertEq(joinedChildText(t, p), "Use Spur UI with typed richParagraph and docs!")
+    let wire = encodeFrame(frameNew("rich", t, p))
+    assert(jsonValid(wire))
+    assert(stdlib::text::contains(wire, "{\"k\":\"strong\",\"text\":\"Spur UI\"}"))
+    assert(stdlib::text::contains(wire, "{\"k\":\"em\",\"text\":\"typed\"}"))
+    assert(stdlib::text::contains(wire, "{\"k\":\"inline_code\",\"text\":\"richParagraph\"}"))
+    assert(stdlib::text::contains(wire, "{\"k\":\"link\",\"text\":\"docs\",\"href\":\"/docs\"}"))
+    assert(stdlib::text::contains(wire, "{\"k\":\"span\",\"text\":\"!\",\"s\":{\"tone\":\"accent\"}}"))
+  end
+
+  test "highlightCode tokenizes spur js json bash and plain fallback without losing text" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let spurSrc = "-- greet\nfunction hi(n: Int) returns String do\n  let s = \"hi \\\"x\\\"\"\n  return s -- 42\nend\nlet x = 42"
+    let cSpur = highlightCode(edit t, "spur", spurSrc)
+    assertEq(joinedChildText(t, cSpur), spurSrc)
+    assert(hasChildWithTone(t, cSpur, "-- greet", Tone::Muted))
+    assert(hasChildWithTone(t, cSpur, "function", Tone::Accent))
+    assert(hasChildWithTone(t, cSpur, "Int", Tone::Teal))
+    assert(hasChildWithTone(t, cSpur, "String", Tone::Teal))
+    assert(hasChildWithTone(t, cSpur, "\"hi \\\"x\\\"\"", Tone::Success))
+    assert(hasChildWithTone(t, cSpur, "42", Tone::Ochre))
+
+    let jsSrc = "// note\n/* block */\nconst n = 0xff;\nconsole.log('ok', Promise)"
+    let cJs = highlightCode(edit t, "js", jsSrc)
+    assertEq(joinedChildText(t, cJs), jsSrc)
+    assert(hasChildWithTone(t, cJs, "// note", Tone::Muted))
+    assert(hasChildWithTone(t, cJs, "/* block */", Tone::Muted))
+    assert(hasChildWithTone(t, cJs, "const", Tone::Accent))
+    assert(hasChildWithTone(t, cJs, "0xff", Tone::Ochre))
+    assert(hasChildWithTone(t, cJs, "console", Tone::Teal))
+    assert(hasChildWithTone(t, cJs, "'ok'", Tone::Success))
+    assert(hasChildWithTone(t, cJs, "Promise", Tone::Teal))
+
+    let jsonSrc = "{\"ok\": true, \"val\": -12.5, \"nil\": null}"
+    let cJson = highlightCode(edit t, "json", jsonSrc)
+    assertEq(joinedChildText(t, cJson), jsonSrc)
+    assert(hasChildWithTone(t, cJson, "\"ok\"", Tone::Success))
+    assert(hasChildWithTone(t, cJson, "true", Tone::Accent))
+    assert(hasChildWithTone(t, cJson, "-12.5", Tone::Ochre))
+    assert(hasChildWithTone(t, cJson, "null", Tone::Accent))
+
+    let bashSrc = "# deploy\nif true; then echo \"$HOME\" 99; fi"
+    let cBash = highlightCode(edit t, "bash", bashSrc)
+    assertEq(joinedChildText(t, cBash), bashSrc)
+    assert(hasChildWithTone(t, cBash, "# deploy", Tone::Muted))
+    assert(hasChildWithTone(t, cBash, "if", Tone::Accent))
+    assert(hasChildWithTone(t, cBash, "echo", Tone::Teal))
+    assert(hasChildWithTone(t, cBash, "\"$HOME\"", Tone::Success))
+    assert(hasChildWithTone(t, cBash, "99", Tone::Ochre))
+
+    let cBashVar = highlightCode(edit t, "bash", "echo $USER ${PATH}")
+    assertEq(joinedChildText(t, cBashVar), "echo $USER ${PATH}")
+    assert(hasChildWithTone(t, cBashVar, "$USER", Tone::Teal))
+    assert(hasChildWithTone(t, cBashVar, "${PATH}", Tone::Teal))
+
+    let cPlain = highlightCode(edit t, "plain", "raw <script> text")
+    assertEq(joinedChildText(t, cPlain), "raw <script> text")
+    assertEq(listLength(childIds(t, cPlain)), 1)
+
+    let cEmpty = highlightCode(edit t, "spur", "")
+    assertEq(listLength(childIds(t, cEmpty)), 0)
+
+    let wire = encodeFrame(frameNew("code", t, cSpur))
+    assert(jsonValid(wire))
+    assert(stdlib::text::contains(wire, "\"k\":\"code\""))
+    assert(stdlib::text::contains(wire, "\"surface\":\"code\""))
+    assert(stdlib::text::contains(wire, "\"tone\":\"accent\""))
+  end
+
+  test "svgMulti encodes path circle rect line with multi-color fills and rejects invalid shapes" effects [alloc]
+  do
+    var t = uiTreeNew()
+    var shapes: List<SvgShape> = listNew()
+    let p = svgShapeOpacity(svgPathShape("M4 12 L12 4 L20 12 Z", colorHex("#3b82f6"), colorHex("#1d4ed8"), 2), 80)
+    listPush(edit shapes, p)
+    listPush(edit shapes, svgCircleShape(12, 12, 6, colorRgba(255, 128, 0, 50), UiColor::Unset, 0))
+    listPush(edit shapes, svgRectShape(2, 2, 20, 16, 4, colorToken("accent"), colorHex("#ffffff"), 1))
+    listPush(edit shapes, svgLineShape(0, 0, 24, 24, colorHex("#22c55e"), 3))
+    -- Invalid shapes must be dropped fail-closed
+    listPush(edit shapes, svgPathShape("M0 0\"><script>alert(1)</script>", colorHex("#ff0000"), UiColor::Unset, 0))
+    listPush(edit shapes, svgCircleShape(5, 5, -3, colorHex("#ff0000"), UiColor::Unset, 0))
+    listPush(edit shapes, svgRectShape(0, 0, -1, 10, 0, colorHex("#ff0000"), UiColor::Unset, 0))
+
+    let multi = svgMulti(edit t, "0 0 24 24", shapes, defaultStyle())
+    let wire = encodeFrame(frameNew("svg", t, multi))
+    assert(jsonValid(wire))
+    assert(stdlib::text::contains(wire, "\"viewBox\":\"0 0 24 24\",\"shapes\":["))
+    assert(stdlib::text::contains(wire, "{\"t\":\"path\",\"d\":\"M4 12 L12 4 L20 12 Z\",\"fill\":\"#3b82f6\",\"stroke\":\"#1d4ed8\",\"sw\":2,\"op\":80}"))
+    assert(stdlib::text::contains(wire, "{\"t\":\"circle\",\"x\":12,\"y\":12,\"r\":6,\"fill\":\"rgba(255,128,0,0.5)\"}"))
+    assert(stdlib::text::contains(wire, "{\"t\":\"rect\",\"x\":2,\"y\":2,\"w\":20,\"h\":16,\"rx\":4,\"fill\":\"var(--spur-accent)\",\"stroke\":\"#ffffff\",\"sw\":1}"))
+    assert(stdlib::text::contains(wire, "{\"t\":\"line\",\"x\":0,\"y\":0,\"x2\":24,\"y2\":24,\"stroke\":\"#22c55e\",\"sw\":3}"))
+    assert(not stdlib::text::contains(wire, "script"))
+
+    -- Single-path svg stays backward compatible and omits shapes
+    let single = svg(edit t, "0 0 24 24", "M5 12h14", defaultStyle())
+    let singleWire = encodeFrame(frameNew("s", t, single))
+    assert(not stdlib::text::contains(singleWire, "\"shapes\""))
+    assert(stdlib::text::contains(singleWire, "\"svgPath\":\"M5 12h14\""))
+  end
+
+  test "leaf container safety: text only accepts inline kids and code only accepts span" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let p = text(edit t, "hello", defaultStyle())
+    let bx = box(edit t, defaultStyle())
+    let c = col(edit t, defaultStyle())
+    let cd = code(edit t, "x", codeBlockStyle())
+    let sp = span(edit t, "a", defaultStyle())
+    let st = strong(edit t, "b", defaultStyle())
+    let emN = em(edit t, "c", defaultStyle())
+    let ic = inlineCode(edit t, "d", defaultStyle())
+    let lk = link(edit t, "/x", "e", defaultStyle())
+    let bg = badge(edit t, "f", pillStyle())
+
+    assertEq(addChild(edit t, p, bx), false)
+    assertEq(addChild(edit t, p, c), false)
+    assertEq(addChild(edit t, p, cd), false)
+    assertEq(addChild(edit t, p, sp), true)
+    assertEq(addChild(edit t, p, st), true)
+    assertEq(addChild(edit t, p, emN), true)
+    assertEq(addChild(edit t, p, ic), true)
+    assertEq(addChild(edit t, p, lk), true)
+    assertEq(addChild(edit t, p, bg), true)
+
+    let sp2 = span(edit t, "tok", defaultStyle())
+    let st2 = strong(edit t, "no", defaultStyle())
+    assertEq(addChild(edit t, cd, bx), false)
+    assertEq(addChild(edit t, cd, st2), false)
+    assertEq(addChild(edit t, cd, sp2), true)
+
+    let sp3 = span(edit t, "leaf", defaultStyle())
+    assertEq(addChild(edit t, sp, sp3), false)
+    assertEq(addChild(edit t, st, sp3), false)
+    assertEq(addChild(edit t, emN, sp3), false)
+    assertEq(addChild(edit t, ic, sp3), false)
+  end
+end

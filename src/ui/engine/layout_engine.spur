@@ -1,0 +1,420 @@
+namespace spur.ui.engine
+  use spur::ui
+
+  use spur::ui::viewport
+
+  record LayoutRect
+    x: Int
+    y: Int
+    width: Int
+    height: Int
+  end
+
+  record LayoutBox
+    nodeId: Int
+    rect: LayoutRect
+    clip: LayoutRect
+    zIndex: Int
+    visible: Bool
+    resolvedPatch: StylePatch
+  end
+
+  record LayoutTree
+    boxes: List<LayoutBox>
+    viewportWidth: Int
+    viewportHeight: Int
+  end
+
+  private record LayoutEnv
+    vp: Viewport
+    clip: LayoutRect
+    z: Int
+    visible: Bool
+  end
+
+  function pickInt(cond: Bool, a: Int, b: Int) returns Int
+  do
+    if cond
+      return a
+    end
+    return b
+  end
+
+  function rectEquals(a: LayoutRect, b: LayoutRect) returns Bool
+  do
+    return a.x == b.x and a.y == b.y and a.width == b.width and a.height == b.height
+  end
+
+  function rectIntersect(a: LayoutRect, b: LayoutRect) returns LayoutRect
+  do
+    let x1 = pickInt(a.x > b.x, a.x, b.x)
+    let y1 = pickInt(a.y > b.y, a.y, b.y)
+    let w = pickInt(a.x + a.width < b.x + b.width, a.x + a.width, b.x + b.width) - x1
+    let h = pickInt(a.y + a.height < b.y + b.height, a.y + a.height, b.y + b.height) - y1
+    return LayoutRect(x: x1, y: y1, width: pickInt(w > 0, w, 0), height: pickInt(h > 0, h, 0))
+  end
+
+  function isClippingBox(node: UiNodeRec, patch: StylePatch) returns Bool
+  do
+    return node.kind == NodeKind::Scroll or patch.overflow == UiOverflow::Hidden or patch.overflow == UiOverflow::Scroll or patch.overflow == UiOverflow::Auto or patch.overflow == UiOverflow::Clip
+  end
+
+  function evaluateMediaQuery(q: MediaQuery, vp: Viewport, parentWidth: Int) returns Bool
+  do
+    return match q
+      case MediaQuery::MinWidth(px)
+        vp.width >= px
+      case MediaQuery::MaxWidth(px)
+        vp.width <= px
+      case MediaQuery::WidthBetween(minPx, maxPx)
+        vp.width >= minPx and vp.width <= maxPx
+      case MediaQuery::ContainerMin(px)
+        parentWidth >= px
+      case MediaQuery::ContainerMax(px)
+        parentWidth <= px
+      case MediaQuery::Touch
+        isTouch(vp)
+      case MediaQuery::Mouse
+        not isTouch(vp)
+      case MediaQuery::Portrait
+        isPortrait(vp)
+      case MediaQuery::Landscape
+        isLandscape(vp)
+      case MediaQuery::PrefersDark
+        vp.prefersDark
+      case MediaQuery::PrefersLight
+        not vp.prefersDark
+      case MediaQuery::ReducedMotion
+        vp.reducedMotion
+      case MediaQuery::HighContrast
+        vp.highContrast
+    end
+  end
+
+  private function mergeIf(cond: Bool, a: StylePatch, b: StylePatch) returns StylePatch
+  do
+    if cond
+      return mergePatch(a, b)
+    end
+    return a
+  end
+
+  function resolveNodePatch(rs: ResponsiveStyle, vp: Viewport, parentWidth: Int) returns StylePatch effects [alloc]
+  do
+    var out = mergeIf(vp.width >= 640, rs.base, rs.sm)
+    out = mergeIf(vp.width >= 768, out, rs.md)
+    out = mergeIf(vp.width >= 1024, out, rs.lg)
+    out = mergeIf(vp.width >= 1280, out, rs.xl)
+    for i in 0..listLength(rs.rules)
+      let rule = listGet(rs.rules, i)
+      out = mergeIf(evaluateMediaQuery(rule.query, vp, parentWidth), out, rule.patch)
+    end
+    return out
+  end
+
+  function spacePx(s: Space) returns Int
+  do
+    return pickInt(s == Space::Xs, 4, pickInt(s == Space::Sm, 8, pickInt(s == Space::Md, 12, pickInt(s == Space::Lg, 16, pickInt(s == Space::Xl, 24, 0)))))
+  end
+
+  function resolveLengthPx(packed: Int, parentSize: Int, viewportW: Int, viewportH: Int, fallback: Int) returns Int
+  do
+    return match unpackLength(packed)
+      case UiLength::Px(v)
+        v
+      case UiLength::Rem(v)
+        v * 16
+      case UiLength::RemTenths(t)
+        t * 16 / 10
+      case UiLength::Pct(v)
+        parentSize * v / 100
+      case UiLength::Vw(v)
+        viewportW * v / 100
+      case UiLength::Vh(v)
+        viewportH * v / 100
+      case UiLength::Dvh(v)
+        viewportH * v / 100
+      else
+        fallback
+    end
+  end
+
+  function nodeFontPx(node: UiNodeRec, patch: StylePatch) returns Int
+  do
+    if patch.fontPx > 0
+      return patch.fontPx
+    end
+    if node.kind == NodeKind::Heading
+      return pickInt(node.level == 1, 32, pickInt(node.level == 2, 24, pickInt(node.level == 3, 20, 18)))
+    end
+    let s = node.style.size
+    return pickInt(s == TextSize::Xs, 12, pickInt(s == TextSize::Sm, 14, pickInt(s == TextSize::Lg, 18, pickInt(s == TextSize::Xl, 20, pickInt(s == TextSize::Xl2, 24, pickInt(s == TextSize::Xl3, 30, 16))))))
+  end
+
+  private function estimateLeafH(node: UiNodeRec, p: StylePatch, boxW: Int, innerW: Int, padV: Int) returns Int
+  do
+    let f = nodeFontPx(node, p)
+    let k = node.kind
+    let dLine = pickInt(f + 4 > f * 14 / 10, f + 4, f * 14 / 10)
+    let lineH = pickInt(p.lineH > 0, pickInt(f > f * p.lineH / 100, f, f * p.lineH / 100), dLine)
+    let n = stringLength(node.text)
+    let cw = pickInt(f * 6 / 10 > 6, f * 6 / 10, 6)
+    let cpl = pickInt(innerW / cw > 1, innerW / cw, 1)
+    var lines = 1
+    var col = 0
+    for i in 0..n
+      let nl = stringByteAt(node.text, i) == 10
+      let wrap = not nl and col + 1 > cpl
+      lines = lines + pickInt(nl or wrap, 1, 0)
+      col = pickInt(nl, 0, pickInt(wrap, 1, col + 1))
+    end
+    let textH = pickInt(p.lineClamp > 0 and lines > p.lineClamp, p.lineClamp, lines) * lineH + padV
+    let btnH = pickInt(f + 16 + padV > 36, f + 16 + padV, 36)
+    let inpH = pickInt(f + 18 + padV > 38, f + 18 + padV, 38)
+    let taH = pickInt(f * 4 + padV > 96, f * 4 + padV, 96)
+    let smH = pickInt(f + 8 + padV > pickInt(k == NodeKind::Toggle, 28, 24), f + 8 + padV, pickInt(k == NodeKind::Toggle, 28, 24))
+    let raw = pickInt(k == NodeKind::Button, btnH, pickInt(k == NodeKind::Input or k == NodeKind::Select, inpH, pickInt(k == NodeKind::Textarea, taH, pickInt(k == NodeKind::Toggle or k == NodeKind::Badge or k == NodeKind::Svg, smH, pickInt(k == NodeKind::Divider, 1 + padV, pickInt(k == NodeKind::Spacer, pickInt(padV > 8, padV, 8), pickInt(k == NodeKind::Image or k == NodeKind::Island, pickInt(padV > 120, padV, 120), textH)))))))
+    let a = p.aspect
+    return pickInt(a == UiAspect::Square, boxW, pickInt(a == UiAspect::Standard, boxW * 3 / 4, pickInt(a == UiAspect::Classic, boxW * 2 / 3, pickInt(a == UiAspect::Wide, boxW * 9 / 16, pickInt(a == UiAspect::Ultrawide, boxW * 9 / 21, raw)))))
+  end
+
+  private function rowChildW(node: UiNodeRec, p: StylePatch, availW: Int, vp: Viewport) returns Int
+  do
+    if p.w != 0
+      let w = resolveLengthPx(p.w, availW, vp.width, vp.height, availW)
+      return pickInt(w > 0, w, 0)
+    end
+    let px = resolveLengthPx(p.padX, availW, vp.width, vp.height, spacePx(node.style.pad))
+    let padH = resolveLengthPx(p.padL, availW, vp.width, vp.height, px) + resolveLengthPx(p.padR, availW, vp.width, vp.height, px)
+    let f = nodeFontPx(node, p)
+    let cw = pickInt(f * 6 / 10 > 6, f * 6 / 10, 6)
+    let base = pickInt(stringLength(node.text) * cw + padH > cw, stringLength(node.text) * cw + padH, cw)
+    let k = node.kind
+    let raw = pickInt(k == NodeKind::Spacer, 0, pickInt(k == NodeKind::Divider, 1 + padH, pickInt(k == NodeKind::Svg, pickInt(f > 24, f, 24) + padH, pickInt(k == NodeKind::Button, pickInt(base + 24 > 48, base + 24, 48), pickInt(k == NodeKind::Badge, pickInt(base + 16 > 32, base + 16, 32), pickInt(k == NodeKind::Input or k == NodeKind::Select or k == NodeKind::Textarea, 220, base))))))
+    return pickInt(raw < availW, raw, availW)
+  end
+
+  private function nodePatch(node: UiNodeRec, vp: Viewport, parentW: Int) returns StylePatch effects [alloc]
+  do
+    if node.hasSx
+      return resolveNodePatch(node.sx, vp, parentW)
+    end
+    return sxEmpty()
+  end
+
+  private function clampDim(val: Int, minP: Int, maxP: Int, cap0: Int, ref: Int, vp: Viewport) returns Int
+  do
+    var out = pickInt(val > 0, val, 0)
+    out = pickInt(cap0 > 0 and out > cap0, cap0, out)
+    if maxP != 0
+      let cap = resolveLengthPx(maxP, ref, vp.width, vp.height, out)
+      out = pickInt(cap > 0 and out > cap, cap, out)
+    end
+    let lo = pickInt(minP != 0, resolveLengthPx(minP, ref, vp.width, vp.height, 0), 0)
+    return pickInt(out > lo, out, lo)
+  end
+
+  private function layoutNode(
+    tree: UiTree,
+    id: Int,
+    avail: LayoutRect,
+    env: LayoutEnv,
+    edit boxes: List<LayoutBox>
+  ) returns LayoutRect
+    effects [alloc]
+  do
+    let node = listGet(tree.nodes, id)
+    let vp = env.vp
+    let p = nodePatch(node, vp, avail.width)
+    let nz = pickInt(p.hasZ, p.z, env.z)
+    let kids = childIds(tree, id)
+    if not env.visible or p.display == UiDisplay::Hidden or node.kind == NodeKind::Dialog and not node.open
+      let z = LayoutRect(x: avail.x, y: avail.y, width: 0, height: 0)
+      listPush(edit boxes, LayoutBox(nodeId: id, rect: z, clip: env.clip, zIndex: nz, visible: false, resolvedPatch: p))
+      for i in 0..listLength(kids)
+        let _ = layoutNode(tree, listGet(kids, i), z, LayoutEnv(vp: vp, clip: env.clip, z: nz, visible: false), edit boxes)
+      end
+      return z
+    end
+    let fixed = p.pos == UiPosition::Fixed
+    let refW = pickInt(fixed, vp.width, avail.width)
+    let refH = pickInt(fixed, vp.height, avail.height)
+    let mw = node.style.maxW
+    let cap0 = pickInt(mw == MaxWidth::Sm, 640, pickInt(mw == MaxWidth::Md, 768, pickInt(mw == MaxWidth::Lg, 1024, pickInt(mw == MaxWidth::Xl, 1280, 0))))
+    let boxW = clampDim(resolveLengthPx(p.w, refW, vp.width, vp.height, refW), p.minW, p.maxW, cap0, refW, vp)
+    let hasH = p.h != 0
+    let expH = pickInt(hasH, clampDim(resolveLengthPx(p.h, refH, vp.width, vp.height, 0), p.minH, p.maxH, 0, refH, vp), 0)
+    var boxX = pickInt(p.pos == UiPosition::Absolute, avail.x + resolveLengthPx(p.left, avail.width, vp.width, vp.height, 0), avail.x)
+    var boxY = pickInt(p.pos == UiPosition::Absolute, avail.y + resolveLengthPx(p.top, avail.height, vp.width, vp.height, 0), avail.y)
+    var effClip = env.clip
+    if fixed
+      effClip = LayoutRect(x: 0, y: 0, width: vp.width, height: vp.height)
+      let rx = pickInt(p.right != 0, vp.width - boxW - resolveLengthPx(p.right, vp.width, vp.width, vp.height, 0), 0)
+      boxX = pickInt(p.left != 0, resolveLengthPx(p.left, vp.width, vp.width, vp.height, 0), rx)
+      let by = pickInt(p.bottom != 0 and hasH, vp.height - expH - resolveLengthPx(p.bottom, vp.height, vp.width, vp.height, 0), 0)
+      boxY = pickInt(p.top != 0, resolveLengthPx(p.top, vp.height, vp.width, vp.height, 0), by)
+    end
+    let bp = spacePx(node.style.pad)
+    let px = resolveLengthPx(p.padX, boxW, vp.width, vp.height, bp)
+    let py = resolveLengthPx(p.padY, refH, vp.width, vp.height, bp)
+    let padT = resolveLengthPx(p.padT, refH, vp.width, vp.height, py)
+    let padB = resolveLengthPx(p.padB, refH, vp.width, vp.height, py)
+    let padL = resolveLengthPx(p.padL, boxW, vp.width, vp.height, px)
+    let padR = resolveLengthPx(p.padR, boxW, vp.width, vp.height, px)
+    let contentW = pickInt(boxW > padL + padR, boxW - padL - padR, 0)
+    let gap = pickInt(p.gapPx >= 0, p.gapPx, spacePx(node.style.gap))
+    let boxIdx = listLength(boxes)
+    let preH = pickInt(hasH, expH, pickInt(node.kind == NodeKind::Scroll, refH, 0))
+    let preR = LayoutRect(x: boxX, y: boxY, width: boxW, height: preH)
+    listPush(edit boxes, LayoutBox(nodeId: id, rect: preR, clip: effClip, zIndex: nz, visible: true, resolvedPatch: p))
+    var cClip = effClip
+    if isClippingBox(node, p)
+      cClip = rectIntersect(effClip, LayoutRect(x: boxX, y: boxY, width: boxW, height: pickInt(preH > 0, preH, refH)))
+    end
+    let cEnv = LayoutEnv(vp: vp, clip: cClip, z: nz, visible: true)
+    let ch0 = pickInt(hasH, expH, refH) - padT - padB
+    let inner = LayoutRect(x: boxX + padL, y: boxY + padT, width: contentW, height: pickInt(ch0 > 0, ch0, 0))
+    let contentH = if listLength(kids) == 0
+      estimateLeafH(node, p, boxW, contentW, padT + padB) - padT - padB
+    else
+      layoutKids(tree, node, p, kids, inner, gap, cEnv, edit boxes)
+    end
+    let rawFinalH = pickInt(hasH, expH, clampDim(contentH + padT + padB, p.minH, p.maxH, 0, refH, vp))
+    let finalH = pickInt(not hasH and node.kind == NodeKind::Scroll and refH > 0 and rawFinalH > refH, refH, rawFinalH)
+    let finalR = LayoutRect(x: boxX, y: boxY, width: boxW, height: finalH)
+    listSet(edit boxes, boxIdx, LayoutBox(nodeId: id, rect: finalR, clip: effClip, zIndex: nz, visible: true, resolvedPatch: p))
+    return finalR
+  end
+
+  private function layoutKids(
+    tree: UiTree,
+    node: UiNodeRec,
+    p: StylePatch,
+    kids: List<Int>,
+    inner: LayoutRect,
+    gap: Int,
+    env: LayoutEnv,
+    edit boxes: List<LayoutBox>
+  ) returns Int
+    effects [alloc]
+  do
+    let n = listLength(kids)
+    if node.kind == NodeKind::Grid or p.display == UiDisplay::Grid
+      let cols = pickInt(p.cols > 0, p.cols, pickInt(node.style.cols > 0, node.style.cols, 1))
+      let colW = pickInt((inner.width - gap * (cols - 1)) / cols > 1, (inner.width - gap * (cols - 1)) / cols, 1)
+      var colCur = 0
+      var curY = inner.y
+      var rowH = 0
+      for i in 0..n
+        let cid = listGet(kids, i)
+        let cn = listGet(tree.nodes, cid)
+        let cp = nodePatch(cn, env.vp, inner.width)
+        if cp.pos == UiPosition::Absolute or cp.pos == UiPosition::Fixed or cp.display == UiDisplay::Hidden or cn.kind == NodeKind::Dialog and not cn.open
+          let _ = layoutNode(tree, cid, LayoutRect(x: inner.x, y: curY, width: inner.width, height: inner.height), env, edit boxes)
+        else
+          let span = pickInt(cp.colSpan > 0 and cp.colSpan < cols, cp.colSpan, pickInt(cp.colSpan >= cols, cols, 1))
+          let wrapRow = colCur > 0 and colCur + span > cols
+          curY = curY + pickInt(wrapRow, rowH + gap, 0)
+          colCur = pickInt(wrapRow, 0, colCur)
+          rowH = pickInt(wrapRow, 0, rowH)
+          let cell = LayoutRect(x: inner.x + colCur * (colW + gap), y: curY, width: colW * span + gap * (span - 1), height: inner.height)
+          let cr = layoutNode(tree, cid, cell, env, edit boxes)
+          rowH = pickInt(cr.height > rowH, cr.height, rowH)
+          colCur = colCur + span
+          let endRow = colCur >= cols
+          curY = curY + pickInt(endRow, rowH + gap, 0)
+          colCur = pickInt(endRow, 0, colCur)
+          rowH = pickInt(endRow, 0, rowH)
+        end
+      end
+      return pickInt(colCur > 0, curY + rowH - inner.y, pickInt(curY > inner.y + gap, curY - gap - inner.y, 0))
+    end
+    if node.kind == NodeKind::Row or p.display == UiDisplay::FlexRow
+      var flow = 0
+      var grows = 0
+      var fixedW = 0
+      var specs: List<Int> = listNew()
+      for i in 0..n
+        let cid = listGet(kids, i)
+        let cn = listGet(tree.nodes, cid)
+        let cp = nodePatch(cn, env.vp, inner.width)
+        if cp.pos == UiPosition::Absolute or cp.pos == UiPosition::Fixed or cp.display == UiDisplay::Hidden or cn.kind == NodeKind::Dialog and not cn.open
+          listPush(edit specs, -1)
+        else
+          flow = flow + 1
+          if cn.style.grow or cn.kind == NodeKind::Spacer
+            grows = grows + 1
+            listPush(edit specs, -2)
+          else
+            let w = rowChildW(cn, cp, inner.width, env.vp)
+            fixedW = fixedW + w
+            listPush(edit specs, w)
+          end
+        end
+      end
+      let gapTotal = pickInt(flow > 1, gap * (flow - 1), 0)
+      let rem = pickInt(inner.width > fixedW + gapTotal, inner.width - fixedW - gapTotal, 0)
+      let growW = pickInt(grows > 0, rem / pickInt(grows > 0, grows, 1), 0)
+      var curX = inner.x + pickInt(grows == 0 and rem > 0 and node.style.justify == Justify::Center, rem / 2, pickInt(grows == 0 and rem > 0 and node.style.justify == Justify::End, rem, 0))
+      let stepGap = gap + pickInt(grows == 0 and rem > 0 and node.style.justify == Justify::Between and flow > 1, rem / pickInt(flow > 1, flow - 1, 1), 0)
+      var maxH = 0
+      for i in 0..n
+        let spec = listGet(specs, i)
+        if spec == -1
+          let _ = layoutNode(tree, listGet(kids, i), inner, env, edit boxes)
+        else
+          let cr = layoutNode(tree, listGet(kids, i), LayoutRect(x: curX, y: inner.y, width: pickInt(spec == -2, growW, spec), height: inner.height), env, edit boxes)
+          maxH = pickInt(cr.height > maxH, cr.height, maxH)
+          curX = curX + cr.width + stepGap
+        end
+      end
+      return maxH
+    end
+    if node.kind == NodeKind::Stack
+      var maxH = 0
+      for i in 0..n
+        let h = layoutNode(tree, listGet(kids, i), inner, env, edit boxes).height
+        maxH = pickInt(h > maxH, h, maxH)
+      end
+      return maxH
+    end
+    var curY = inner.y
+    var flow = 0
+    for i in 0..n
+      let cid = listGet(kids, i)
+      let cn = listGet(tree.nodes, cid)
+      let cp = nodePatch(cn, env.vp, inner.width)
+      if cp.pos == UiPosition::Absolute or cp.pos == UiPosition::Fixed
+        let _ = layoutNode(tree, cid, inner, env, edit boxes)
+      else
+        let hid = cp.display == UiDisplay::Hidden or cn.kind == NodeKind::Dialog and not cn.open
+        curY = curY + pickInt(flow > 0 and not hid, gap, 0)
+        let cr = layoutNode(tree, cid, LayoutRect(x: inner.x, y: curY, width: inner.width, height: inner.height), env, edit boxes)
+        curY = curY + pickInt(hid, 0, cr.height)
+        flow = flow + pickInt(hid, 0, 1)
+      end
+    end
+    return pickInt(curY > inner.y, curY - inner.y, 0)
+  end
+
+  function computeLayout(tree: UiTree, rootId: Int, vp: Viewport) returns LayoutTree effects [alloc]
+  do
+    var boxes: List<LayoutBox> = listNew()
+    if isNodeId(tree, rootId)
+      let full = LayoutRect(x: 0, y: 0, width: vp.width, height: vp.height)
+      let _ = layoutNode(tree, rootId, full, LayoutEnv(vp: vp, clip: full, z: 0, visible: true), edit boxes)
+    end
+    return LayoutTree(boxes: boxes, viewportWidth: vp.width, viewportHeight: vp.height)
+  end
+
+  function layoutBoxFor(layout: LayoutTree, nodeId: Int) returns Option<LayoutBox>
+  do
+    for i in 0..listLength(layout.boxes)
+      let b = listGet(layout.boxes, i)
+      if b.nodeId == nodeId
+        return Some(b)
+      end
+    end
+    return None
+  end
+end

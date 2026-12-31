@@ -1,4 +1,14 @@
 namespace spur.ui
+  function inputOf(edit tree: UiTree, kind: InputType, placeholder: String, value: String, style: UiStyle) returns Int
+    effects [alloc]
+  do
+    var n = blankNode(NodeKind::Input, style)
+    n.inputType = kind
+    n.placeholder = placeholder
+    n.value = value
+    return pushNode(edit tree, n)
+  end
+
   function textarea(edit tree: UiTree, id: String, value: String, placeholder: String, style: UiStyle) returns Int
     effects [alloc]
   do
@@ -44,6 +54,43 @@ namespace spur.ui
     var n = blankNode(NodeKind::Svg, style)
     n.viewBox = viewBox
     n.svgPath = svgPath
+    return pushNode(edit tree, n)
+  end
+
+  function svgMulti(edit tree: UiTree, viewBox: String, shapes: List<SvgShape>, style: UiStyle) returns Int
+    effects [alloc]
+  do
+    var n = blankNode(NodeKind::Svg, style)
+    n.viewBox = viewBox
+    n.shapes = shapes
+    return pushNode(edit tree, n)
+  end
+
+  function span(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::Span, style)
+    n.text = content
+    return pushNode(edit tree, n)
+  end
+
+  function strong(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::Strong, style)
+    n.text = content
+    return pushNode(edit tree, n)
+  end
+
+  function em(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::Em, style)
+    n.text = content
+    return pushNode(edit tree, n)
+  end
+
+  function inlineCode(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::InlineCode, style)
+    n.text = content
     return pushNode(edit tree, n)
   end
 

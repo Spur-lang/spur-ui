@@ -87,7 +87,7 @@ namespace spur.ui.layout
     return sxShadow(out, UiShadow::Md)
   end
 
-  function sxInteractiveCard() returns ResponsiveStyle
+  function sxInteractiveCard() returns ResponsiveStyle effects [alloc]
   do
     let base = sxTransition(sxCursor(sxEmpty(), UiCursor::Pointer), UiTransition::Spring)
     var hov = sxBorder(sxEmpty(), 1, UiBorderStyle::Solid, colorToken("border-strong"))
@@ -98,7 +98,7 @@ namespace spur.ui.layout
     return rsActive(rsHover(rsOf(base), hov), act)
   end
 
-  function sxInteractiveButton() returns ResponsiveStyle
+  function sxInteractiveButton() returns ResponsiveStyle effects [alloc]
   do
     let base = sxTransition(sxCursor(sxEmpty(), UiCursor::Pointer), UiTransition::Fast)
     let hov = sxScale(sxEmpty(), 102)
@@ -106,7 +106,7 @@ namespace spur.ui.layout
     return rsActive(rsHover(rsOf(base), hov), act)
   end
 
-  function rsHideOnMobile(base: StylePatch) returns ResponsiveStyle
+  function rsHideOnMobile(base: StylePatch) returns ResponsiveStyle effects [alloc]
   do
     let shown = if base.display == UiDisplay::Unset
       UiDisplay::Block
@@ -118,7 +118,7 @@ namespace spur.ui.layout
     return rsMd(rsOf(hiddenBase), shownMd)
   end
 
-  function rsShowOnMobileOnly(base: StylePatch) returns ResponsiveStyle
+  function rsShowOnMobileOnly(base: StylePatch) returns ResponsiveStyle effects [alloc]
   do
     let shown = if base.display == UiDisplay::Unset
       UiDisplay::Block
@@ -130,14 +130,14 @@ namespace spur.ui.layout
     return rsMd(rsOf(visibleBase), hiddenMd)
   end
 
-  function rsStackToRow() returns ResponsiveStyle
+  function rsStackToRow() returns ResponsiveStyle effects [alloc]
   do
     let base = sxDisplay(sxEmpty(), UiDisplay::FlexCol)
     let md = sxDisplay(sxEmpty(), UiDisplay::FlexRow)
     return rsMd(rsOf(base), md)
   end
 
-  function rsResponsiveCols(baseCols: Int, mdCols: Int, lgCols: Int) returns ResponsiveStyle
+  function rsResponsiveCols(baseCols: Int, mdCols: Int, lgCols: Int) returns ResponsiveStyle effects [alloc]
   do
     let base = sxCols(sxDisplay(sxEmpty(), UiDisplay::Grid), baseCols)
     let md = sxCols(sxEmpty(), mdCols)

@@ -131,6 +131,26 @@ namespace spur.ui
     end
   end
 
+  function animationName(a: UiAnimation) returns String
+  do
+    return match a
+      case UiAnimation::Unset
+        ""
+      case UiAnimation::FadeIn
+        "fade-in"
+      case UiAnimation::SlideUp
+        "slide-up"
+      case UiAnimation::SlideDown
+        "slide-down"
+      case UiAnimation::ScaleIn
+        "scale-in"
+      case UiAnimation::Float
+        "float"
+      case UiAnimation::Pulse
+        "pulse"
+    end
+  end
+
   function displayName(d: UiDisplay) returns String
   do
     return match d
@@ -185,15 +205,46 @@ namespace spur.ui
     putOptColor(edit doc, o, "fg", p.fg)
     putOptColor(edit doc, o, "borderColor", p.borderColor)
     if p.gradient.hasGradient
-      let fromStr = formatColor(p.gradient.from)
-      let toStr = formatColor(p.gradient.to)
-      if stringLength(fromStr) > 0 and stringLength(toStr) > 0
-        let g = stdlib::json::addObject(edit doc)
-        putInt(edit doc, g, "angle", clampRange(p.gradient.angle, -360, 360))
-        putStr(edit doc, g, "from", fromStr)
-        putStr(edit doc, g, "to", toStr)
-        let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "gradient", valueId: g))
+      match p.gradient.kind
+        case UiGradientKind::None
+          let _ = 0
+        case UiGradientKind::Linear
+          let fromStr = formatColor(p.gradient.from)
+          let toStr = formatColor(p.gradient.to)
+          if stringLength(fromStr) > 0 and stringLength(toStr) > 0
+            let g = stdlib::json::addObject(edit doc)
+            putInt(edit doc, g, "angle", clampRange(p.gradient.angle, -360, 360))
+            putStr(edit doc, g, "from", fromStr)
+            putStr(edit doc, g, "to", toStr)
+            let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "gradient", valueId: g))
+          end
+        case UiGradientKind::Linear3
+          let fromStr = formatColor(p.gradient.from)
+          let viaStr = formatColor(p.gradient.via)
+          let toStr = formatColor(p.gradient.to)
+          if stringLength(fromStr) > 0 and stringLength(viaStr) > 0 and stringLength(toStr) > 0
+            let g = stdlib::json::addObject(edit doc)
+            putStr(edit doc, g, "kind", "linear3")
+            putInt(edit doc, g, "angle", clampRange(p.gradient.angle, -360, 360))
+            putStr(edit doc, g, "from", fromStr)
+            putStr(edit doc, g, "via", viaStr)
+            putStr(edit doc, g, "to", toStr)
+            let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "gradient", valueId: g))
+          end
+        case UiGradientKind::Radial
+          let fromStr = formatColor(p.gradient.from)
+          let toStr = formatColor(p.gradient.to)
+          if stringLength(fromStr) > 0 and stringLength(toStr) > 0
+            let g = stdlib::json::addObject(edit doc)
+            putStr(edit doc, g, "kind", "radial")
+            putStr(edit doc, g, "from", fromStr)
+            putStr(edit doc, g, "to", toStr)
+            let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "gradient", valueId: g))
+          end
       end
+    end
+    if p.textGradient
+      putBool(edit doc, o, "textGradient", true)
     end
     if p.borderW >= 0
       putInt(edit doc, o, "borderW", clampRange(p.borderW, 0, 16))
@@ -292,6 +343,10 @@ namespace spur.ui
     end
     putOptStr(edit doc, o, "cursor", cursorName(p.cursor))
     putOptStr(edit doc, o, "transition", transitionName(p.transition))
+    putOptStr(edit doc, o, "anim", animationName(p.anim))
+    if p.animDelayMs >= 0
+      putInt(edit doc, o, "animDelay", clampRange(p.animDelayMs, 0, 5000))
+    end
     if p.scale > 0
       putInt(edit doc, o, "scale", clampRange(p.scale, 50, 200))
     end
@@ -304,6 +359,18 @@ namespace spur.ui
     if p.hasRot
       putInt(edit doc, o, "rot", clampRange(p.rot, -360, 360))
     end
+    if p.container
+      putBool(edit doc, o, "container", true)
+    end
+  end
+
+  private function encodePatchObj(edit doc: stdlib::json::JsonDoc, p: StylePatch) returns Int effects [alloc]
+  do
+    let o = stdlib::json::addObject(edit doc)
+    putPatchVisuals(edit doc, o, p)
+    putPatchBox(edit doc, o, p)
+    putPatchLayoutTypeMotion(edit doc, o, p)
+    return o
   end
 
   private function putSlotPatch(edit doc: stdlib::json::JsonDoc, sxObj: Int, slotKey: String, p: StylePatch) effects [alloc]
@@ -311,12 +378,75 @@ namespace spur.ui
     if isPatchEmpty(p)
       return
     end
-    let o = stdlib::json::addObject(edit doc)
-    putPatchVisuals(edit doc, o, p)
-    putPatchBox(edit doc, o, p)
-    putPatchLayoutTypeMotion(edit doc, o, p)
+    let o = encodePatchObj(edit doc, p)
     if unwrapOr(stdlib::json::objectLen(doc, o), 0) > 0
       let _ = stdlib::json::objectSet(edit doc, sxObj, stdlib::json::ObjectEntry(key: slotKey, valueId: o))
+    end
+  end
+
+  private function encodeMediaQuery(edit doc: stdlib::json::JsonDoc, q: MediaQuery) returns Int effects [alloc]
+  do
+    let o = stdlib::json::addObject(edit doc)
+    match q
+      case MediaQuery::MinWidth(px)
+        putStr(edit doc, o, "k", "min_w")
+        putInt(edit doc, o, "px", clampRange(px, 1, 10000))
+      case MediaQuery::MaxWidth(px)
+        putStr(edit doc, o, "k", "max_w")
+        putInt(edit doc, o, "px", clampRange(px, 1, 10000))
+      case MediaQuery::WidthBetween(minPx, maxPx)
+        putStr(edit doc, o, "k", "between_w")
+        putInt(edit doc, o, "min", clampRange(minPx, 1, 10000))
+        putInt(edit doc, o, "max", clampRange(maxPx, 1, 10000))
+      case MediaQuery::ContainerMin(px)
+        putStr(edit doc, o, "k", "cq_min")
+        putInt(edit doc, o, "px", clampRange(px, 1, 10000))
+      case MediaQuery::ContainerMax(px)
+        putStr(edit doc, o, "k", "cq_max")
+        putInt(edit doc, o, "px", clampRange(px, 1, 10000))
+      case MediaQuery::Touch
+        putStr(edit doc, o, "k", "touch")
+      case MediaQuery::Mouse
+        putStr(edit doc, o, "k", "mouse")
+      case MediaQuery::Portrait
+        putStr(edit doc, o, "k", "portrait")
+      case MediaQuery::Landscape
+        putStr(edit doc, o, "k", "landscape")
+      case MediaQuery::PrefersDark
+        putStr(edit doc, o, "k", "dark")
+      case MediaQuery::PrefersLight
+        putStr(edit doc, o, "k", "light")
+      case MediaQuery::ReducedMotion
+        putStr(edit doc, o, "k", "reduced_motion")
+      case MediaQuery::HighContrast
+        putStr(edit doc, o, "k", "high_contrast")
+    end
+    return o
+  end
+
+  private function putMediaRules(edit doc: stdlib::json::JsonDoc, sxObj: Int, rules: List<MediaRule>) effects [alloc]
+  do
+    if not hasNonEmptyRule(rules)
+      return
+    end
+    let arr = stdlib::json::addArray(edit doc)
+    var count = 0
+    for i in 0..listLength(rules)
+      let rule = listGet(rules, i)
+      if not isPatchEmpty(rule.patch)
+        let pObj = encodePatchObj(edit doc, rule.patch)
+        if unwrapOr(stdlib::json::objectLen(doc, pObj), 0) > 0
+          let item = stdlib::json::addObject(edit doc)
+          let qObj = encodeMediaQuery(edit doc, rule.query)
+          let _ = stdlib::json::objectSet(edit doc, item, stdlib::json::ObjectEntry(key: "q", valueId: qObj))
+          let _ = stdlib::json::objectSet(edit doc, item, stdlib::json::ObjectEntry(key: "p", valueId: pObj))
+          let _ = stdlib::json::arrayPush(edit doc, arr, item)
+          count = count + 1
+        end
+      end
+    end
+    if count > 0
+      let _ = stdlib::json::objectSet(edit doc, sxObj, stdlib::json::ObjectEntry(key: "rules", valueId: arr))
     end
   end
 
@@ -331,6 +461,7 @@ namespace spur.ui
     putSlotPatch(edit doc, sxObj, "md", rs.md)
     putSlotPatch(edit doc, sxObj, "lg", rs.lg)
     putSlotPatch(edit doc, sxObj, "xl", rs.xl)
+    putMediaRules(edit doc, sxObj, rs.rules)
     return sxObj
   end
 

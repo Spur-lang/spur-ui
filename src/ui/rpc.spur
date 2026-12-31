@@ -1,0 +1,268 @@
+namespace spur.ui.rpc
+  use spur::ui
+
+  -- Typed full-stack RPC client helpers built on AppCmd::HttpFetch & AppCmd::WsSend.
+
+  record RpcError
+    code: String
+    message: String
+    status: Int
+  end
+
+  record RpcResponse
+    requestId: String
+    ok: Bool
+    status: Int
+    dataJson: String
+    error: RpcError
+  end
+
+  record RpcClient
+    baseUrl: String
+    nextSeq: Int
+    prefix: String
+  end
+
+  record RpcCall
+    requestId: String
+    cmd: AppCmd
+  end
+
+  function rpcNoError() returns RpcError
+  do
+    return RpcError(code: "", message: "", status: 0)
+  end
+
+  function rpcClientNew(baseUrl: String) returns RpcClient
+  do
+    return RpcClient(baseUrl: baseUrl, nextSeq: 1, prefix: "rpc")
+  end
+
+  function rpcNextId(edit client: RpcClient, procedure: String) returns String effects [alloc]
+  do
+    let seq = client.nextSeq
+    client.nextSeq = seq + 1
+    let seqText = stdlib::text::formatInt64(seq as Int64)
+    let head = stringConcat(client.prefix, ":")
+    let mid = stringConcat(head, procedure)
+    return stringConcat(stringConcat(mid, ":"), seqText)
+  end
+
+  private function putStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, value)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function putInt(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Int) effects [alloc]
+  do
+    let v = stdlib::json::addInt(edit doc, value as Int64)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function joinUrl(baseUrl: String, procedure: String) returns String effects [alloc]
+  do
+    let bn = stringLength(baseUrl)
+    let pn = stringLength(procedure)
+    if bn == 0
+      return procedure
+    end
+    if pn == 0
+      return baseUrl
+    end
+    let baseSlash = stringByteAt(baseUrl, bn - 1) == 47
+    let procSlash = stringByteAt(procedure, 0) == 47
+    if baseSlash and procSlash
+      return stringConcat(baseUrl, stringSlice(procedure, 1, pn))
+    end
+    if baseSlash or procSlash
+      return stringConcat(baseUrl, procedure)
+    end
+    return stringConcat(stringConcat(baseUrl, "/"), procedure)
+  end
+
+  function rpcEnvelopeJson(requestId: String, procedure: String, payloadJson: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    putInt(edit doc, obj, "v", 1)
+    putStr(edit doc, obj, "id", requestId)
+    putStr(edit doc, obj, "procedure", procedure)
+    putStr(edit doc, obj, "payload", payloadJson)
+    let _ = stdlib::json::setRoot(edit doc, obj)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  function rpcPost(requestId: String, url: String, procedure: String, payloadJson: String) returns AppCmd effects [alloc]
+  do
+    let body = rpcEnvelopeJson(requestId, procedure, payloadJson)
+    return cmdHttpFetch(requestId, "POST", url, body)
+  end
+
+  function rpcCallCmd(edit client: RpcClient, procedure: String, payloadJson: String) returns RpcCall effects [alloc]
+  do
+    let requestId = rpcNextId(edit client, procedure)
+    let url = joinUrl(client.baseUrl, procedure)
+    return RpcCall(requestId: requestId, cmd: rpcPost(requestId, url, procedure, payloadJson))
+  end
+
+  function rpcGetCmd(edit client: RpcClient, procedure: String, query: String) returns RpcCall effects [alloc]
+  do
+    let requestId = rpcNextId(edit client, procedure)
+    let base = joinUrl(client.baseUrl, procedure)
+    let qn = stringLength(query)
+    let url = if qn == 0
+      base
+    else if stringByteAt(query, 0) == 63
+      stringConcat(base, query)
+    else
+      stringConcat(stringConcat(base, "?"), query)
+    end
+    return RpcCall(requestId: requestId, cmd: cmdHttpFetch(requestId, "GET", url, ""))
+  end
+
+  function rpcWsSendCmd(connId: String, requestId: String, procedure: String, payloadJson: String) returns AppCmd
+    effects [alloc]
+  do
+    let envelope = rpcEnvelopeJson(requestId, procedure, payloadJson)
+    return cmdWsSend(connId, envelope)
+  end
+
+  function rpcMatches(ev: UiEvent, requestId: String) returns Bool
+  do
+    let isRpcKind = ev.kind == UiEventKind::Http or ev.kind == UiEventKind::Ws
+    return isRpcKind and ev.id == requestId
+  end
+
+  private function isTransportFailure(ev: UiEvent) returns Bool
+  do
+    if not ev.ok
+      return true
+    end
+    return ev.kind == UiEventKind::Http and ev.status >= 400
+  end
+
+  private function transportError(ev: UiEvent) returns RpcError
+  do
+    let code = if ev.status > 0
+      "HTTP_ERROR"
+    else
+      "TRANSPORT_ERROR"
+    end
+    let msg = if stringLength(ev.value) > 0
+      ev.value
+    else if ev.status > 0
+      "HTTP request failed"
+    else
+      "RPC transport error"
+    end
+    return RpcError(code: code, message: msg, status: ev.status)
+  end
+
+  private function decodeErrorObject(doc: stdlib::json::JsonDoc, errNode: Int, status: Int) returns RpcError effects [alloc]
+  do
+    if stdlib::json::kind(doc, errNode) != Some(stdlib::json::JsonKind::Object)
+      return RpcError(code: "INVALID_ENVELOPE", message: "RPC error field must be an object", status: status)
+    end
+    var code = "RPC_ERROR"
+    match stdlib::json::objectGet(doc, errNode, "code")
+      case None
+      case Some(v)
+        match stdlib::json::asString(doc, v)
+          case Some(s)
+            if stringLength(s) > 0
+              code = s
+            end
+          case None
+            return RpcError(code: "INVALID_ENVELOPE", message: "RPC error.code must be a string", status: status)
+        end
+    end
+    var msg = "RPC request failed"
+    match stdlib::json::objectGet(doc, errNode, "message")
+      case None
+      case Some(v)
+        match stdlib::json::asString(doc, v)
+          case Some(s)
+            msg = s
+          case None
+            return RpcError(code: "INVALID_ENVELOPE", message: "RPC error.message must be a string", status: status)
+        end
+    end
+    var finalStatus = status
+    if finalStatus <= 0
+      match stdlib::json::objectGet(doc, errNode, "status")
+        case None
+        case Some(v)
+          match stdlib::json::asInt(doc, v)
+            case Some(i)
+              finalStatus = i as Int
+            case None
+              return RpcError(code: "INVALID_ENVELOPE", message: "RPC error.status must be an int", status: status)
+          end
+      end
+    end
+    return RpcError(code: code, message: msg, status: finalStatus)
+  end
+
+  private function decodeParsedDoc(edit doc: stdlib::json::JsonDoc, ev: UiEvent) returns Result<RpcResponse, RpcError>
+    effects [alloc]
+  do
+    let rootId = stdlib::json::root(doc)
+    if stdlib::json::kind(doc, rootId) == Some(stdlib::json::JsonKind::Object)
+      match stdlib::json::objectGet(doc, rootId, "ok")
+        case Some(okNode)
+          let okFlag = match stdlib::json::asBool(doc, okNode)
+            case Some(b)
+              b
+            case None
+              return Err(RpcError(code: "INVALID_ENVELOPE", message: "RPC envelope field 'ok' must be a bool", status: ev.status))
+          end
+          if okFlag
+            if isTransportFailure(ev)
+              return Err(transportError(ev))
+            end
+            let dataJson = match stdlib::json::objectGet(doc, rootId, "data")
+              case None
+                "null"
+              case Some(dataNode)
+                let _ = stdlib::json::setRoot(edit doc, dataNode)
+                stdlib::json::stringify(doc)
+            end
+            return Ok(RpcResponse(requestId: ev.id, ok: true, status: ev.status, dataJson: dataJson, error: rpcNoError()))
+          end
+          return match stdlib::json::objectGet(doc, rootId, "error")
+            case None
+              Err(RpcError(code: "RPC_ERROR", message: "RPC request failed", status: ev.status))
+            case Some(errNode)
+              Err(decodeErrorObject(doc, errNode, ev.status))
+          end
+        case None
+      end
+    end
+    if isTransportFailure(ev)
+      return Err(transportError(ev))
+    end
+    return Ok(RpcResponse(requestId: ev.id, ok: true, status: ev.status, dataJson: ev.value, error: rpcNoError()))
+  end
+
+  function rpcDecodeEvent(ev: UiEvent) returns Result<RpcResponse, RpcError> effects [alloc]
+  do
+    if ev.kind != UiEventKind::Http and ev.kind != UiEventKind::Ws
+      return Err(RpcError(code: "INVALID_EVENT", message: "event is not an HTTP or WS RPC response", status: ev.status))
+    end
+    var doc = match stdlib::json::parse(ev.value)
+      case Ok(d)
+        d
+      case Err(_)
+        if isTransportFailure(ev)
+          return Err(transportError(ev))
+        end
+        return Err(RpcError(code: "INVALID_JSON", message: "malformed RPC response JSON", status: ev.status))
+    end
+    let result = decodeParsedDoc(edit doc, ev)
+    stdlib::json::docDrop(take doc)
+    return result
+  end
+end

@@ -4,7 +4,8 @@
 
 const EVENT_KINDS = new Set([
   "click", "input", "toggle", "submit", "route", "kv", "db", "http", "cookie", "clipboard", "timer",
-  "key", "close", "ws", "sse", "file",
+  "key", "close", "ws", "sse", "file", "viewport", "back",
+  "scroll", "hover", "focus", "pointer",
 ]);
 const MAX_EVENTS_PER_PUMP = 256;
 /** Backpressure: events arriving while this many are queued are dropped (a runaway socket cannot OOM the tab). */

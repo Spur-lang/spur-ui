@@ -2,7 +2,7 @@
 // Text only ever goes through `textContent`; URLs only through `isSafeUrl`; SVG paths and custom
 // `sx` rules pass strict allowlists (zero `innerHTML`).
 import { CONTAINERS, computeClassName, normalizeKind } from "./dom_style.mjs";
-import { ensureCustomStyleClass } from "./dom_custom_style.mjs";
+import { ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
 import { afterChildren } from "./dom_forms.mjs";
 import { applyA11y } from "./dom_a11y.mjs";
 import { META, keyOf, kids, nonEmpty, safeOrNull, setAttr, setProp, setText, strOrNull, tagFor, textOf } from "./dom_util.mjs";
@@ -11,9 +11,16 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const VIEWBOX_RE = /^-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?$/;
 const SVG_PATH_RE = /^[0-9a-zA-Z.,\-\s]+$/;
 const MAX_SVG_PATH_LEN = 4096;
+const MAX_SVG_SHAPES = 256;
 
-/** A `button` / `link` with no children renders its `text`; with children, the children are its label. */
-export const textOnly = (k, node) => (k === "button" || k === "link") && kids(node).length === 0;
+export const ALLOWED_INPUT_TYPES = new Set([
+  "text", "password", "email", "number", "search", "url", "tel", "date", "time", "range", "color",
+]);
+export const ALLOWED_DIRS = new Set(["ltr", "rtl", "auto"]);
+
+/** `button` / `link` / `text` with no children render `text`; `code` manages its inner `<code>` children. */
+export const textOnly = (k, node) =>
+  k === "code" || ((k === "button" || k === "link" || k === "text") && kids(node).length === 0);
 
 function createSvgNode(doc, tag) {
   return typeof doc.createElementNS === "function" ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
@@ -25,13 +32,96 @@ function safeViewBox(v) {
   return VIEWBOX_RE.test(trimmed) ? trimmed : "0 0 24 24";
 }
 
+function safePathData(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_SVG_PATH_LEN) return null;
+  return SVG_PATH_RE.test(raw) ? raw : null;
+}
+
 function safeSvgPath(node) {
   const raw = node.svgPath !== undefined ? node.svgPath
     : node.d !== undefined ? node.d
       : node.path !== undefined ? node.path
         : node.text;
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_SVG_PATH_LEN) return null;
-  return SVG_PATH_RE.test(raw) ? raw : null;
+  return safePathData(raw);
+}
+
+function safeSvgColor(v) {
+  if (v === "none") return "none";
+  return isSafeColor(v) ? v : null;
+}
+
+function safeSvgNum(v, min, max) {
+  return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? String(v) : null;
+}
+
+function applyShapePaint(shapeEl, sh) {
+  const fill = safeSvgColor(sh.fill);
+  setAttr(shapeEl, "fill", fill ?? "none");
+  const stroke = safeSvgColor(sh.stroke);
+  setAttr(shapeEl, "stroke", stroke);
+  if (typeof sh.sw === "number" && Number.isFinite(sh.sw)) {
+    const sw = Math.min(32, Math.max(0, sh.sw));
+    setAttr(shapeEl, "stroke-width", String(sw));
+  }
+  if (typeof sh.op === "number" && Number.isFinite(sh.op)) {
+    const op = Math.min(100, Math.max(0, sh.op));
+    setAttr(shapeEl, "opacity", String(op / 100));
+  }
+}
+
+function createSvgShape(doc, sh) {
+  if (sh === null || typeof sh !== "object") return null;
+  if (sh.t === "path") {
+    const d = safePathData(sh.d);
+    if (d === null) return null;
+    const s = createSvgNode(doc, "path");
+    s.setAttribute("d", d);
+    applyShapePaint(s, sh);
+    return s;
+  }
+  if (sh.t === "circle") {
+    const cx = safeSvgNum(sh.x, -10000, 10000);
+    const cy = safeSvgNum(sh.y, -10000, 10000);
+    const r = safeSvgNum(sh.r, 0, 10000);
+    if (cx === null || cy === null || r === null) return null;
+    const s = createSvgNode(doc, "circle");
+    s.setAttribute("cx", cx);
+    s.setAttribute("cy", cy);
+    s.setAttribute("r", r);
+    applyShapePaint(s, sh);
+    return s;
+  }
+  if (sh.t === "rect") {
+    const x = safeSvgNum(sh.x, -10000, 10000);
+    const y = safeSvgNum(sh.y, -10000, 10000);
+    const w = safeSvgNum(sh.w, 0, 10000);
+    const h = safeSvgNum(sh.h, 0, 10000);
+    if (x === null || y === null || w === null || h === null) return null;
+    const s = createSvgNode(doc, "rect");
+    s.setAttribute("x", x);
+    s.setAttribute("y", y);
+    s.setAttribute("width", w);
+    s.setAttribute("height", h);
+    const rx = safeSvgNum(sh.rx, 0, 10000);
+    if (rx !== null && sh.rx > 0) s.setAttribute("rx", rx);
+    applyShapePaint(s, sh);
+    return s;
+  }
+  if (sh.t === "line") {
+    const x1 = safeSvgNum(sh.x, -10000, 10000);
+    const y1 = safeSvgNum(sh.y, -10000, 10000);
+    const x2 = safeSvgNum(sh.x2, -10000, 10000);
+    const y2 = safeSvgNum(sh.y2, -10000, 10000);
+    if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
+    const s = createSvgNode(doc, "line");
+    s.setAttribute("x1", x1);
+    s.setAttribute("y1", y1);
+    s.setAttribute("x2", x2);
+    s.setAttribute("y2", y2);
+    applyShapePaint(s, sh);
+    return s;
+  }
+  return null;
 }
 
 export function updateEl(el, node, k, tag) {
@@ -46,9 +136,18 @@ export function updateEl(el, node, k, tag) {
   }
   setAttr(el, "data-spur-id", strOrNull(node.id));
   setAttr(el, "data-spur-key", keyOf(node));
+  const rawDir = typeof node.dir === "string" ? node.dir : "";
+  setAttr(el, "dir", ALLOWED_DIRS.has(rawDir) ? rawDir : null);
+  const evBits = typeof node.ev === "number" && Number.isFinite(node.ev) && node.ev > 0 && node.ev <= 15
+    ? (node.ev | 0)
+    : 0;
+  setAttr(el, "data-spur-ev", evBits > 0 ? String(evBits) : null);
   let label = nonEmpty(node.aria); // `aria` on any node -> `aria-label`
   switch (k) {
-    case "text": case "heading": case "badge":
+    case "text":
+      if (textOnly(k, node)) setText(el, textOf(node));
+      break;
+    case "heading": case "badge": case "span": case "strong": case "em": case "inline_code":
       setText(el, textOf(node));
       break;
     case "button":
@@ -62,21 +161,39 @@ export function updateEl(el, node, k, tag) {
       setAttr(el, "rel", href !== null && /^https?:/i.test(href) ? "noopener noreferrer" : null);
       break;
     }
-    case "code":
-      setText(el.firstChild, textOf(node));
+    case "code": {
+      const codeEl = el.firstChild;
+      const codeKids = kids(node);
+      if (codeKids.length > 0) {
+        codeEl.textContent = "";
+        const subSt = { doc: el.ownerDocument, ctx: {}, mounts: [], updates: [], dialogs: [] };
+        for (const child of codeKids) codeEl.appendChild(createEl(child, subSt, "code"));
+      } else {
+        const txt = textOf(node);
+        if (codeEl.childNodes.length > 0) codeEl.textContent = txt;
+        else setText(codeEl, txt);
+      }
       break;
+    }
     case "toggle":
       setProp(el.firstChild, "checked", node.checked === true);
       setProp(el.firstChild, "disabled", node.disabled === true);
       setText(el.lastChild, textOf(node));
       break;
     case "input": case "textarea": {
+      if (k === "input") {
+        const rawType = typeof node.inputType === "string" ? node.inputType : "";
+        setAttr(el, "type", ALLOWED_INPUT_TYPES.has(rawType) ? rawType : "text");
+      }
       // Only write when different: keeps focus, caret and selection intact.
       const v = strOrNull(node.value) ?? "";
       if (el.value !== v) el.value = v;
       setAttr(el, "placeholder", strOrNull(node.placeholder));
       label ??= strOrNull(node.placeholder);
       setProp(el, "disabled", node.disabled === true);
+      const ro = node.readOnly === true;
+      setProp(el, "readOnly", ro);
+      setAttr(el, "readonly", ro ? "" : null);
       break;
     }
     case "select":
@@ -96,7 +213,24 @@ export function updateEl(el, node, k, tag) {
       break;
     case "svg":
       setAttr(el, "viewBox", safeViewBox(node.viewBox));
-      if (el.firstChild) setAttr(el.firstChild, "d", safeSvgPath(node));
+      if (Array.isArray(node.shapes) && node.shapes.length > 0) {
+        setAttr(el, "stroke", null);
+        setAttr(el, "stroke-width", null);
+        while (el.firstChild) el.removeChild(el.firstChild);
+        const limit = Math.min(node.shapes.length, MAX_SVG_SHAPES);
+        for (let i = 0; i < limit; i += 1) {
+          const shapeEl = createSvgShape(el.ownerDocument, node.shapes[i]);
+          if (shapeEl !== null) el.appendChild(shapeEl);
+        }
+      } else {
+        setAttr(el, "stroke", "currentColor");
+        setAttr(el, "stroke-width", "2");
+        if (el.childNodes.length !== 1 || el.firstChild.tagName !== "PATH" || el.firstChild.hasAttribute("fill")) {
+          while (el.firstChild) el.removeChild(el.firstChild);
+          el.appendChild(createSvgNode(el.ownerDocument, "path"));
+        }
+        setAttr(el.firstChild, "d", safeSvgPath(node));
+      }
       setAttr(el, "aria-hidden", label ? null : "true");
       break;
     case "island":
@@ -134,7 +268,7 @@ export function createEl(node, st, parentK) {
     el.appendChild(createSvgNode(st.doc, "path"));
   } else if (k === "spacer") el.setAttribute("aria-hidden", "true");
   updateEl(el, node, k, tag);
-  if (CONTAINERS.has(k)) for (const child of kids(node)) el.appendChild(createEl(child, st, k));
+  if (CONTAINERS.has(k) && k !== "code") for (const child of kids(node)) el.appendChild(createEl(child, st, k));
   afterChildren(el, node, k, st);
   if (k === "island") st.mounts.push([el, node]);
   return el;

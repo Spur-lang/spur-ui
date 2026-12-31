@@ -5,19 +5,20 @@ import { setAttr, strOrNull } from "./dom_util.mjs";
 export const ALLOWED_ARIA_ROLES = new Set([
   "combobox", "listbox", "option", "menu", "menuitem", "tablist", "tab", "tabpanel",
   "switch", "alert", "status", "dialog", "tooltip", "region", "search", "navigation",
-  "progressbar", "group",
+  "progressbar", "group", "table", "grid", "row", "columnheader", "gridcell",
 ]);
 
 const ALLOWED_LIVE = new Set(["polite", "assertive"]);
 const ALLOWED_HASPOPUP = new Set(["listbox", "menu", "dialog", "true"]);
+const ALLOWED_SORT = new Set(["none", "ascending", "descending"]);
 const SAFE_ID_RE = /^[A-Za-z0-9_:-]{1,128}$/;
 const MAX_ID_LIST_LEN = 256;
 
 const MANAGED_ATTRS = Object.freeze([
   "role",
   "aria-expanded", "aria-selected", "aria-pressed", "aria-checked",
-  "aria-invalid", "aria-required", "aria-modal",
-  "aria-live", "aria-haspopup",
+  "aria-invalid", "aria-required", "aria-modal", "aria-busy",
+  "aria-live", "aria-haspopup", "aria-sort",
   "aria-controls", "aria-activedescendant", "aria-describedby", "aria-labelledby",
   "tabindex",
   "data-spur-nav-keys", "data-spur-dismiss-outside",
@@ -77,11 +78,14 @@ export function applyA11y(el, node) {
   setAttr(el, "aria-invalid", boolFlag(own(a, "invalid")));
   setAttr(el, "aria-required", boolFlag(own(a, "required")));
   setAttr(el, "aria-modal", boolFlag(own(a, "modal")));
+  setAttr(el, "aria-busy", boolFlag(own(a, "busy")));
 
   const live = own(a, "live");
   setAttr(el, "aria-live", typeof live === "string" && ALLOWED_LIVE.has(live) ? live : null);
   const hasPopup = own(a, "hasPopup");
   setAttr(el, "aria-haspopup", typeof hasPopup === "string" && ALLOWED_HASPOPUP.has(hasPopup) ? hasPopup : null);
+  const sort = own(a, "sort");
+  setAttr(el, "aria-sort", typeof sort === "string" && ALLOWED_SORT.has(sort) ? sort : null);
 
   setAttr(el, "aria-controls", safeId(own(a, "controls")));
   setAttr(el, "aria-activedescendant", safeId(own(a, "activeDescendant")));

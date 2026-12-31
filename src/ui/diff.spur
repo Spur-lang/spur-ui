@@ -1,0 +1,430 @@
+namespace spur.ui.diff
+  use spur::ui
+
+  choice PatchOp
+    CreateNode(nodeId: Int, kind: NodeKind, key: String, id: String, text: String, href: String, src: String, alt: String, placeholder: String, value: String, flags: Int, level: Int, aria: String, styleJson: String)
+    SetText(nodeId: Int, text: String)
+    SetValue(nodeId: Int, value: String)
+    SetFlags(nodeId: Int, flags: Int)
+    SetAttr(nodeId: Int, attrId: Int, val: String)
+    SetStyle(nodeId: Int, styleJson: String)
+    AppendChild(parentId: Int, childId: Int)
+    InsertBefore(parentId: Int, childId: Int, beforeId: Int)
+    RemoveNode(nodeId: Int)
+    SetRoot(rootId: Int)
+  end
+
+  record PatchBatch
+    ops: List<PatchOp>
+  end
+
+  private function kindTable() returns Array<NodeKind, 23>
+  do
+    return [NodeKind::Row, NodeKind::Col, NodeKind::Stack, NodeKind::Scroll, NodeKind::Grid, NodeKind::Box, NodeKind::Text, NodeKind::Heading, NodeKind::Button, NodeKind::Input, NodeKind::Toggle, NodeKind::Link, NodeKind::Code, NodeKind::Badge, NodeKind::Image, NodeKind::Island, NodeKind::Spacer, NodeKind::Textarea, NodeKind::Select, NodeKind::SelectOption, NodeKind::Dialog, NodeKind::Divider, NodeKind::Svg]
+  end
+
+  private function nodeKindToId(k: NodeKind) returns Int
+  do
+    let kinds = kindTable()
+    for i in 0..23
+      if arrayGet(kinds, i) == k
+        return i
+      end
+    end
+    return 5
+  end
+
+  private function nodeFlags(n: UiNodeRec) returns Int
+  do
+    var f = 0
+    if n.checked
+      f = f + 1
+    end
+    if n.disabled
+      f = f + 2
+    end
+    if n.open
+      f = f + 4
+    end
+    return f
+  end
+
+  private function styleEq(a: UiStyle, b: UiStyle) returns Bool
+  do
+    return a.tone == b.tone and a.surface == b.surface and a.pad == b.pad and a.gap == b.gap and a.radius == b.radius and a.align == b.align and a.justify == b.justify and a.size == b.size and a.weight == b.weight and clampCols(a.cols) == clampCols(b.cols) and a.grow == b.grow and a.wrap == b.wrap and a.mono == b.mono and a.maxW == b.maxW
+  end
+
+  private function pushKv(edit out: Bytes, k: String, v: String, q: String) effects [alloc]
+  do
+    if stringLength(v) > 0
+      if bytesLength(out) > 1
+        bytesPush(edit out, 44 as UInt8)
+      end
+      stdlib::bytes::bytesPushString(edit out, stringConcat("\"", stringConcat(k, stringConcat("\":", stringConcat(q, stringConcat(v, q))))))
+    end
+  end
+
+  private function encodeStyleJson(st: UiStyle) returns String effects [alloc]
+  do
+    if styleEq(st, defaultStyle())
+      return ""
+    end
+    var out = bytesNew()
+    bytesPush(edit out, 123 as UInt8)
+    if st.tone != Tone::Default
+      pushKv(edit out, "tone", toneName(st.tone), "\"")
+    end
+    let ks = ["surface", "pad", "gap", "radius", "align", "justify", "size", "weight", "maxW"]
+    let vs = [surfaceName(st.surface), spaceName(st.pad), spaceName(st.gap), radiusName(st.radius), alignName(st.align), justifyName(st.justify), textSizeName(st.size), fontWeightName(st.weight), maxWidthName(st.maxW)]
+    for i in 0..9
+      pushKv(edit out, arrayGet(ks, i), arrayGet(vs, i), "\"")
+    end
+    if st.cols > 0
+      pushKv(edit out, "cols", stdlib::text::formatInt64(clampCols(st.cols) as Int64), "")
+    end
+    let bks = ["grow", "wrap", "mono"]
+    let bvs = [st.grow, st.wrap, st.mono]
+    for i in 0..3
+      if arrayGet(bvs, i)
+        pushKv(edit out, arrayGet(bks, i), "true", "")
+      end
+    end
+    bytesPush(edit out, 125 as UInt8)
+    return stdlib::bytes::bytesIntoString(take out)
+  end
+
+  private record DiffCtx
+    ops: List<PatchOp>
+    nextFreshId: Int
+  end
+
+  private function mountSubtree(edit ctx: DiffCtx, tree: UiTree, nodeId: Int, useArenaIds: Bool) returns Int effects [alloc]
+  do
+    var domId = nodeId
+    if not useArenaIds
+      domId = ctx.nextFreshId
+      ctx.nextFreshId = domId + 1
+    end
+    let n = listGet(tree.nodes, nodeId)
+    listPush(edit ctx.ops, PatchOp::CreateNode(
+      nodeId: domId,
+      kind: n.kind,
+      key: n.key,
+      id: n.id,
+      text: n.text,
+      href: n.href,
+      src: n.src,
+      alt: n.alt,
+      placeholder: n.placeholder,
+      value: n.value,
+      flags: nodeFlags(n),
+      level: n.level,
+      aria: n.ariaLabel,
+      styleJson: encodeStyleJson(n.style),
+    ))
+    var kids = childIds(tree, nodeId)
+    for i in 0..listLength(kids)
+      let childDomId = mountSubtree(edit ctx, tree, listGet(kids, i), useArenaIds)
+      listPush(edit ctx.ops, PatchOp::AppendChild(parentId: domId, childId: childDomId))
+    end
+    let _ = listDrop(take kids)
+    return domId
+  end
+
+  private function matchChild(pt: UiTree, pKids: List<Int>, edit used: List<Bool>, nn: UiNodeRec, j: Int) returns Int
+    effects [alloc]
+  do
+    var lo = j
+    var hi = min(j + 1, listLength(pKids))
+    if stringLength(nn.key) > 0
+      lo = 0
+      hi = listLength(pKids)
+    end
+    for i in lo..hi
+      let pc = listGet(pKids, i)
+      let pn = listGet(pt.nodes, pc)
+      if not listGet(used, i) and pn.key == nn.key and pn.kind == nn.kind and (pn.kind != NodeKind::Heading or pn.level == nn.level)
+        listSet(edit used, i, true)
+        return pc
+      end
+    end
+    return -1
+  end
+
+  private function diffNode(edit ctx: DiffCtx, prevTree: UiTree, prevId: Int, nextTree: UiTree, nextId: Int) effects [alloc]
+  do
+    let prev = listGet(prevTree.nodes, prevId)
+    let next = listGet(nextTree.nodes, nextId)
+    if prev.text != next.text
+      listPush(edit ctx.ops, PatchOp::SetText(nodeId: prevId, text: next.text))
+    end
+    if prev.value != next.value
+      listPush(edit ctx.ops, PatchOp::SetValue(nodeId: prevId, value: next.value))
+    end
+    if nodeFlags(prev) != nodeFlags(next)
+      listPush(edit ctx.ops, PatchOp::SetFlags(nodeId: prevId, flags: nodeFlags(next)))
+    end
+    let pa = [prev.id, prev.href, prev.src, prev.alt, prev.placeholder, prev.ariaLabel]
+    let na = [next.id, next.href, next.src, next.alt, next.placeholder, next.ariaLabel]
+    for i in 0..6
+      if arrayGet(pa, i) != arrayGet(na, i)
+        listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: prevId, attrId: i + 1, val: arrayGet(na, i)))
+      end
+    end
+    if not styleEq(prev.style, next.style)
+      listPush(edit ctx.ops, PatchOp::SetStyle(nodeId: prevId, styleJson: encodeStyleJson(next.style)))
+    end
+    var prevKids = childIds(prevTree, prevId)
+    var nextKids = childIds(nextTree, nextId)
+    let pLen = listLength(prevKids)
+    let nLen = listLength(nextKids)
+    var prevUsed: List<Bool> = listNew()
+    for i in 0..pLen
+      listPush(edit prevUsed, false)
+    end
+    var matchedPrev: List<Int> = listNew()
+    for j in 0..nLen
+      listPush(edit matchedPrev, matchChild(prevTree, prevKids, edit prevUsed, listGet(nextTree.nodes, listGet(nextKids, j)), j))
+    end
+    var domOrder: List<Int> = listNew()
+    for i in 0..pLen
+      let pc = listGet(prevKids, i)
+      if listGet(prevUsed, i)
+        listPush(edit domOrder, pc)
+      else
+        listPush(edit ctx.ops, PatchOp::RemoveNode(nodeId: pc))
+      end
+    end
+    for j in 0..nLen
+      let nc = listGet(nextKids, j)
+      let mp = listGet(matchedPrev, j)
+      var domId = mp
+      if mp < 0
+        domId = mountSubtree(edit ctx, nextTree, nc, false)
+        listPush(edit domOrder, domId)
+      else
+        diffNode(edit ctx, prevTree, mp, nextTree, nc)
+      end
+      if j < listLength(domOrder) and listGet(domOrder, j) != domId
+        var k = j
+        while k < listLength(domOrder) and listGet(domOrder, k) != domId
+          k = k + 1
+        end
+        if k < listLength(domOrder)
+          listPush(edit ctx.ops, PatchOp::InsertBefore(parentId: prevId, childId: domId, beforeId: listGet(domOrder, j)))
+          var m = k
+          while m > j
+            let shifted = listGet(domOrder, m - 1)
+            listSet(edit domOrder, m, shifted)
+            m = m - 1
+          end
+          listSet(edit domOrder, j, domId)
+        end
+      else if mp < 0
+        listPush(edit ctx.ops, PatchOp::AppendChild(parentId: prevId, childId: domId))
+      end
+    end
+    let _ = listDrop(take prevKids)
+    let _ = listDrop(take nextKids)
+    let _ = listDrop(take prevUsed)
+    let _ = listDrop(take matchedPrev)
+    let _ = listDrop(take domOrder)
+  end
+
+  function diffTrees(prevTree: UiTree, prevRoot: Int, nextTree: UiTree, nextRoot: Int) returns PatchBatch effects [alloc]
+  do
+    var ctx = DiffCtx(ops: listNew(), nextFreshId: nodeCount(prevTree))
+    let hasPrev = prevRoot >= 0 and isNodeId(prevTree, prevRoot)
+    let hasNext = nextRoot >= 0 and isNodeId(nextTree, nextRoot)
+    if not hasPrev and hasNext
+      let rootId = mountSubtree(edit ctx, nextTree, nextRoot, true)
+      listPush(edit ctx.ops, PatchOp::SetRoot(rootId: rootId))
+    else if hasPrev and not hasNext
+      listPush(edit ctx.ops, PatchOp::RemoveNode(nodeId: prevRoot))
+    else if hasPrev and hasNext
+      let p = listGet(prevTree.nodes, prevRoot)
+      let n = listGet(nextTree.nodes, nextRoot)
+      if p.kind == n.kind and (p.kind != NodeKind::Heading or p.level == n.level)
+        diffNode(edit ctx, prevTree, prevRoot, nextTree, nextRoot)
+      else
+        let newRoot = mountSubtree(edit ctx, nextTree, nextRoot, false)
+        listPush(edit ctx.ops, PatchOp::SetRoot(rootId: newRoot))
+        listPush(edit ctx.ops, PatchOp::RemoveNode(nodeId: prevRoot))
+      end
+    end
+    let DiffCtx(ops, nextFreshId) = take ctx
+    let _ = nextFreshId
+    return PatchBatch(ops: ops)
+  end
+
+  private function writeTagId(edit w: stdlib::bytes::ByteWriter, tag: Int, id: Int) effects [alloc]
+  do
+    stdlib::bytes::writeU8(edit w, tag as UInt8)
+    stdlib::bytes::writeU32Le(edit w, id as UInt32)
+  end
+
+  private function writeStr(edit w: stdlib::bytes::ByteWriter, s: String) effects [alloc]
+  do
+    stdlib::bytes::writeU32Le(edit w, stringLength(s) as UInt32)
+    stdlib::bytes::bytesPushString(edit w.data, s)
+  end
+
+  function encodePatchBinary(batch: PatchBatch) returns Bytes effects [alloc]
+  do
+    var w = stdlib::bytes::writerNew()
+    stdlib::bytes::bytesPushString(edit w.data, "SPBP")
+    stdlib::bytes::writeU32Le(edit w, 1 as UInt32)
+    stdlib::bytes::writeU32Le(edit w, listLength(batch.ops) as UInt32)
+    for i in 0..listLength(batch.ops)
+      match listGet(batch.ops, i)
+        case PatchOp::CreateNode(nodeId, kind, key, id, text, href, src, alt, placeholder, value, flags, level, aria, styleJson)
+          writeTagId(edit w, 1, nodeId)
+          stdlib::bytes::writeU8(edit w, nodeKindToId(kind) as UInt8)
+          let ss = [key, id, text, href, src, alt, placeholder, value]
+          for s in 0..8
+            writeStr(edit w, arrayGet(ss, s))
+          end
+          stdlib::bytes::writeU8(edit w, flags as UInt8)
+          stdlib::bytes::writeU8(edit w, level as UInt8)
+          writeStr(edit w, aria)
+          writeStr(edit w, styleJson)
+        case PatchOp::SetText(nodeId, text)
+          writeTagId(edit w, 2, nodeId)
+          writeStr(edit w, text)
+        case PatchOp::SetValue(nodeId, value)
+          writeTagId(edit w, 3, nodeId)
+          writeStr(edit w, value)
+        case PatchOp::SetFlags(nodeId, flags)
+          writeTagId(edit w, 4, nodeId)
+          stdlib::bytes::writeU8(edit w, flags as UInt8)
+        case PatchOp::SetAttr(nodeId, attrId, val)
+          writeTagId(edit w, 5, nodeId)
+          stdlib::bytes::writeU8(edit w, attrId as UInt8)
+          writeStr(edit w, val)
+        case PatchOp::SetStyle(nodeId, styleJson)
+          writeTagId(edit w, 6, nodeId)
+          writeStr(edit w, styleJson)
+        case PatchOp::AppendChild(parentId, childId)
+          writeTagId(edit w, 7, parentId)
+          stdlib::bytes::writeU32Le(edit w, childId as UInt32)
+        case PatchOp::InsertBefore(parentId, childId, beforeId)
+          writeTagId(edit w, 8, parentId)
+          stdlib::bytes::writeU32Le(edit w, childId as UInt32)
+          stdlib::bytes::writeU32Le(edit w, beforeId as UInt32)
+        case PatchOp::RemoveNode(nodeId)
+          writeTagId(edit w, 9, nodeId)
+        case PatchOp::SetRoot(rootId)
+          writeTagId(edit w, 10, rootId)
+      end
+    end
+    return stdlib::bytes::writerFinish(take w)
+  end
+
+  private function rdByte(data: Bytes, edit pos: Int, lo: Int, hi: Int) returns Result<Int, String>
+  do
+    if pos >= bytesLength(data)
+      return Err("truncated")
+    end
+    let v = bytesGet(data, pos) as Int
+    pos = pos + 1
+    if v < lo or v > hi
+      return Err("byte out of range")
+    end
+    return Ok(v)
+  end
+
+  private function rdU32(data: Bytes, edit pos: Int) returns Result<Int, String>
+  do
+    if pos + 4 > bytesLength(data)
+      return Err("truncated")
+    end
+    let v = bytesGet(data, pos) as Int + bytesGet(data, pos + 1) as Int * 256 + bytesGet(data, pos + 2) as Int * 65536 + bytesGet(data, pos + 3) as Int * 16777216
+    pos = pos + 4
+    return Ok(v)
+  end
+
+  private function rdStr(data: Bytes, edit pos: Int) returns Result<String, String> effects [alloc]
+  do
+    let len = try rdU32(data, edit pos)
+    if len < 0 or pos + len > bytesLength(data)
+      return Err("truncated string")
+    end
+    var raw = bytesSlice(data, pos, pos + len)
+    pos = pos + len
+    if isErr(stdlib::utf8::validate(raw))
+      let _ = bytesDrop(take raw)
+      return Err("invalid utf8")
+    end
+    return Ok(stdlib::bytes::bytesIntoString(take raw))
+  end
+
+  private function decodeOp(data: Bytes, edit pos: Int) returns Result<PatchOp, String> effects [alloc]
+  do
+    let tag = try rdByte(data, edit pos, 1, 10)
+    let id = try rdU32(data, edit pos)
+    return match tag
+      case 1
+        Ok(PatchOp::CreateNode(
+          nodeId: id,
+          kind: arrayGet(kindTable(), try rdByte(data, edit pos, 0, 22)),
+          key: try rdStr(data, edit pos),
+          id: try rdStr(data, edit pos),
+          text: try rdStr(data, edit pos),
+          href: try rdStr(data, edit pos),
+          src: try rdStr(data, edit pos),
+          alt: try rdStr(data, edit pos),
+          placeholder: try rdStr(data, edit pos),
+          value: try rdStr(data, edit pos),
+          flags: try rdByte(data, edit pos, 0, 7),
+          level: try rdByte(data, edit pos, 0, 255),
+          aria: try rdStr(data, edit pos),
+          styleJson: try rdStr(data, edit pos),
+        ))
+      case 2
+        Ok(PatchOp::SetText(nodeId: id, text: try rdStr(data, edit pos)))
+      case 3
+        Ok(PatchOp::SetValue(nodeId: id, value: try rdStr(data, edit pos)))
+      case 4
+        Ok(PatchOp::SetFlags(nodeId: id, flags: try rdByte(data, edit pos, 0, 7)))
+      case 5
+        Ok(PatchOp::SetAttr(nodeId: id, attrId: try rdByte(data, edit pos, 1, 6), val: try rdStr(data, edit pos)))
+      case 6
+        Ok(PatchOp::SetStyle(nodeId: id, styleJson: try rdStr(data, edit pos)))
+      case 7
+        Ok(PatchOp::AppendChild(parentId: id, childId: try rdU32(data, edit pos)))
+      case 8
+        Ok(PatchOp::InsertBefore(parentId: id, childId: try rdU32(data, edit pos), beforeId: try rdU32(data, edit pos)))
+      case 9
+        Ok(PatchOp::RemoveNode(nodeId: id))
+      else
+        Ok(PatchOp::SetRoot(rootId: id))
+    end
+  end
+
+  function decodePatchBinary(data: Bytes) returns Result<PatchBatch, String> effects [alloc]
+  do
+    if bytesLength(data) < 12 or bytesGet(data, 0) != 83 or bytesGet(data, 1) != 80 or bytesGet(data, 2) != 66 or bytesGet(data, 3) != 80 or bytesGet(data, 4) != 1 or bytesGet(data, 5) != 0 or bytesGet(data, 6) != 0 or bytesGet(data, 7) != 0
+      return Err("invalid patch header")
+    end
+    var pos = 8
+    let count = try rdU32(data, edit pos)
+    if count < 0 or count as Int64 * 5 > (bytesLength(data) - pos) as Int64
+      return Err("op count exceeds payload")
+    end
+    var ops: List<PatchOp> = listNew()
+    for i in 0..count
+      match decodeOp(data, edit pos)
+        case Ok(op)
+          listPush(edit ops, op)
+        case Err(msg)
+          let _ = listDrop(take ops)
+          return Err(msg)
+      end
+    end
+    if pos != bytesLength(data)
+      let _ = listDrop(take ops)
+      return Err("trailing bytes")
+    end
+    return Ok(PatchBatch(ops: ops))
+  end
+end

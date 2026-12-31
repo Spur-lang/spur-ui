@@ -1,0 +1,219 @@
+namespace spur.ui
+  choice SvgShapeKind
+    Path
+    Circle
+    Rect
+    Line
+  end
+
+  record SvgShape
+    kind: SvgShapeKind
+    d: String
+    x: Int
+    y: Int
+    w: Int
+    h: Int
+    r: Int
+    rx: Int
+    x2: Int
+    y2: Int
+    fill: UiColor
+    stroke: UiColor
+    strokeWidth: Int
+    opacity: Int
+  end
+
+  function svgPathShape(d: String, fill: UiColor, stroke: UiColor, strokeWidth: Int) returns SvgShape
+  do
+    return SvgShape(
+      kind: SvgShapeKind::Path,
+      d: d,
+      x: 0,
+      y: 0,
+      w: 0,
+      h: 0,
+      r: 0,
+      rx: 0,
+      x2: 0,
+      y2: 0,
+      fill: fill,
+      stroke: stroke,
+      strokeWidth: clampRange(strokeWidth, 0, 32),
+      opacity: 100,
+    )
+  end
+
+  function svgCircleShape(cx: Int, cy: Int, r: Int, fill: UiColor, stroke: UiColor, strokeWidth: Int) returns SvgShape
+  do
+    return SvgShape(
+      kind: SvgShapeKind::Circle,
+      d: "",
+      x: cx,
+      y: cy,
+      w: 0,
+      h: 0,
+      r: r,
+      rx: 0,
+      x2: 0,
+      y2: 0,
+      fill: fill,
+      stroke: stroke,
+      strokeWidth: clampRange(strokeWidth, 0, 32),
+      opacity: 100,
+    )
+  end
+
+  function svgRectShape(
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    rx: Int,
+    fill: UiColor,
+    stroke: UiColor,
+    strokeWidth: Int
+  ) returns SvgShape
+  do
+    return SvgShape(
+      kind: SvgShapeKind::Rect,
+      d: "",
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      r: 0,
+      rx: rx,
+      x2: 0,
+      y2: 0,
+      fill: fill,
+      stroke: stroke,
+      strokeWidth: clampRange(strokeWidth, 0, 32),
+      opacity: 100,
+    )
+  end
+
+  function svgLineShape(x1: Int, y1: Int, x2: Int, y2: Int, stroke: UiColor, strokeWidth: Int) returns SvgShape
+  do
+    return SvgShape(
+      kind: SvgShapeKind::Line,
+      d: "",
+      x: x1,
+      y: y1,
+      w: 0,
+      h: 0,
+      r: 0,
+      rx: 0,
+      x2: x2,
+      y2: y2,
+      fill: UiColor::Unset,
+      stroke: stroke,
+      strokeWidth: clampRange(strokeWidth, 0, 32),
+      opacity: 100,
+    )
+  end
+
+  function svgShapeOpacity(shape: SvgShape, opacity: Int) returns SvgShape
+  do
+    var out = shape
+    out.opacity = clampRange(opacity, 0, 100)
+    return out
+  end
+
+  private function isSvgPathByte(c: Int) returns Bool
+  do
+    let isDigit = c >= 48 and c <= 57
+    let isUpper = c >= 65 and c <= 90
+    let isLower = c >= 97 and c <= 122
+    let isPunct = c == 46 or c == 44 or c == 45
+    let isSpace = c == 32 or c == 9 or c == 10 or c == 13
+    return isDigit or isUpper or isLower or isPunct or isSpace
+  end
+
+  function isValidSvgPath(d: String) returns Bool
+  do
+    let n = stringLength(d)
+    if n == 0 or n > 4096
+      return false
+    end
+    for i in 0..n
+      if not isSvgPathByte(stringByteAt(d, i))
+        return false
+      end
+    end
+    return true
+  end
+
+  private function putSvgPaint(edit doc: stdlib::json::JsonDoc, o: Int, sh: SvgShape) effects [alloc]
+  do
+    putOptStr(edit doc, o, "fill", formatColor(sh.fill))
+    putOptStr(edit doc, o, "stroke", formatColor(sh.stroke))
+    if sh.strokeWidth > 0
+      putInt(edit doc, o, "sw", clampRange(sh.strokeWidth, 0, 32))
+    end
+    if sh.opacity >= 0 and sh.opacity < 100
+      putInt(edit doc, o, "op", sh.opacity)
+    end
+  end
+
+  private function encodeOneSvgShape(edit doc: stdlib::json::JsonDoc, sh: SvgShape) returns Int effects [alloc]
+  do
+    match sh.kind
+      case SvgShapeKind::Path
+        if not isValidSvgPath(sh.d)
+          return -1
+        end
+        let o = stdlib::json::addObject(edit doc)
+        putStr(edit doc, o, "t", "path")
+        putStr(edit doc, o, "d", sh.d)
+        putSvgPaint(edit doc, o, sh)
+        return o
+      case SvgShapeKind::Circle
+        if sh.r < 0
+          return -1
+        end
+        let o = stdlib::json::addObject(edit doc)
+        putStr(edit doc, o, "t", "circle")
+        putInt(edit doc, o, "x", clampRange(sh.x, -10000, 10000))
+        putInt(edit doc, o, "y", clampRange(sh.y, -10000, 10000))
+        putInt(edit doc, o, "r", clampRange(sh.r, 0, 10000))
+        putSvgPaint(edit doc, o, sh)
+        return o
+      case SvgShapeKind::Rect
+        if sh.w < 0 or sh.h < 0
+          return -1
+        end
+        let o = stdlib::json::addObject(edit doc)
+        putStr(edit doc, o, "t", "rect")
+        putInt(edit doc, o, "x", clampRange(sh.x, -10000, 10000))
+        putInt(edit doc, o, "y", clampRange(sh.y, -10000, 10000))
+        putInt(edit doc, o, "w", clampRange(sh.w, 0, 10000))
+        putInt(edit doc, o, "h", clampRange(sh.h, 0, 10000))
+        if sh.rx > 0
+          putInt(edit doc, o, "rx", clampRange(sh.rx, 0, 10000))
+        end
+        putSvgPaint(edit doc, o, sh)
+        return o
+      case SvgShapeKind::Line
+        let o = stdlib::json::addObject(edit doc)
+        putStr(edit doc, o, "t", "line")
+        putInt(edit doc, o, "x", clampRange(sh.x, -10000, 10000))
+        putInt(edit doc, o, "y", clampRange(sh.y, -10000, 10000))
+        putInt(edit doc, o, "x2", clampRange(sh.x2, -10000, 10000))
+        putInt(edit doc, o, "y2", clampRange(sh.y2, -10000, 10000))
+        putSvgPaint(edit doc, o, sh)
+        return o
+    end
+  end
+
+  function encodeSvgShapes(edit doc: stdlib::json::JsonDoc, shapes: List<SvgShape>) returns Int effects [alloc]
+  do
+    let arr = stdlib::json::addArray(edit doc)
+    for i in 0..listLength(shapes)
+      let item = encodeOneSvgShape(edit doc, listGet(shapes, i))
+      if item >= 0
+        let _ = stdlib::json::arrayPush(edit doc, arr, item)
+      end
+    end
+    return arr
+  end
+end

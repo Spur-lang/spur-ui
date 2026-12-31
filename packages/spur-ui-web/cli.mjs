@@ -128,6 +128,7 @@ export function renderIndexHtml({
   favicon = "",
   fullscreen = false,
   stylesheets = [],
+  prerenderHtml = "",
 } = {}) {
   const descLine = description
     ? `<meta name="description" content="${escapeHtmlText(description)}">\n`
@@ -142,6 +143,10 @@ export function renderIndexHtml({
     ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     : "width=device-width, initial-scale=1";
   const bodyTag = fullscreen ? '<body class="spur-gpu-fullscreen">' : "<body>";
+  const ssrInner = typeof prerenderHtml === "string" ? prerenderHtml : "";
+  const appMount = ssrInner.length > 0
+    ? `<div id="app" class="spur-root" data-spur-ssr="1">${ssrInner}</div>`
+    : '<div id="app" class="spur-root"></div>';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -154,7 +159,7 @@ ${extraSheets}<link rel="modulepreload" href="./spur-ui-web/app.mjs">
 <link rel="modulepreload" href="./app.wasm.mjs">
 </head>
 ${bodyTag}
-<div id="app" class="spur-root"></div>
+${appMount}
 <script type="module">
 import { mountSpurApp } from "./spur-ui-web/app.mjs";
 mountSpurApp({
@@ -320,6 +325,7 @@ export function stageWebDist({
   assets = [],
   stylesheets = [],
   appEntries = [],
+  prerenderHtml = "",
 } = {}) {
   if (typeof outDir !== "string" || outDir.trim() === "") {
     throw new Error("stageWebDist requires outDir");
@@ -330,6 +336,9 @@ export function stageWebDist({
   validateBasePath(base);
   if (typeof description !== "string" || description.length > 320 || hasControlChars(description)) {
     throw new Error("description must be at most 320 characters without control characters");
+  }
+  if (typeof prerenderHtml !== "string") {
+    throw new Error("prerenderHtml must be a string");
   }
 
   const normalizedFavicon = favicon ? validateLinkPath(favicon, FAVICON_EXTS, "favicon") : "";
@@ -435,6 +444,7 @@ export function stageWebDist({
       favicon: normalizedFavicon,
       fullscreen: Boolean(fullscreen),
       stylesheets: normalizedSheets,
+      prerenderHtml,
     });
     fs.writeFileSync(path.join(stagingDir, "index.html"), indexHtml, "utf8");
     fs.writeFileSync(path.join(stagingDir, "404.html"), indexHtml, "utf8");
@@ -593,6 +603,7 @@ export function parseArgs(argv) {
     runtimeDir: PACKAGE_DIR,
     assets: [],
     stylesheets: [],
+    prerenderHtml: "",
     stageOnly: false,
     spurBin: process.env.SPUR_BIN || "spur3",
     stdlib: process.env.SPUR_STDLIB || "",
@@ -659,6 +670,9 @@ export function parseArgs(argv) {
       case "--stylesheet":
         opts.stylesheets.push(nextVal(token));
         break;
+      case "--prerender-html":
+        opts.prerenderHtml = nextVal(token);
+        break;
       case "--stage-only":
         opts.stageOnly = true;
         i += 1;
@@ -715,6 +729,7 @@ Common options:
   --runtime-dir DIR    Override packages/spur-ui-web runtime directory
   --asset PATH         Additional static asset file or directory (repeatable)
   --stylesheet PATH    Additional .css stylesheet path (repeatable)
+  --prerender-html F   HTML fragment file to inject inside #app (data-spur-ssr=1)
   --stage-only         Skip invoking spur3 compiler during \`build\`
   --spur-bin PATH      Path to spur3 binary (default: spur3)
   --stdlib DIR         Path to Spur stdlib directory
@@ -769,6 +784,9 @@ async function runCli(argv) {
           loaderPath = `${targetWasm}.mjs`;
         }
       }
+      const prerenderHtml = opts.prerenderHtml
+        ? fs.readFileSync(path.resolve(opts.prerenderHtml), "utf8")
+        : "";
       const staged = stageWebDist({
         outDir: opts.outDir,
         title: opts.title,
@@ -781,6 +799,7 @@ async function runCli(argv) {
         runtimeDir: opts.runtimeDir,
         assets: opts.assets,
         stylesheets: opts.stylesheets,
+        prerenderHtml,
       });
       console.log(
         `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s))`,

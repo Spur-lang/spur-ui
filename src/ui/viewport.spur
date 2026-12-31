@@ -1,0 +1,270 @@
+namespace spur.ui.viewport
+  choice SizeClass
+    Compact
+    Medium
+    Expanded
+  end
+
+  choice PointerKind
+    Mouse
+    Touch
+    Hybrid
+  end
+
+  record Viewport
+    width: Int
+    height: Int
+    sizeClass: SizeClass
+    pointer: PointerKind
+    safeTop: Int
+    safeBottom: Int
+    safeLeft: Int
+    safeRight: Int
+    prefersDark: Bool
+    reducedMotion: Bool
+    highContrast: Bool
+  end
+
+  private function clampNonNeg(v: Int) returns Int
+  do
+    if v < 0
+      return 0
+    end
+    return v
+  end
+
+  private function clampNonNeg64(v: Int64) returns Int
+  do
+    if v < 0
+      return 0
+    end
+    return v as Int
+  end
+
+  function sizeClassOf(width: Int) returns SizeClass
+  do
+    if width < 640
+      return SizeClass::Compact
+    end
+    if width < 1024
+      return SizeClass::Medium
+    end
+    return SizeClass::Expanded
+  end
+
+  function isPortrait(vp: Viewport) returns Bool
+  do
+    return vp.height > vp.width
+  end
+
+  function isLandscape(vp: Viewport) returns Bool
+  do
+    return vp.width >= vp.height
+  end
+
+  function isTouch(vp: Viewport) returns Bool
+  do
+    return vp.pointer == PointerKind::Touch or vp.pointer == PointerKind::Hybrid
+  end
+
+  function isCompact(vp: Viewport) returns Bool
+  do
+    return vp.sizeClass == SizeClass::Compact
+  end
+
+  function isExpanded(vp: Viewport) returns Bool
+  do
+    return vp.sizeClass == SizeClass::Expanded
+  end
+
+  function viewportDefault() returns Viewport
+  do
+    return viewportNew(1280, 800, PointerKind::Mouse)
+  end
+
+  function viewportNew(width: Int, height: Int, pointer: PointerKind) returns Viewport
+  do
+    let w = clampNonNeg(width)
+    let h = clampNonNeg(height)
+    return Viewport(
+      width: w,
+      height: h,
+      sizeClass: sizeClassOf(w),
+      pointer: pointer,
+      safeTop: 0,
+      safeBottom: 0,
+      safeLeft: 0,
+      safeRight: 0,
+      prefersDark: true,
+      reducedMotion: false,
+      highContrast: false,
+    )
+  end
+
+  private function pointerKindName(p: PointerKind) returns String
+  do
+    return match p
+      case PointerKind::Mouse
+        "mouse"
+      case PointerKind::Touch
+        "touch"
+      case PointerKind::Hybrid
+        "hybrid"
+    end
+  end
+
+  private function pointerKindFromName(name: String) returns Option<PointerKind>
+  do
+    if name == "mouse"
+      return Some(PointerKind::Mouse)
+    end
+    if name == "touch"
+      return Some(PointerKind::Touch)
+    end
+    if name == "hybrid"
+      return Some(PointerKind::Hybrid)
+    end
+    return None
+  end
+
+  private function intField(doc: stdlib::json::JsonDoc, obj: Int, key: String, required: Bool) returns Result<Int, String>
+    effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case None
+        if required
+          Err(stringConcat("viewport is missing field: ", key))
+        else
+          Ok(0)
+        end
+      case Some(v)
+        match stdlib::json::asInt(doc, v)
+          case Some(i)
+            Ok(clampNonNeg64(i))
+          case None
+            Err(stringConcat("viewport field is not an int: ", key))
+        end
+    end
+  end
+
+  private function optBoolField(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: Bool) returns Result<Bool, String>
+    effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case None
+        Ok(fallback)
+      case Some(v)
+        match stdlib::json::asBool(doc, v)
+          case Some(b)
+            Ok(b)
+          case None
+            Err(stringConcat("viewport field is not a bool: ", key))
+        end
+    end
+  end
+
+  private function optPointerField(doc: stdlib::json::JsonDoc, obj: Int) returns Result<PointerKind, String> effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, "pointer")
+      case None
+        Ok(PointerKind::Mouse)
+      case Some(v)
+        match stdlib::json::asString(doc, v)
+          case Some(s)
+            match pointerKindFromName(s)
+              case Some(p)
+                Ok(p)
+              case None
+                Err(stringConcat("unknown viewport pointer: ", s))
+            end
+          case None
+            Err("viewport field is not a string: pointer")
+        end
+    end
+  end
+
+  private function readViewport(doc: stdlib::json::JsonDoc) returns Result<Viewport, String> effects [alloc]
+  do
+    let obj = stdlib::json::root(doc)
+    if stdlib::json::kind(doc, obj) != Some(stdlib::json::JsonKind::Object)
+      return Err("viewport must be a JSON object")
+    end
+    if unwrapOr(stdlib::json::objectLen(doc, obj), 0) > 24
+      return Err("viewport has too many fields")
+    end
+    let w = try intField(doc, obj, "w", true)
+    let h = try intField(doc, obj, "h", true)
+    let pointer = try optPointerField(doc, obj)
+    let safeTop = try intField(doc, obj, "safeTop", false)
+    let safeBottom = try intField(doc, obj, "safeBottom", false)
+    let safeLeft = try intField(doc, obj, "safeLeft", false)
+    let safeRight = try intField(doc, obj, "safeRight", false)
+    let prefersDark = try optBoolField(doc, obj, "dark", true)
+    let reducedMotion = try optBoolField(doc, obj, "reducedMotion", false)
+    let highContrast = try optBoolField(doc, obj, "highContrast", false)
+    return Ok(Viewport(
+      width: w,
+      height: h,
+      sizeClass: sizeClassOf(w),
+      pointer: pointer,
+      safeTop: safeTop,
+      safeBottom: safeBottom,
+      safeLeft: safeLeft,
+      safeRight: safeRight,
+      prefersDark: prefersDark,
+      reducedMotion: reducedMotion,
+      highContrast: highContrast,
+    ))
+  end
+
+  function parseViewportJson(raw: String) returns Result<Viewport, String> effects [alloc]
+  do
+    var doc = match stdlib::json::parse(raw)
+      case Ok(d)
+        d
+      case Err(_)
+        return Err("malformed viewport JSON")
+    end
+    let result = readViewport(doc)
+    stdlib::json::docDrop(take doc)
+    return result
+  end
+
+  private function vpPutInt(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, val: Int) effects [alloc]
+  do
+    let v = stdlib::json::addInt(edit doc, val as Int64)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function vpPutStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, val: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, val)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function vpPutBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, val: Bool) effects [alloc]
+  do
+    let v = stdlib::json::addBool(edit doc, val)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  function encodeViewportJson(vp: Viewport) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    vpPutInt(edit doc, obj, "w", clampNonNeg(vp.width))
+    vpPutInt(edit doc, obj, "h", clampNonNeg(vp.height))
+    vpPutStr(edit doc, obj, "pointer", pointerKindName(vp.pointer))
+    vpPutInt(edit doc, obj, "safeTop", clampNonNeg(vp.safeTop))
+    vpPutInt(edit doc, obj, "safeBottom", clampNonNeg(vp.safeBottom))
+    vpPutInt(edit doc, obj, "safeLeft", clampNonNeg(vp.safeLeft))
+    vpPutInt(edit doc, obj, "safeRight", clampNonNeg(vp.safeRight))
+    vpPutBool(edit doc, obj, "dark", vp.prefersDark)
+    vpPutBool(edit doc, obj, "reducedMotion", vp.reducedMotion)
+    vpPutBool(edit doc, obj, "highContrast", vp.highContrast)
+    let _ = stdlib::json::setRoot(edit doc, obj)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+end

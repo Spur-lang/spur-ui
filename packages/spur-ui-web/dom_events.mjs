@@ -118,12 +118,40 @@ function findAllDismissible(container) {
 }
 
 function isInside(el, target) {
+  if (target == null) return false;
   if (el === target) return true;
   if (typeof el.contains === "function") return el.contains(target);
   for (let n = target; n != null; n = n.parentNode) {
     if (n === el) return true;
   }
   return false;
+}
+
+function evMaskOf(el) {
+  if (!el || typeof el.getAttribute !== "function") return 0;
+  const raw = el.getAttribute("data-spur-ev");
+  if (raw === null || raw === "") return 0;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function findEvTarget(target, container, bit) {
+  for (let n = target; n != null && n !== container; n = n.parentNode) {
+    if ((evMaskOf(n) & bit) !== 0) {
+      const id = n.getAttribute("data-spur-id") || "";
+      if (id !== "") return [n, id];
+    }
+  }
+  return null;
+}
+
+function pointerCoords(el, e) {
+  const cx = typeof e.clientX === "number" && Number.isFinite(e.clientX) ? e.clientX : 0;
+  const cy = typeof e.clientY === "number" && Number.isFinite(e.clientY) ? e.clientY : 0;
+  const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+  const left = rect && typeof rect.left === "number" && Number.isFinite(rect.left) ? rect.left : 0;
+  const top = rect && typeof rect.top === "number" && Number.isFinite(rect.top) ? rect.top : 0;
+  return [Math.round(cx - left), Math.round(cy - top)];
 }
 
 /**
@@ -188,8 +216,103 @@ export function attachDelegatedEvents(container, dispatchEvent, opts = {}) {
       if (id !== "") emitId("close", id);
     }
   };
+  let detached = false;
+  const scrollRafs = new Map();
+  const pointerMoveRafs = new Map();
+  const pointerMoveLatest = new Map();
+  const hovered = new Set();
+
+  const emitScroll = (el, id) => {
+    const top = Math.round(el.scrollTop || 0);
+    const height = Math.round(el.scrollHeight || 0);
+    const client = Math.round(el.clientHeight || 0);
+    emitId("scroll", id, `${top},${height},${client}`);
+  };
+  const onScroll = (e) => {
+    const el = e.target;
+    if (el == null || el === container || (evMaskOf(el) & 1) === 0) return;
+    const id = el.getAttribute("data-spur-id") || "";
+    if (id === "") return;
+    const raf = globalThis.requestAnimationFrame;
+    if (typeof raf !== "function") {
+      emitScroll(el, id);
+      return;
+    }
+    if (scrollRafs.has(el)) return;
+    const rafId = raf(() => {
+      scrollRafs.delete(el);
+      if (detached) return;
+      const curId = el.getAttribute("data-spur-id") || "";
+      if (curId !== "" && (evMaskOf(el) & 1) !== 0) emitScroll(el, curId);
+    });
+    scrollRafs.set(el, rafId);
+  };
+  const onHoverEvent = (e) => {
+    const entering = e.type === "mouseover";
+    for (let n = e.target; n != null && n !== container; n = n.parentNode) {
+      if ((evMaskOf(n) & 2) === 0) continue;
+      const id = n.getAttribute("data-spur-id") || "";
+      if (id === "") continue;
+      if (isInside(n, e.relatedTarget)) continue;
+      if (entering) {
+        if (hovered.has(n)) continue;
+        hovered.add(n);
+        emitId("hover", id, "", true);
+      } else {
+        if (!hovered.has(n)) continue;
+        hovered.delete(n);
+        emitId("hover", id, "", false);
+      }
+    }
+  };
+  const onFocusEvent = (e) => {
+    const focused = e.type === "focusin";
+    for (let n = e.target; n != null && n !== container; n = n.parentNode) {
+      if ((evMaskOf(n) & 4) === 0) continue;
+      const id = n.getAttribute("data-spur-id") || "";
+      if (id === "") continue;
+      if (isInside(n, e.relatedTarget)) continue;
+      emitId("focus", id, "", focused);
+      break;
+    }
+  };
+  const cancelPointerMove = (el) => {
+    if (!pointerMoveRafs.has(el)) return;
+    const rafId = pointerMoveRafs.get(el);
+    pointerMoveRafs.delete(el);
+    pointerMoveLatest.delete(el);
+    const cancelRaf = globalThis.cancelAnimationFrame;
+    if (typeof cancelRaf === "function") cancelRaf(rafId);
+  };
+  const onPointerEvent = (e) => {
+    const hit = findEvTarget(e.target, container, 8);
+    if (hit === null) return;
+    const [el, id] = hit;
+    const phase = e.type === "pointerdown" ? "down" : e.type === "pointermove" ? "move" : "up";
+    const [x, y] = pointerCoords(el, e);
+    if (phase === "move") {
+      const raf = globalThis.requestAnimationFrame;
+      if (typeof raf !== "function") {
+        emitId("pointer", id, `move,${x},${y}`);
+        return;
+      }
+      pointerMoveLatest.set(el, { id, x, y });
+      if (pointerMoveRafs.has(el)) return;
+      const rafId = raf(() => {
+        pointerMoveRafs.delete(el);
+        const latest = pointerMoveLatest.get(el);
+        pointerMoveLatest.delete(el);
+        if (detached || !latest) return;
+        emitId("pointer", latest.id, `move,${latest.x},${latest.y}`);
+      });
+      pointerMoveRafs.set(el, rafId);
+      return;
+    }
+    if (phase === "up") cancelPointerMove(el);
+    emitId("pointer", id, `${phase},${x},${y}`);
+  };
   const seen = new Set();
-  const onHover = (e) => {
+  const onPrefetchHover = (e) => {
     const hit = findOwned(e.target, container);
     if (hit === null || hit[1].k !== "link") return;
     const href = hit[0].getAttribute("href");
@@ -200,24 +323,44 @@ export function attachDelegatedEvents(container, dispatchEvent, opts = {}) {
   const types = ["click", "input", "change", "keydown", "submit"];
   for (const t of types) container.addEventListener(t, onEvent);
   for (const t of ["cancel", "close"]) container.addEventListener(t, onDialog, true);
+  container.addEventListener("scroll", onScroll, true);
+  for (const t of ["mouseover", "mouseout"]) container.addEventListener(t, onHoverEvent);
+  for (const t of ["focusin", "focusout"]) container.addEventListener(t, onFocusEvent);
+  for (const t of ["pointerdown", "pointermove", "pointerup"]) container.addEventListener(t, onPointerEvent);
   const doc = container.ownerDocument;
   if (doc && typeof doc.addEventListener === "function") {
     doc.addEventListener("click", onDocClick, true);
   }
   const prefetch = typeof opts.onPrefetch === "function";
   if (prefetch) {
-    container.addEventListener("pointerenter", onHover, true);
-    container.addEventListener("focusin", onHover);
+    container.addEventListener("pointerenter", onPrefetchHover, true);
+    container.addEventListener("focusin", onPrefetchHover);
   }
   return () => {
+    detached = true;
+    const cancelRaf = globalThis.cancelAnimationFrame;
+    for (const rafId of scrollRafs.values()) {
+      if (typeof cancelRaf === "function") cancelRaf(rafId);
+    }
+    scrollRafs.clear();
+    for (const rafId of pointerMoveRafs.values()) {
+      if (typeof cancelRaf === "function") cancelRaf(rafId);
+    }
+    pointerMoveRafs.clear();
+    pointerMoveLatest.clear();
+    hovered.clear();
     for (const t of types) container.removeEventListener(t, onEvent);
     for (const t of ["cancel", "close"]) container.removeEventListener(t, onDialog, true);
+    container.removeEventListener("scroll", onScroll, true);
+    for (const t of ["mouseover", "mouseout"]) container.removeEventListener(t, onHoverEvent);
+    for (const t of ["focusin", "focusout"]) container.removeEventListener(t, onFocusEvent);
+    for (const t of ["pointerdown", "pointermove", "pointerup"]) container.removeEventListener(t, onPointerEvent);
     if (doc && typeof doc.removeEventListener === "function") {
       doc.removeEventListener("click", onDocClick, true);
     }
     if (prefetch) {
-      container.removeEventListener("pointerenter", onHover, true);
-      container.removeEventListener("focusin", onHover);
+      container.removeEventListener("pointerenter", onPrefetchHover, true);
+      container.removeEventListener("focusin", onPrefetchHover);
     }
   };
 }

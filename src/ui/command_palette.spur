@@ -1,0 +1,278 @@
+namespace spur.ui.palette
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::layout
+
+  use spur::ui::components
+
+  use spur::ui::search
+
+  use spur::ui::icons
+
+  record PaletteCommand
+    id: String
+    title: String
+    category: String
+    shortcut: String
+    keywords: String
+  end
+
+  record PaletteState
+    open: Bool
+    query: String
+    activeIndex: Int
+  end
+
+  record ToastEntry
+    id: String
+    title: String
+    message: String
+    tone: Tone
+  end
+
+  record ToastQueue
+    items: List<ToastEntry>
+    maxVisible: Int
+  end
+
+  function paletteStateNew() returns PaletteState
+  do
+    return PaletteState(open: false, query: "", activeIndex: 0)
+  end
+
+  function paletteOpen(s: PaletteState) returns PaletteState
+  do
+    var out = s
+    out.open = true
+    out.activeIndex = 0
+    return out
+  end
+
+  function paletteClose(s: PaletteState) returns PaletteState
+  do
+    var out = s
+    out.open = false
+    out.query = ""
+    out.activeIndex = 0
+    return out
+  end
+
+  function paletteSetQuery(s: PaletteState, q: String) returns PaletteState
+  do
+    var out = s
+    out.query = q
+    out.activeIndex = 0
+    return out
+  end
+
+  function paletteFilter(query: String, commands: List<PaletteCommand>) returns List<PaletteCommand> effects [alloc]
+  do
+    var out: List<PaletteCommand> = listNew()
+    if stringLength(stdlib::text::trim(query)) == 0
+      for i in 0..listLength(commands)
+        listPush(edit out, listGet(commands, i))
+      end
+      return out
+    end
+    var items: List<SearchItem> = listNew()
+    for i in 0..listLength(commands)
+      let cmd = listGet(commands, i)
+      listPush(edit items, SearchItem(id: cmd.id, title: cmd.title, category: cmd.category, keywords: cmd.keywords))
+    end
+    let ranked = searchAndRank(items, query, "")
+    for i in 0..listLength(ranked)
+      let idx = listGet(ranked, i)
+      if idx >= 0 and idx < listLength(commands)
+        listPush(edit out, listGet(commands, idx))
+      end
+    end
+    return out
+  end
+
+  private function paletteOptionId(baseId: String, idx: Int) returns String effects [alloc]
+  do
+    return stringConcat(stringConcat(baseId, "-opt-"), stdlib::text::formatInt64(idx as Int64))
+  end
+
+  private function paletteDialogPatch() returns StylePatch
+  do
+    var p = sxPosition(sxEmpty(), UiPosition::Fixed, lenPx(80), UiLength::Unset, UiLength::Unset, lenPct(50))
+    p = sxLayer(p, Layer::Modal)
+    p = sxMinMax(sxWidth(p, lenPct(92)), lenPx(320), lenPx(600), UiLength::Unset, lenPx(520))
+    p = sxShadow(sxRadiusPx(p, 16), UiShadow::Xl)
+    return sxBorder(sxBg(p, colorToken("surface")), 1, UiBorderStyle::Solid, colorToken("border"))
+  end
+
+  function paletteView(edit tree: UiTree, id: String, state: PaletteState, commands: List<PaletteCommand>) returns Int
+    effects [alloc]
+  do
+    if not state.open
+      let hidden = box(edit tree, defaultStyle())
+      let _ = setId(edit tree, hidden, id)
+      let _ = setPatch(edit tree, hidden, sxDisplay(sxEmpty(), UiDisplay::Hidden))
+      return hidden
+    end
+
+    let filtered = paletteFilter(state.query, commands)
+    let count = listLength(filtered)
+    let activeIdx = if count == 0
+      -1
+    else
+      clampRange(state.activeIndex, 0, count - 1)
+    end
+
+    let dlg = dialog(edit tree, id, "Command Palette", true, styleGap(cardStyle(), Space::Sm))
+    let dlgA11y = a11yDismissOutside(a11yModal(a11yRole(a11yEmpty(), AriaRole::Dialog), true), true)
+    let _ = setA11y(edit tree, dlg, dlgA11y)
+    let _ = setPatch(edit tree, dlg, paletteDialogPatch())
+
+    let listboxId = stringConcat(id, "-listbox")
+    let inputId = stringConcat(id, "-input")
+
+    let searchRow = row(edit tree, styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center))
+    let searchIco = iconSearch(edit tree, 16, colorToken("muted"))
+    let _ = addChild(edit tree, searchRow, searchIco)
+    let inp = input(edit tree, inputId, state.query, "Type a command or search...", styleGrow(styleRadius(stylePad(defaultStyle(), Space::Sm), Radius::Md)))
+    let _ = setAriaLabel(edit tree, inp, "Search commands")
+    var inpA11y = a11yNavKeys(a11yControls(a11yHasPopup(a11yExpanded(a11yRole(a11yEmpty(), AriaRole::Combobox), true), AriaPopup::Listbox), listboxId), true)
+    if activeIdx >= 0
+      inpA11y = a11yActiveDescendant(inpA11y, paletteOptionId(id, activeIdx))
+    end
+    let _ = setA11y(edit tree, inp, inpA11y)
+    let _ = addChild(edit tree, searchRow, inp)
+    let escBadge = pillBadge(edit tree, "ESC", Tone::Muted)
+    let _ = addChild(edit tree, searchRow, escBadge)
+    let _ = addChild(edit tree, dlg, searchRow)
+    let sep = divider(edit tree, defaultStyle())
+    let _ = addChild(edit tree, dlg, sep)
+
+    let listbox = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    let _ = setId(edit tree, listbox, listboxId)
+    let _ = setA11y(edit tree, listbox, a11yRole(a11yEmpty(), AriaRole::Listbox))
+    let _ = setPatch(edit tree, listbox, sxOverflow(sxMinMax(sxEmpty(), UiLength::Unset, UiLength::Unset, UiLength::Unset, lenPx(360)), UiOverflow::Auto))
+
+    if count == 0
+      let emptyNode = mutedText(edit tree, "No matching commands")
+      let _ = setPatch(edit tree, emptyNode, sxPadXY(sxEmpty(), lenPx(10), lenPx(12)))
+      let _ = addChild(edit tree, listbox, emptyNode)
+    else
+      for i in 0..count
+        let cmd = listGet(filtered, i)
+        let isActive = i == activeIdx
+        let optId = paletteOptionId(id, i)
+        let btn = button(edit tree, optId, "", buttonGhostStyle())
+        let _ = setKey(edit tree, btn, cmd.id)
+        let _ = setAriaLabel(edit tree, btn, cmd.title)
+        let _ = setA11y(edit tree, btn, a11ySelected(a11yRole(a11yEmpty(), AriaRole::Option), isActive))
+        var bp = sxCursor(sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left), UiCursor::Pointer)
+        if isActive
+          bp = sxBorder(sxBg(sxRadiusPx(bp, 8), colorToken("surface-raised")), 1, UiBorderStyle::Solid, colorToken("focus"))
+        end
+        let _ = setPatch(edit tree, btn, bp)
+
+        var leftKids: List<Int> = listNew()
+        listPush(edit leftKids, text(edit tree, cmd.title, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium)))
+        if stringLength(cmd.category) > 0
+          listPush(edit leftKids, pillBadge(edit tree, cmd.category, Tone::Muted))
+        end
+        let leftGroup = hstack(edit tree, Space::Xs, leftKids)
+
+        var rowKids: List<Int> = listNew()
+        listPush(edit rowKids, leftGroup)
+        if stringLength(cmd.shortcut) > 0
+          listPush(edit rowKids, pillBadge(edit tree, cmd.shortcut, Tone::Accent))
+        end
+        let inner = hstackBetween(edit tree, Space::Sm, rowKids)
+        let _ = addChild(edit tree, btn, inner)
+        let _ = addChild(edit tree, listbox, btn)
+      end
+    end
+
+    let _ = addChild(edit tree, dlg, listbox)
+    return dlg
+  end
+
+  function toastQueueNew(maxVisible: Int) returns ToastQueue effects [alloc]
+  do
+    let safeMax = if maxVisible < 1
+      1
+    else
+      maxVisible
+    end
+    return ToastQueue(items: listNew(), maxVisible: safeMax)
+  end
+
+  function toastPush(q: ToastQueue, entry: ToastEntry) returns ToastQueue effects [alloc]
+  do
+    var deduped: List<ToastEntry> = listNew()
+    for i in 0..listLength(q.items)
+      let cur = listGet(q.items, i)
+      if cur.id != entry.id
+        listPush(edit deduped, cur)
+      end
+    end
+    listPush(edit deduped, entry)
+    let limit = if q.maxVisible < 1
+      1
+    else
+      q.maxVisible
+    end
+    let total = listLength(deduped)
+    if total <= limit
+      return ToastQueue(items: deduped, maxVisible: limit)
+    end
+    var capped: List<ToastEntry> = listNew()
+    for i in total - limit..total
+      listPush(edit capped, listGet(deduped, i))
+    end
+    return ToastQueue(items: capped, maxVisible: limit)
+  end
+
+  function toastDismiss(q: ToastQueue, id: String) returns ToastQueue effects [alloc]
+  do
+    var kept: List<ToastEntry> = listNew()
+    for i in 0..listLength(q.items)
+      let cur = listGet(q.items, i)
+      if cur.id != id
+        listPush(edit kept, cur)
+      end
+    end
+    return ToastQueue(items: kept, maxVisible: q.maxVisible)
+  end
+
+  function toastQueueView(edit tree: UiTree, q: ToastQueue) returns Int effects [alloc]
+  do
+    let stackNode = col(edit tree, styleGap(defaultStyle(), Space::Sm))
+    let _ = setId(edit tree, stackNode, "toast-queue")
+    let _ = setA11y(edit tree, stackNode, a11yLive(a11yRole(a11yEmpty(), AriaRole::Status), AriaLive::Polite))
+    var sp = sxPosition(sxEmpty(), UiPosition::Fixed, UiLength::Unset, lenPx(20), lenPx(20), UiLength::Unset)
+    sp = sxLayer(sp, Layer::Toast)
+    let _ = setPatch(edit tree, stackNode, sp)
+
+    let total = listLength(q.items)
+    let limit = if q.maxVisible < 1
+      1
+    else
+      q.maxVisible
+    end
+    let start = if total > limit
+      total - limit
+    else
+      0
+    end
+    for i in start..total
+      let entry = listGet(q.items, i)
+      let dismissId = stringConcat("toast-dismiss-", entry.id)
+      let itemNode = toastBanner(edit tree, entry.title, entry.message, entry.tone, dismissId)
+      let _ = setId(edit tree, itemNode, stringConcat("toast-", entry.id))
+      let _ = setKey(edit tree, itemNode, entry.id)
+      let _ = setA11y(edit tree, itemNode, a11yLive(a11yRole(a11yEmpty(), AriaRole::Status), AriaLive::Polite))
+      var itemPatch = sxMinMax(sxTransition(sxShadow(sxEmpty(), UiShadow::Lg), UiTransition::Normal), lenPx(260), lenPx(420), UiLength::Unset, UiLength::Unset)
+      let _ = setPatch(edit tree, itemNode, itemPatch)
+      let _ = addChild(edit tree, stackNode, itemNode)
+    end
+    return stackNode
+  end
+end

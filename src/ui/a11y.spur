@@ -19,6 +19,11 @@ namespace spur.ui
     Navigation
     Progressbar
     Group
+    Table
+    Grid
+    Row
+    Columnheader
+    Gridcell
   end
 
   choice TriState
@@ -41,6 +46,13 @@ namespace spur.ui
     True
   end
 
+  choice AriaSort
+    Unset
+    None
+    Ascending
+    Descending
+  end
+
   record UiA11y
     role: AriaRole
     expanded: TriState
@@ -50,8 +62,10 @@ namespace spur.ui
     invalid: Bool
     required: Bool
     modal: Bool
+    busy: Bool
     live: AriaLive
     hasPopup: AriaPopup
+    sort: AriaSort
     controls: String
     describedBy: String
     labelledBy: String
@@ -73,8 +87,10 @@ namespace spur.ui
       invalid: false,
       required: false,
       modal: false,
+      busy: false,
       live: AriaLive::Unset,
       hasPopup: AriaPopup::Unset,
+      sort: AriaSort::Unset,
       controls: "",
       describedBy: "",
       labelledBy: "",
@@ -148,8 +164,8 @@ namespace spur.ui
   function isA11yEmpty(a: UiA11y) returns Bool
   do
     let anyTri = a.expanded != TriState::Unset or a.selected != TriState::Unset or a.pressed != TriState::Unset or a.checked != TriState::Unset
-    let anyFlag = a.invalid or a.required or a.modal or a.hasTabIndex or a.navKeys or a.dismissOutside
-    let anyEnum = a.role != AriaRole::Unset or a.live != AriaLive::Unset or a.hasPopup != AriaPopup::Unset
+    let anyFlag = a.invalid or a.required or a.modal or a.busy or a.hasTabIndex or a.navKeys or a.dismissOutside
+    let anyEnum = a.role != AriaRole::Unset or a.live != AriaLive::Unset or a.hasPopup != AriaPopup::Unset or a.sort != AriaSort::Unset
     let anyId = isValidAriaId(a.controls) or isValidAriaIdList(a.describedBy) or isValidAriaIdList(a.labelledBy) or isValidAriaId(a.activeDescendant)
     return not anyTri and not anyFlag and not anyEnum and not anyId
   end
@@ -195,6 +211,16 @@ namespace spur.ui
         "progressbar"
       case AriaRole::Group
         "group"
+      case AriaRole::Table
+        "table"
+      case AriaRole::Grid
+        "grid"
+      case AriaRole::Row
+        "row"
+      case AriaRole::Columnheader
+        "columnheader"
+      case AriaRole::Gridcell
+        "gridcell"
     end
   end
 
@@ -223,6 +249,20 @@ namespace spur.ui
         "dialog"
       case AriaPopup::True
         "true"
+    end
+  end
+
+  function ariaSortName(s: AriaSort) returns String
+  do
+    return match s
+      case AriaSort::Unset
+        ""
+      case AriaSort::None
+        "none"
+      case AriaSort::Ascending
+        "ascending"
+      case AriaSort::Descending
+        "descending"
     end
   end
 
@@ -290,6 +330,13 @@ namespace spur.ui
     return out
   end
 
+  function a11yBusy(a: UiA11y, busy: Bool) returns UiA11y
+  do
+    var out = a
+    out.busy = busy
+    return out
+  end
+
   function a11yLive(a: UiA11y, live: AriaLive) returns UiA11y
   do
     var out = a
@@ -301,6 +348,13 @@ namespace spur.ui
   do
     var out = a
     out.hasPopup = popup
+    return out
+  end
+
+  function a11ySort(a: UiA11y, sort: AriaSort) returns UiA11y
+  do
+    var out = a
+    out.sort = sort
     return out
   end
 
@@ -383,8 +437,12 @@ namespace spur.ui
     if a.modal
       putBool(edit doc, o, "modal", true)
     end
+    if a.busy
+      putBool(edit doc, o, "busy", true)
+    end
     putOptStr(edit doc, o, "live", ariaLiveName(a.live))
     putOptStr(edit doc, o, "hasPopup", ariaPopupName(a.hasPopup))
+    putOptStr(edit doc, o, "sort", ariaSortName(a.sort))
     putOptStr(edit doc, o, "controls", validIdOrEmpty(a.controls))
     putOptStr(edit doc, o, "describedBy", validIdListOrEmpty(a.describedBy))
     putOptStr(edit doc, o, "labelledBy", validIdListOrEmpty(a.labelledBy))

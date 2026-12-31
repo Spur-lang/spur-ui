@@ -2,7 +2,7 @@
 // Every class comes from an allowlist; every URL passes `isSafeUrl`.
 
 // Mirrors `src/ui/types.spur::acceptsChildren` (button / link hold children, e.g. icon + label).
-export const CONTAINERS = new Set(["row", "col", "stack", "scroll", "grid", "box", "button", "link", "select", "dialog"]);
+export const CONTAINERS = new Set(["row", "col", "stack", "scroll", "grid", "box", "text", "button", "link", "code", "select", "dialog"]);
 
 const BASE_CLASS = Object.freeze({
   row: "spur-row", col: "spur-col", stack: "spur-stack", scroll: "spur-scroll",
@@ -11,6 +11,7 @@ const BASE_CLASS = Object.freeze({
   code: "spur-code", badge: "spur-badge", image: "spur-img", island: "spur-island",
   spacer: "spur-spacer", textarea: "spur-textarea", select: "spur-select", option: "spur-option",
   dialog: "spur-dialog", divider: "spur-divider", svg: "spur-svg",
+  span: "spur-span", strong: "spur-strong", em: "spur-em", inline_code: "spur-inline-code",
 });
 
 /** Every `UiNode.k` value understood by the patcher. */

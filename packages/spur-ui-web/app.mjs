@@ -6,8 +6,10 @@
 import { asRegistry, baseHref, chunkLoaderFor, loadSpur, locationPath, resolveSpurApp } from "./app_boot.mjs";
 import { createEventLoop, parseFrame } from "./app_loop.mjs";
 import { createCommandRunner, runFrameCmds } from "./cmds.mjs";
+import { createViewportWatcher } from "./viewport.mjs";
 
 export { normalizeEvent, parseFrame } from "./app_loop.mjs";
+export { createViewportWatcher, readViewport } from "./viewport.mjs";
 
 /**
  * Options: `root` (gets class `spur-root`), `spur` | `sal` | `wasmUrl` (+ `bridgeUrl`, default `<wasmUrl>.mjs`;
@@ -47,12 +49,29 @@ export async function mountSpurApp(options = {}) {
     ...options.cmdOptions,
   });
 
+  function clearSsrIfNeeded() {
+    if (prevTree !== null) return;
+    const isSsr = typeof root.getAttribute === "function" && root.getAttribute("data-spur-ssr") === "1";
+    const children = root.childNodes ? Array.from(root.childNodes) : [];
+    const owned = typeof dom.nodeOf === "function" ? dom.nodeOf : () => undefined;
+    const hasUnowned = children.some((c) => owned(c) === undefined);
+    if (!isSsr && !hasUnowned) return;
+    if (typeof root.removeChild === "function") {
+      for (const child of children) {
+        if (isSsr || owned(child) === undefined) root.removeChild(child);
+      }
+    }
+    if (isSsr && typeof root.removeAttribute === "function") root.removeAttribute("data-spur-ssr");
+    if (typeof root.setAttribute === "function") root.setAttribute("data-spur-hydrated", "1");
+  }
+
   function applyFrame(raw) {
     if (destroyed) return;
     const frame = parseFrame(raw);
     if (!frame) return;
     if (typeof frame.state === "string") loop.setState(frame.state);
     if (typeof frame.title === "string" && frame.title !== "" && doc) doc.title = frame.title.slice(0, 512);
+    clearSsrIfNeeded();
     dom.patchTree(root, prevTree, frame.tree, ctx);
     prevTree = frame.tree;
     runFrameCmds(frame.cmds ?? [], { runner, dispatch: (ev) => loop.dispatch(ev), isLive: () => !destroyed, onError });
@@ -66,17 +85,26 @@ export async function mountSpurApp(options = {}) {
   }
   const ownsRouter = router !== options.router;
   const detachEvents = dom.attachDelegatedEvents(root, loop.dispatch);
+  const viewportWatcher = createViewportWatcher({
+    win,
+    onViewport: (ev) => loop.dispatch(ev),
+    debounceMs: options.viewportDebounceMs ?? 50,
+    setTimeoutImpl: options.cmdOptions?.setTimeoutImpl ?? win?.setTimeout?.bind(win),
+    clearTimeoutImpl: options.cmdOptions?.clearTimeoutImpl ?? win?.clearTimeout?.bind(win),
+  });
 
   function navigate(path, opts = {}) {
     if (!destroyed) router.navigate(path, { replace: opts.replace === true });
   }
 
   loop.init(options.initialPath ?? router.currentPath?.() ?? locationPath(win));
+  if (options.viewportEvents === true) viewportWatcher.emitNow();
 
   function destroy() {
     if (destroyed) return;
     destroyed = true;
     loop.stop();
+    viewportWatcher.detach();
     runner.dispose();
     if (typeof detachEvents === "function") detachEvents();
     if (ownsRouter) router.destroy?.();
@@ -85,6 +113,7 @@ export async function mountSpurApp(options = {}) {
 
   return {
     dispatch: loop.dispatch, navigate, destroy, islands, chunks, spur, sal: spur,
+    viewportWatcher, emitViewport: () => viewportWatcher.emitNow(),
     get tree() { return prevTree; }, get trapped() { return loop.trapped; }, get appState() { return loop.appState; },
   };
 }

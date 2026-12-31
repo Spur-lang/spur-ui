@@ -12,6 +12,10 @@ const META_NAMES = new Set(["description", "theme-color", "og:title", "og:descri
 const CONTROL_ALL = /[\u0000-\u001f\u007f]/g;
 const SAFE_FONT_RE = /^[a-zA-Z0-9 ,'"_.-]+$/;
 const MAX_FONT_LEN = 256;
+const FONT_URL_PREFIXES = ["https://fonts.googleapis.com/", "https://fonts.bunny.net/"];
+const MAX_FONT_URL_LEN = 512;
+const UNSAFE_FONT_URL_CHARS = /[\u0000-\u0020\u007f-\uffff\\"'<>`]/;
+const SAFE_REL_FONT_PATH_RE = /^[a-zA-Z0-9/._-]+$/;
 export const MAX_TIMERS = 64;
 export const MAX_TIMER_MS = 3_600_000;
 const MAX_META_LEN = 512;
@@ -75,6 +79,43 @@ function isSafeFontFamily(v) {
   return dq % 2 === 0 && sq % 2 === 0;
 }
 
+function isSafeFontUrl(v) {
+  if (typeof v !== "string" || v.length === 0 || v.length > MAX_FONT_URL_LEN) return false;
+  if (UNSAFE_FONT_URL_CHARS.test(v)) return false;
+  for (const prefix of FONT_URL_PREFIXES) {
+    if (v.startsWith(prefix)) {
+      if (v.length <= prefix.length) return false;
+      const qIdx = v.indexOf("?");
+      const pathPart = qIdx === -1 ? v.slice(prefix.length) : v.slice(prefix.length, qIdx);
+      if (pathPart.length === 0 || pathPart.includes("..")) return false;
+      if (v.includes("../") || v.includes("/..")) return false;
+      return true;
+    }
+  }
+  const isRelDot = v.startsWith("./");
+  const isRelRoot = v.startsWith("/") && !v.startsWith("//");
+  if (isRelDot || isRelRoot) {
+    const minLen = isRelDot ? 7 : 6;
+    if (v.length < minLen || !v.endsWith(".css") || v.includes("..")) return false;
+    return SAFE_REL_FONT_PATH_RE.test(v);
+  }
+  return false;
+}
+
+function ensureFontStylesheet(doc, url) {
+  if (!isSafeFontUrl(url)) return;
+  const head = safeGet(() => doc?.head);
+  if (!head) return;
+  const existing = findElement(head, "link", (e) => e.getAttribute("data-spur-font") === "1" && e.getAttribute("href") === url);
+  if (existing) return;
+  const link = safeGet(() => doc.createElement("link"));
+  if (!link) return;
+  safeGet(() => link.setAttribute("rel", "stylesheet"));
+  safeGet(() => link.setAttribute("data-spur-font", "1"));
+  safeGet(() => link.setAttribute("href", url));
+  safeGet(() => head.appendChild(link));
+}
+
 /** First element under `scope` (a constant selector, then exact attribute compare) matching `test`. */
 export function findElement(scope, selector, test) {
   const list = safeGet(() => scope?.querySelectorAll?.(selector));
@@ -112,6 +153,10 @@ function applyThemeTokens({ doc, root }, raw) {
   for (const [key, cssVar] of Object.entries(FONT_TOKEN_MAP)) {
     if (!Object.hasOwn(data, key)) continue;
     if (isSafeFontFamily(data[key])) setProp(cssVar, data[key]);
+  }
+
+  if (typeof data.fontUrl === "string" && data.fontUrl.length > 0) {
+    ensureFontStylesheet(doc, data.fontUrl);
   }
 
   if (typeof data.colorScheme === "string" && COLOR_SCHEMES.has(data.colorScheme)) {

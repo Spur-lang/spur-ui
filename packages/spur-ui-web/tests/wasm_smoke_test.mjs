@@ -1,0 +1,373 @@
+// Live end-to-end WASM smoke tests for spur-ui + spur-ui-web (zero external dependencies).
+// Compiles real Spur example apps with `spur3 build --target wasm`, stages a full SPA bundle
+// via `stageWebDist`, boots them through `mountSpurApp` on the in-memory DOM shim, exercises
+// real interactive DOM clicks, scoped `sx` CSS rules, SVG icons, theme tokens, and asserts
+// zero leaked WASM heap blocks (`spur_live_blocks() === 0n`).
+//
+// Run: node packages/spur-ui-web/tests/wasm_smoke_test.mjs
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { mountSpurApp } from "../app.mjs";
+import { stageWebDist } from "../cli.mjs";
+import { FakeNode, fire, mount } from "./dom_shim.mjs";
+
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(THIS_DIR, "..", "..", "..");
+const SRC_UI_DIR = path.join(REPO_ROOT, "src", "ui");
+const EXAMPLES_DIR = path.join(REPO_ROOT, "examples");
+
+function resolveSpur3Bin() {
+  const candidates = [
+    process.env.SPUR3_BIN,
+    process.env.SPUR3_SEED,
+    "/Users/brytoncooper/spur-workspace/spur/build/spur3",
+    path.resolve(REPO_ROOT, "..", "spur", "build", "spur3"),
+  ].filter((c) => typeof c === "string" && c.trim().length > 0);
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  const probe = spawnSync("spur3", ["--version"], { encoding: "utf8" });
+  if (!probe.error && probe.status === 0) return "spur3";
+
+  throw new Error(
+    `Could not locate spur3 binary. Checked SPUR3_BIN, SPUR3_SEED, local workspace build, and PATH.`,
+  );
+}
+
+function resolveStdlibDir() {
+  const candidates = [
+    process.env.SPUR_STDLIB,
+    path.resolve(REPO_ROOT, "..", "spur", "stdlib"),
+  ].filter((c) => typeof c === "string" && c.trim().length > 0);
+
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+      return resolved;
+    }
+  }
+
+  throw new Error(
+    `Could not locate Spur stdlib directory. Set SPUR_STDLIB or clone spur beside spur-ui.`,
+  );
+}
+
+function collectUiLibFiles() {
+  const files = fs
+    .readdirSync(SRC_UI_DIR)
+    .filter((name) => name.endsWith(".spur") && !name.endsWith("_tests.spur"))
+    .sort()
+    .map((name) => path.join(SRC_UI_DIR, name));
+  assert.ok(files.length > 0, `Expected non-test .spur library files in ${SRC_UI_DIR}`);
+  return files;
+}
+
+function buildWasm({ spur3Bin, stdlibDir, libFiles, entryFile, outWasmPath }) {
+  const args = [
+    "build",
+    "--target",
+    "wasm",
+    `--stdlib=${stdlibDir}`,
+    "-o",
+    outWasmPath,
+    ...libFiles,
+    entryFile,
+  ];
+  // Run from the parent of `stdlibDir` so spur3 does not walk up into `spur-ui/package.spur`.
+  const result = spawnSync(spur3Bin, args, {
+    cwd: path.dirname(stdlibDir),
+    encoding: "utf8",
+  });
+  if (result.error) {
+    throw new Error(`Failed to execute ${spur3Bin}: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+    throw new Error(
+      `spur3 build --target wasm failed for ${path.basename(entryFile)} (exit ${result.status}):\n${detail}`,
+    );
+  }
+  const loaderPath = `${outWasmPath}.mjs`;
+  assert.ok(fs.existsSync(outWasmPath), `Expected WASM artifact: ${outWasmPath}`);
+  assert.ok(fs.statSync(outWasmPath).size > 0, `Expected non-empty WASM artifact: ${outWasmPath}`);
+  assert.ok(fs.existsSync(loaderPath), `Expected JS bridge artifact: ${loaderPath}`);
+  assert.ok(fs.statSync(loaderPath).size > 0, `Expected non-empty JS bridge artifact: ${loaderPath}`);
+  return { wasmPath: outWasmPath, loaderPath };
+}
+
+function createFakeBrowserEnv(href = "https://app.example/") {
+  const { doc, root } = mount();
+  doc.baseURI = href;
+  const win = new FakeNode(doc);
+  win.document = doc;
+  win.scrollTo = () => {};
+  win.setTimeout = setTimeout;
+  win.clearTimeout = clearTimeout;
+  const setLoc = (nextHref) => {
+    const u = new URL(nextHref, win.location?.href ?? href);
+    win.location = {
+      href: u.href,
+      origin: u.origin,
+      pathname: u.pathname,
+      search: u.search,
+      hash: u.hash,
+      protocol: u.protocol,
+    };
+  };
+  setLoc(href);
+  win.history = {
+    pushState: (_s, _t, u) => setLoc(u),
+    replaceState: (_s, _t, u) => setLoc(u),
+  };
+  return { doc, root, win };
+}
+
+function createDiskLoader(fileMap) {
+  const fetchImpl = async (url) => {
+    const pathname = new URL(url, "https://app.example/").pathname;
+    const diskPath = fileMap.get(pathname);
+    if (!diskPath || !fs.existsSync(diskPath)) {
+      return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    }
+    const buf = fs.readFileSync(diskPath);
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    };
+  };
+  const importImpl = async (url) => {
+    const pathname = new URL(url, "https://app.example/").pathname;
+    const diskPath = fileMap.get(pathname);
+    if (!diskPath) {
+      throw new Error(`Unexpected module import in smoke test: ${url}`);
+    }
+    return import(pathToFileURL(diskPath).href);
+  };
+  return { fetchImpl, importImpl };
+}
+
+async function flushMicrotasks(turns = 6) {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function hasExactTextNode(node, expected) {
+  if (node.childNodes.length === 0 && node.textContent === expected) return true;
+  for (const child of node.childNodes) {
+    if (hasExactTextNode(child, expected)) return true;
+  }
+  return false;
+}
+
+function assertZeroLiveBlocks(app, label) {
+  const liveBlocks = app.spur?.exports?.spur_live_blocks ?? app.spur?.spur_live_blocks;
+  assert.equal(typeof liveBlocks, "function", `${label}: WASM module must export spur_live_blocks`);
+  const count = liveBlocks();
+  assert.strictEqual(count, 0n, `${label}: expected spur_live_blocks() === 0n, got ${count}`);
+}
+
+async function runCounterSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+  const entryFile = path.join(EXAMPLES_DIR, "counter_app.spur");
+  const outWasmPath = path.join(tmpDir, "counter.wasm");
+  const { wasmPath, loaderPath } = buildWasm({
+    spur3Bin,
+    stdlibDir,
+    libFiles,
+    entryFile,
+    outWasmPath,
+  });
+
+  const distDir = path.join(tmpDir, "counter-dist");
+  const staged = stageWebDist({
+    outDir: distDir,
+    title: "Spur Counter",
+    wasmPath,
+    loaderPath,
+  });
+
+  const requiredFiles = [
+    "index.html",
+    "404.html",
+    "_redirects",
+    "web-manifest.json",
+    "app.wasm",
+    "app.wasm.mjs",
+    "spur-ui-web/app.mjs",
+    "spur-ui-web/apollo.css",
+  ];
+  for (const rel of requiredFiles) {
+    const full = path.join(distDir, rel);
+    assert.ok(fs.existsSync(full), `staged bundle missing ${rel}`);
+    assert.ok(fs.statSync(full).size > 0, `staged bundle file is empty: ${rel}`);
+  }
+  assert.equal(staged.manifest.app.wasm, "app.wasm");
+  assert.equal(staged.manifest.app.loader, "app.wasm.mjs");
+  assert.ok(staged.manifest.app.wasm_bytes > 0);
+  assert.ok(staged.manifest.app.loader_bytes > 0);
+
+  const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
+  const { fetchImpl, importImpl } = createDiskLoader(
+    new Map([
+      ["/app.wasm", path.join(distDir, "app.wasm")],
+      ["/app.wasm.mjs", path.join(distDir, "app.wasm.mjs")],
+    ]),
+  );
+
+  const errors = [];
+  const app = await mountSpurApp({
+    root,
+    doc,
+    win,
+    wasmUrl: "./app.wasm",
+    bridgeUrl: "./app.wasm.mjs",
+    fetchImpl,
+    importImpl,
+    onError: (err) => errors.push(err),
+  });
+
+  try {
+    await flushMicrotasks();
+    assert.equal(app.trapped, false, "counter app must not trap on init");
+    assert.deepEqual(errors, [], `unexpected runtime errors on init: ${errors.map(String).join("; ")}`);
+    assert.equal(app.appState, "0");
+    assert.ok(hasExactTextNode(root, "0"), 'initial counter DOM should display "0"');
+
+    const incBtn = () => root.querySelector('[data-spur-id="inc"]');
+    const resetBtn = () => root.querySelector('[data-spur-id="reset"]');
+    assert.ok(incBtn(), 'expected button with data-spur-id="inc"');
+    assert.ok(resetBtn(), 'expected button with data-spur-id="reset"');
+
+    fire(incBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "1");
+    assert.ok(hasExactTextNode(root, "1"), 'after first inc click, DOM should display "1"');
+
+    fire(incBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "2");
+    assert.ok(hasExactTextNode(root, "2"), 'after second inc click, DOM should display "2"');
+
+    fire(resetBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "0");
+    assert.ok(hasExactTextNode(root, "0"), 'after reset click, DOM should display "0"');
+
+    assert.equal(app.trapped, false, "counter app must not trap after clicks");
+    assert.deepEqual(errors, [], `unexpected runtime errors: ${errors.map(String).join("; ")}`);
+  } finally {
+    app.destroy();
+  }
+
+  assertZeroLiveBlocks(app, "counter_app");
+}
+
+async function runCustomStudioSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+  const entryFile = path.join(EXAMPLES_DIR, "custom_studio_app.spur");
+  const outWasmPath = path.join(tmpDir, "custom_studio.wasm");
+  const { wasmPath, loaderPath } = buildWasm({
+    spur3Bin,
+    stdlibDir,
+    libFiles,
+    entryFile,
+    outWasmPath,
+  });
+
+  const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
+  const { fetchImpl, importImpl } = createDiskLoader(
+    new Map([
+      ["/custom_studio.wasm", wasmPath],
+      ["/custom_studio.wasm.mjs", loaderPath],
+    ]),
+  );
+
+  const errors = [];
+  const app = await mountSpurApp({
+    root,
+    doc,
+    win,
+    wasmUrl: "./custom_studio.wasm",
+    bridgeUrl: "./custom_studio.wasm.mjs",
+    fetchImpl,
+    importImpl,
+    onError: (err) => errors.push(err),
+  });
+
+  try {
+    await flushMicrotasks();
+    assert.equal(app.trapped, false, "custom_studio app must not trap on init");
+    assert.deepEqual(errors, [], `unexpected runtime errors on init: ${errors.map(String).join("; ")}`);
+
+    // Verify scoped .spur-x-<hash> rules inserted into managed <style> tag in <head>.
+    const styleEls = doc.head.children.filter((el) => el.tagName === "STYLE");
+    assert.ok(styleEls.length >= 1, "expected at least one <style> element in document.head");
+    const cssText = styleEls.map((el) => el.textContent).join("\n");
+    assert.match(cssText, /\.spur-x-[a-z0-9]+\{/, "expected scoped .spur-x-<hash> CSS rules in <style>");
+
+    // Verify <svg> icons rendered in SVG namespace with path geometry.
+    const svgs = root.querySelectorAll("svg");
+    assert.ok(svgs.length >= 6, `expected at least 6 rendered <svg> icons, got ${svgs.length}`);
+    for (const svg of svgs) {
+      assert.equal(svg.namespaceURI, "http://www.w3.org/2000/svg");
+      assert.ok(svg.firstChild && svg.firstChild.tagName === "PATH", "expected <path> inside <svg>");
+      assert.ok(svg.firstChild.getAttribute("d"), "expected non-empty path d attribute");
+    }
+
+    // Click theme-midnight and verify :root --spur-primary updates to #6366f1.
+    const midnightBtn = root.querySelector('[data-spur-id="theme-midnight"]');
+    assert.ok(midnightBtn, 'expected button with data-spur-id="theme-midnight"');
+    fire(midnightBtn, "click");
+    await flushMicrotasks();
+
+    assert.equal(
+      doc.documentElement.style.getPropertyValue("--spur-primary"),
+      "#6366f1",
+      "expected :root --spur-primary to update to #6366f1 after clicking theme-midnight",
+    );
+    assert.equal(app.appState, "midnight|default|1");
+    assert.equal(app.trapped, false, "custom_studio app must not trap after theme click");
+    assert.deepEqual(errors, [], `unexpected runtime errors: ${errors.map(String).join("; ")}`);
+  } finally {
+    app.destroy();
+  }
+
+  assertZeroLiveBlocks(app, "custom_studio_app");
+}
+
+const spur3Bin = resolveSpur3Bin();
+const stdlibDir = resolveStdlibDir();
+const libFiles = collectUiLibFiles();
+
+const tests = [
+  ["examples/counter_app.spur WASM + stageWebDist + mountSpurApp", runCounterSmokeTest],
+  ["examples/custom_studio_app.spur WASM + mountSpurApp", runCustomStudioSmokeTest],
+];
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "spur-wasm-smoke-"));
+let failed = 0;
+try {
+  for (const [name, fn] of tests) {
+    try {
+      await fn({ spur3Bin, stdlibDir, libFiles, tmpDir });
+      console.log(`PASS ${name}`);
+    } catch (err) {
+      failed += 1;
+      console.error(`FAIL ${name}\n${err?.stack ?? err}`);
+    }
+  }
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+const passed = tests.length - failed;
+console.log(`\nWASM smoke tests: ${passed}/${tests.length} passed`);
+if (failed > 0) process.exit(1);

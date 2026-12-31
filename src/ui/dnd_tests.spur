@@ -1,0 +1,222 @@
+namespace spur.ui.dnd_tests
+  use spur::ui
+
+  use spur::ui::dnd
+
+  use spur::ui::layout
+
+  use spur::ui::virtual
+
+  test "dragIdle, dragStart, dragMove, dragEnd lifecycle and deltas" effects none
+  do
+    let idle = dragIdle()
+    assertEq(idle.active, false)
+    assertEq(idle.itemId, "")
+    assertEq(idle.startIndex, -1)
+    assertEq(idle.overIndex, -1)
+    assertEq(dragDeltaX(idle), 0)
+    assertEq(dragDeltaY(idle), 0)
+    assertEq(dragIsDragging(idle, "card-1"), false)
+
+    -- dragMove is a no-op when idle
+    let stillIdle = dragMove(idle, 120, 240, 2, "todo")
+    assertEq(stillIdle.active, false)
+    assertEq(stillIdle.currentX, 0)
+    assertEq(stillIdle.currentY, 0)
+    assertEq(stillIdle.overIndex, -1)
+
+    -- dragStart initializes active drag state
+    let started = dragStart("card-1", "todo", 1, 50, 100)
+    assertEq(started.active, true)
+    assertEq(started.itemId, "card-1")
+    assertEq(started.sourceGroup, "todo")
+    assertEq(started.startIndex, 1)
+    assertEq(started.startX, 50)
+    assertEq(started.startY, 100)
+    assertEq(started.currentX, 50)
+    assertEq(started.currentY, 100)
+    assertEq(started.overIndex, 1)
+    assertEq(started.overGroup, "todo")
+    assertEq(dragDeltaX(started), 0)
+    assertEq(dragDeltaY(started), 0)
+    assertEq(dragIsDragging(started, "card-1"), true)
+    assertEq(dragIsDragging(started, "card-2"), false)
+
+    -- dragMove updates position, delta, overIndex, and cross-group overGroup
+    let moved = dragMove(started, 185, 65, 3, "doing")
+    assertEq(moved.active, true)
+    assertEq(moved.sourceGroup, "todo")
+    assertEq(moved.overGroup, "doing")
+    assertEq(moved.startIndex, 1)
+    assertEq(moved.overIndex, 3)
+    assertEq(dragDeltaX(moved), 135)
+    assertEq(dragDeltaY(moved), -35)
+
+    -- dragEnd returns to idle
+    let ended = dragEnd(moved)
+    assertEq(ended.active, false)
+    assertEq(dragIsDragging(ended, "card-1"), false)
+    assertEq(dragDeltaX(ended), 0)
+    assertEq(dragDeltaY(ended), 0)
+  end
+
+  test "dragOffsetStyle returns empty when idle and overlay/grabbing/shadow/opacity/translate when active" effects none
+  do
+    let idlePatch = dragOffsetStyle(dragIdle())
+    assertEq(isPatchEmpty(idlePatch), true)
+
+    let started = dragStart("task-7", "backlog", 0, 20, 40)
+    let moved = dragMove(started, 55, 110, 2, "backlog")
+    let patch = dragOffsetStyle(moved)
+    assertEq(isPatchEmpty(patch), false)
+    assertEq(patch.hasTx, true)
+    assertEq(patch.tx, 35)
+    assertEq(patch.hasTy, true)
+    assertEq(patch.ty, 70)
+    assertEq(patch.hasZ, true)
+    assertEq(patch.z, layerZ(Layer::Overlay))
+    assert(patch.cursor == UiCursor::Grabbing)
+    assert(patch.shadow == UiShadow::Lg)
+    assertEq(patch.opacity, 92)
+  end
+
+  test "computeDropIndex clamps cleanly across bounds and invalid sizes" effects none
+  do
+    -- 5 items at 40px each starting at y=100 (indices 0..4)
+    assertEq(computeDropIndex(40, 100, 40, 5), 0)
+    assertEq(computeDropIndex(100, 100, 40, 5), 0)
+    assertEq(computeDropIndex(139, 100, 40, 5), 0)
+    assertEq(computeDropIndex(140, 100, 40, 5), 1)
+    assertEq(computeDropIndex(180, 100, 40, 5), 2)
+    assertEq(computeDropIndex(259, 100, 40, 5), 3)
+    assertEq(computeDropIndex(260, 100, 40, 5), 4)
+    assertEq(computeDropIndex(999, 100, 40, 5), 4)
+
+    -- Empty list or negative count clamps to 0
+    assertEq(computeDropIndex(200, 100, 40, 0), 0)
+    assertEq(computeDropIndex(200, 100, 40, -3), 0)
+
+    -- Non-positive itemHeightPx safely clamps step to 1
+    assertEq(computeDropIndex(103, 100, 0, 5), 3)
+    assertEq(computeDropIndex(200, 100, -10, 5), 4)
+  end
+
+  test "reorderList and reorderStrings handle forward, backward, same-index, and out-of-bounds moves" effects [alloc]
+  do
+    var base: List<String> = listNew()
+    listPush(edit base, "a")
+    listPush(edit base, "b")
+    listPush(edit base, "c")
+    listPush(edit base, "d")
+
+    -- Forward move: 1 -> 3 => [a, c, d, b]
+    let fwd = reorderStrings(base, 1, 3)
+    assertEq(listLength(fwd), 4)
+    assertEq(listGet(fwd, 0), "a")
+    assertEq(listGet(fwd, 1), "c")
+    assertEq(listGet(fwd, 2), "d")
+    assertEq(listGet(fwd, 3), "b")
+
+    -- Backward move: 3 -> 1 => [a, d, b, c]
+    let bwd = reorderStrings(base, 3, 1)
+    assertEq(listLength(bwd), 4)
+    assertEq(listGet(bwd, 0), "a")
+    assertEq(listGet(bwd, 1), "d")
+    assertEq(listGet(bwd, 2), "b")
+    assertEq(listGet(bwd, 3), "c")
+
+    -- Same-index no-op
+    let same = reorderStrings(base, 2, 2)
+    assertEq(listLength(same), 4)
+    assertEq(listGet(same, 0), "a")
+    assertEq(listGet(same, 1), "b")
+    assertEq(listGet(same, 2), "c")
+    assertEq(listGet(same, 3), "d")
+
+    -- Out-of-bounds safe no-op
+    let oobNeg = reorderStrings(base, -1, 2)
+    assertEq(listGet(oobNeg, 0), "a")
+    assertEq(listGet(oobNeg, 3), "d")
+    let oobHigh = reorderStrings(base, 1, 9)
+    assertEq(listGet(oobHigh, 1), "b")
+    assertEq(listGet(oobHigh, 3), "d")
+
+    -- Generic reorderList<Int>: 0 -> 2 => [20, 30, 10, 40]
+    var nums: List<Int> = listNew()
+    listPush(edit nums, 10)
+    listPush(edit nums, 20)
+    listPush(edit nums, 30)
+    listPush(edit nums, 40)
+    let movedNums = reorderList(nums, 0, 2)
+    assertEq(listLength(movedNums), 4)
+    assertEq(listGet(movedNums, 0), 20)
+    assertEq(listGet(movedNums, 1), 30)
+    assertEq(listGet(movedNums, 2), 10)
+    assertEq(listGet(movedNums, 3), 40)
+  end
+
+  test "dragHandlePointer connects parsePointerEvent end-to-end with DragState and reorderStrings" effects [alloc]
+  do
+    var items: List<String> = listNew()
+    listPush(edit items, "alpha")
+    listPush(edit items, "beta")
+    listPush(edit items, "gamma")
+    listPush(edit items, "delta")
+
+    var state = dragIdle()
+
+    -- Pointer move before down stays idle
+    let preMoveEv = UiEvent(kind: UiEventKind::Pointer, id: "alpha", value: "move,10,160", checked: false, ok: true, status: 0)
+    match parsePointerEvent(preMoveEv)
+      case Ok(pos)
+        state = dragHandlePointer(state, "alpha", "col-a", 0, pos, 100, 40, 4)
+      case Err(_)
+        assert(false)
+    end
+    assertEq(state.active, false)
+
+    -- Pointer down starts drag on index 0
+    let downEv = UiEvent(kind: UiEventKind::Pointer, id: "alpha", value: "down,24,115", checked: false, ok: true, status: 0)
+    match parsePointerEvent(downEv)
+      case Ok(pos)
+        state = dragHandlePointer(state, "alpha", "col-a", 0, pos, 100, 40, 4)
+      case Err(_)
+        assert(false)
+    end
+    assertEq(state.active, true)
+    assertEq(state.startIndex, 0)
+    assertEq(state.overIndex, 0)
+
+    -- Pointer move updates delta and computes drop index 2 (y=195 -> (195-100)/40 = 2)
+    let moveEv = UiEvent(kind: UiEventKind::Pointer, id: "alpha", value: "move,36,195", checked: false, ok: true, status: 0)
+    match parsePointerEvent(moveEv)
+      case Ok(pos)
+        state = dragHandlePointer(state, "alpha", "col-b", 0, pos, 100, 40, 4)
+      case Err(_)
+        assert(false)
+    end
+    assertEq(state.active, true)
+    assertEq(dragDeltaX(state), 12)
+    assertEq(dragDeltaY(state), 80)
+    assertEq(state.overIndex, 2)
+    assertEq(state.sourceGroup, "col-a")
+    assertEq(state.overGroup, "col-b")
+
+    -- Commit reorder on pointer up and end drag
+    let reordered = reorderStrings(items, state.startIndex, state.overIndex)
+    assertEq(listGet(reordered, 0), "beta")
+    assertEq(listGet(reordered, 1), "gamma")
+    assertEq(listGet(reordered, 2), "alpha")
+    assertEq(listGet(reordered, 3), "delta")
+
+    let upEv = UiEvent(kind: UiEventKind::Pointer, id: "alpha", value: "up,36,195", checked: false, ok: true, status: 0)
+    match parsePointerEvent(upEv)
+      case Ok(pos)
+        state = dragHandlePointer(state, "alpha", "col-b", 0, pos, 100, 40, 4)
+      case Err(_)
+        assert(false)
+    end
+    assertEq(state.active, false)
+    assertEq(dragIsDragging(state, "alpha"), false)
+  end
+end

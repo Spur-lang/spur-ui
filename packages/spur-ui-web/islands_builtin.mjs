@@ -1,11 +1,13 @@
 // Island registry helpers + built-in islands (zero app-specific JS). Zero deps, ES2022.
 
 const loadGpu = async () => (await import("./gpu.mjs")).mountSpurGpu;
+const loadGfx = async () => (await import("./island_gfx.mjs")).mountSpurGfx;
 
 /** Built-in island kinds, resolved lazily when no handler is registered under the same name. */
 export const BUILTIN_ISLANDS = Object.freeze({
   "spur-gpu": loadGpu,
   "sal-gpu": loadGpu,
+  "spur-gfx": loadGfx,
 });
 
 /** A `chunk` holding JSON config (`{...}`) is island props, never a chunk URL or identity. */

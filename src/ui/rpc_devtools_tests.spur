@@ -1,0 +1,406 @@
+namespace spur.ui.rpc_devtools_tests
+  use spur::ui
+
+  use spur::ui::devtools
+
+  use spur::ui::rpc
+
+  use spur::ui::testing
+
+  test "timelineNew clamps maxEntries and starts at initial state" effects [alloc]
+  do
+    let tl = timelineNew("{\"count\":0}", 50)
+    assertEq(timelineLen(tl), 0)
+    assertEq(tl.cursor, -1)
+    assertEq(tl.maxEntries, 50)
+    assertEq(timelineCurrentState(tl), "{\"count\":0}")
+    assertEq(timelineCanStepBack(tl), false)
+    assertEq(timelineCanStepForward(tl), false)
+    assert(isErr(timelineStepBack(tl)))
+    assert(isErr(timelineStepForward(tl)))
+
+    let lo = timelineNew("s0", 0)
+    assertEq(lo.maxEntries, 1)
+    let neg = timelineNew("s0", -25)
+    assertEq(neg.maxEntries, 1)
+    let hi = timelineNew("s0", 999999)
+    assertEq(hi.maxEntries, 10000)
+  end
+
+  test "timelineRecord decodes event metadata, tracks stateBefore/After, and supports stepBack/Forward/Jump" effects [alloc]
+  do
+    let t0 = timelineNew("s0", 10)
+    let ev1 = clickEventJson("inc")
+    let t1 = timelineRecord(t0, ev1, "s1", 1)
+    let ev2 = inputEventJson("search", "spur")
+    let t2 = timelineRecord(t1, ev2, "s2", 0)
+    let ev3 = "not-json"
+    let t3 = timelineRecord(t2, ev3, "s3", -4)
+
+    assertEq(timelineLen(t3), 3)
+    assertEq(t3.cursor, 2)
+    assertEq(timelineCurrentState(t3), "s3")
+    assertEq(timelineCanStepBack(t3), true)
+    assertEq(timelineCanStepForward(t3), false)
+
+    let e0 = listGet(t3.entries, 0)
+    assertEq(e0.seq, 1)
+    assertEq(e0.eventKind, "click")
+    assertEq(e0.eventId, "inc")
+    assertEq(e0.stateBefore, "s0")
+    assertEq(e0.stateAfter, "s1")
+    assertEq(e0.cmdCount, 1)
+
+    let e1 = listGet(t3.entries, 1)
+    assertEq(e1.seq, 2)
+    assertEq(e1.eventKind, "input")
+    assertEq(e1.eventId, "search")
+    assertEq(e1.stateBefore, "s1")
+    assertEq(e1.stateAfter, "s2")
+
+    let e2 = listGet(t3.entries, 2)
+    assertEq(e2.seq, 3)
+    assertEq(e2.eventKind, "unknown")
+    assertEq(e2.eventId, "")
+    assertEq(e2.cmdCount, 0)
+
+    -- Step back twice and forward once
+    let b1 = match timelineStepBack(t3)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        t3
+    end
+    assertEq(b1.cursor, 1)
+    assertEq(timelineCurrentState(b1), "s2")
+    assertEq(timelineCanStepForward(b1), true)
+
+    let b2 = match timelineStepBack(b1)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        b1
+    end
+    assertEq(b2.cursor, 0)
+    assertEq(timelineCurrentState(b2), "s1")
+
+    let bInit = match timelineStepBack(b2)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        b2
+    end
+    assertEq(bInit.cursor, -1)
+    assertEq(timelineCurrentState(bInit), "s0")
+    assertEq(timelineCanStepBack(bInit), false)
+    assert(isErr(timelineStepBack(bInit)))
+
+    let fwd = match timelineStepForward(bInit)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        bInit
+    end
+    assertEq(fwd.cursor, 0)
+    assertEq(timelineCurrentState(fwd), "s1")
+
+    -- Jump to arbitrary index and validate bounds
+    let jumped = match timelineJump(t3, -1)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        t3
+    end
+    assertEq(timelineCurrentState(jumped), "s0")
+    assert(isErr(timelineJump(t3, -2)))
+    assert(isErr(timelineJump(t3, 3)))
+  end
+
+  test "timelineRecord truncates forward redo entries on branch and evicts oldest past maxEntries" effects [alloc]
+  do
+    let t0 = timelineNew("s0", 3)
+    let t1 = timelineRecord(t0, clickEventJson("a"), "s1", 0)
+    let t2 = timelineRecord(t1, clickEventJson("b"), "s2", 0)
+    let t3 = timelineRecord(t2, clickEventJson("c"), "s3", 0)
+
+    -- Step back to index 0 ("s1") and branch with a new event
+    let stepped = match timelineJump(t3, 0)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        t3
+    end
+    let branched = timelineRecord(stepped, clickEventJson("branch"), "s1b", 2)
+    assertEq(timelineLen(branched), 2)
+    assertEq(branched.cursor, 1)
+    assertEq(timelineCurrentState(branched), "s1b")
+    assertEq(timelineCanStepForward(branched), false)
+    assertEq(listGet(branched.entries, 1).eventId, "branch")
+    assertEq(listGet(branched.entries, 1).stateBefore, "s1")
+    assertEq(listGet(branched.entries, 1).seq, 2)
+
+    -- Push past maxEntries = 3 to trigger eviction
+    let e3 = timelineRecord(branched, clickEventJson("d"), "s2b", 0)
+    let e4 = timelineRecord(e3, clickEventJson("e"), "s3b", 0)
+    assertEq(timelineLen(e4), 3)
+    assertEq(e4.cursor, 2)
+    assertEq(timelineCurrentState(e4), "s3b")
+    assertEq(listGet(e4.entries, 0).eventId, "branch")
+    assertEq(listGet(e4.entries, 2).eventId, "e")
+    assertEq(listGet(e4.entries, 2).seq, 4)
+    -- Stepping back to -1 lands on the state immediately before oldest retained entry
+    let atOldestBase = match timelineJump(e4, -1)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        e4
+    end
+    assertEq(timelineCurrentState(atOldestBase), "s1")
+  end
+
+  test "timelineExportJson and timelineImportJson round-trip and fail closed on invalid input" effects [alloc]
+  do
+    let t0 = timelineNew("{\"step\":0}", 25)
+    let t1 = timelineRecord(t0, clickEventJson("next"), "{\"step\":1}", 1)
+    let t2 = timelineRecord(t1, submitEventJson("save"), "{\"step\":2}", 2)
+    let stepped = match timelineStepBack(t2)
+      case Ok(v)
+        v
+      case Err(_)
+        assert(false)
+        t2
+    end
+
+    let exported = timelineExportJson(stepped)
+    match timelineImportJson(exported)
+      case Ok(restored)
+        assertEq(timelineLen(restored), 2)
+        assertEq(restored.cursor, 0)
+        assertEq(restored.maxEntries, 25)
+        assertEq(restored.initialState, "{\"step\":0}")
+        assertEq(timelineCurrentState(restored), "{\"step\":1}")
+        assertEq(listGet(restored.entries, 0).eventKind, "click")
+        assertEq(listGet(restored.entries, 0).eventId, "next")
+        assertEq(listGet(restored.entries, 1).eventKind, "submit")
+        assertEq(listGet(restored.entries, 1).cmdCount, 2)
+      case Err(_)
+        assert(false)
+    end
+
+    -- Minimal wire format without maxEntries imports cleanly
+    let minimal = "{\"v\":1,\"initialState\":\"init\",\"cursor\":-1,\"entries\":[]}"
+    match timelineImportJson(minimal)
+      case Ok(restored)
+        assertEq(timelineLen(restored), 0)
+        assertEq(restored.cursor, -1)
+        assertEq(timelineCurrentState(restored), "init")
+      case Err(_)
+        assert(false)
+    end
+
+    -- Fail-closed cases
+    assert(isErr(timelineImportJson("")))
+    assert(isErr(timelineImportJson("{bad")))
+    assert(isErr(timelineImportJson("[]")))
+    assert(isErr(timelineImportJson("{\"v\":2,\"initialState\":\"s\",\"cursor\":-1,\"entries\":[]}")))
+    assert(isErr(timelineImportJson("{\"v\":1,\"cursor\":-1,\"entries\":[]}")))
+    assert(isErr(timelineImportJson("{\"v\":1,\"initialState\":\"s\",\"cursor\":0,\"entries\":[]}")))
+    assert(isErr(timelineImportJson("{\"v\":1,\"initialState\":\"s\",\"cursor\":-2,\"entries\":[]}")))
+    assert(isErr(timelineImportJson("{\"v\":1,\"initialState\":\"s\",\"cursor\":-1,\"entries\":\"no\"}")))
+    assert(isErr(timelineImportJson("{\"v\":1,\"initialState\":\"s\",\"cursor\":-1,\"maxEntries\":0,\"entries\":[]}")))
+    assert(isErr(timelineImportJson("{\"v\":1,\"initialState\":\"s\",\"cursor\":0,\"entries\":[{\"seq\":-1,\"eventKind\":\"click\",\"eventId\":\"a\",\"eventJson\":\"{}\",\"stateBefore\":\"s\",\"stateAfter\":\"s1\",\"cmdCount\":0}]}")))
+  end
+
+  test "RpcClient generates deterministic IDs and builds HttpFetch and WsSend commands" effects [alloc]
+  do
+    var client = rpcClientNew("/api/rpc/")
+    assertEq(rpcNextId(edit client, "ping"), "rpc:ping:1")
+    assertEq(rpcNextId(edit client, "ping"), "rpc:ping:2")
+
+    let postCall = rpcCallCmd(edit client, "users.create", "{\"name\":\"Ada\"}")
+    assertEq(postCall.requestId, "rpc:users.create:3")
+    match postCall.cmd
+      case AppCmd::HttpFetch(id, method, url, body)
+        assertEq(id, "rpc:users.create:3")
+        assertEq(method, "POST")
+        assertEq(url, "/api/rpc/users.create")
+        let expectedBody = "{\"v\":1,\"id\":\"rpc:users.create:3\",\"procedure\":\"users.create\",\"payload\":\"{\\\"name\\\":\\\"Ada\\\"}\"}"
+        assertEq(body, expectedBody)
+      else
+        assert(false)
+    end
+
+    let getCall = rpcGetCmd(edit client, "/users.list", "limit=20")
+    assertEq(getCall.requestId, "rpc:/users.list:4")
+    match getCall.cmd
+      case AppCmd::HttpFetch(id, method, url, body)
+        assertEq(id, "rpc:/users.list:4")
+        assertEq(method, "GET")
+        assertEq(url, "/api/rpc/users.list?limit=20")
+        assertEq(body, "")
+      else
+        assert(false)
+    end
+
+    let getNoQuery = rpcGetCmd(edit client, "health", "")
+    match getNoQuery.cmd
+      case AppCmd::HttpFetch(_, method, url, _)
+        assertEq(method, "GET")
+        assertEq(url, "/api/rpc/health")
+      else
+        assert(false)
+    end
+
+    let wsCmd = rpcWsSendCmd("ws-main", "rpc:chat.send:9", "chat.send", "{\"msg\":\"hi\"}")
+    match wsCmd
+      case AppCmd::WsSend(connId, value)
+        assertEq(connId, "ws-main")
+        assertEq(value, "{\"v\":1,\"id\":\"rpc:chat.send:9\",\"procedure\":\"chat.send\",\"payload\":\"{\\\"msg\\\":\\\"hi\\\"}\"}")
+      else
+        assert(false)
+    end
+  end
+
+  test "rpcMatches filters HTTP and WS events by requestId" effects none
+  do
+    let httpEv = UiEvent(kind: UiEventKind::Http, id: "rpc:a:1", value: "{}", checked: false, ok: true, status: 200)
+    let wsEv = UiEvent(kind: UiEventKind::Ws, id: "rpc:a:1", value: "{}", checked: false, ok: true, status: 0)
+    let clickEv = UiEvent(kind: UiEventKind::Click, id: "rpc:a:1", value: "", checked: false, ok: true, status: 0)
+
+    assertEq(rpcMatches(httpEv, "rpc:a:1"), true)
+    assertEq(rpcMatches(httpEv, "rpc:a:2"), false)
+    assertEq(rpcMatches(wsEv, "rpc:a:1"), true)
+    assertEq(rpcMatches(clickEv, "rpc:a:1"), false)
+  end
+
+  test "rpcDecodeEvent handles structured envelopes, plain JSON, HTTP errors, and fail-closed inputs" effects [alloc]
+  do
+    -- Structured ok:true with object data
+    let evOk = UiEvent(
+      kind: UiEventKind::Http,
+      id: "rpc:user.get:1",
+      value: "{\"ok\":true,\"data\":{\"id\":7,\"name\":\"Ada\"}}",
+      checked: false,
+      ok: true,
+      status: 200,
+    )
+    match rpcDecodeEvent(evOk)
+      case Ok(res)
+        assertEq(res.requestId, "rpc:user.get:1")
+        assertEq(res.ok, true)
+        assertEq(res.status, 200)
+        assertEq(res.dataJson, "{\"id\":7,\"name\":\"Ada\"}")
+        assertEq(res.error.code, "")
+      case Err(_)
+        assert(false)
+    end
+
+    -- Structured ok:true over WS with array data
+    let wsOk = UiEvent(
+      kind: UiEventKind::Ws,
+      id: "rpc:stream:2",
+      value: "{\"ok\":true,\"data\":[1,2,3]}",
+      checked: false,
+      ok: true,
+      status: 0,
+    )
+    match rpcDecodeEvent(wsOk)
+      case Ok(res)
+        assertEq(res.dataJson, "[1,2,3]")
+        assertEq(res.ok, true)
+      case Err(_)
+        assert(false)
+    end
+
+    -- Structured ok:false with typed error envelope (even on HTTP 401)
+    let evRpcErr = UiEvent(
+      kind: UiEventKind::Http,
+      id: "rpc:user.get:3",
+      value: "{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"token expired\"}}",
+      checked: false,
+      ok: false,
+      status: 401,
+    )
+    match rpcDecodeEvent(evRpcErr)
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assertEq(err.code, "UNAUTHORIZED")
+        assertEq(err.message, "token expired")
+        assertEq(err.status, 401)
+    end
+
+    -- Plain HTTP 200 JSON payload (no envelope)
+    let evPlain = UiEvent(kind: UiEventKind::Http, id: "rpc:plain:4", value: "{\"items\":[10,20]}", checked: false, ok: true, status: 200)
+    match rpcDecodeEvent(evPlain)
+      case Ok(res)
+        assertEq(res.dataJson, "{\"items\":[10,20]}")
+        assertEq(res.status, 200)
+      case Err(_)
+        assert(false)
+    end
+
+    -- Raw HTTP 500 error (non-JSON text body)
+    let evHttp500 = UiEvent(
+      kind: UiEventKind::Http,
+      id: "rpc:boom:5",
+      value: "Internal Server Error",
+      checked: false,
+      ok: false,
+      status: 500,
+    )
+    match rpcDecodeEvent(evHttp500)
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assertEq(err.code, "HTTP_ERROR")
+        assertEq(err.message, "Internal Server Error")
+        assertEq(err.status, 500)
+    end
+
+    -- Transport failure with status 0
+    let evNet = UiEvent(kind: UiEventKind::Http, id: "rpc:net:6", value: "", checked: false, ok: false, status: 0)
+    match rpcDecodeEvent(evNet)
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assertEq(err.code, "TRANSPORT_ERROR")
+        assertEq(err.status, 0)
+    end
+
+    -- Fail-closed on malformed JSON with HTTP 200
+    let evMalformed = UiEvent(kind: UiEventKind::Http, id: "rpc:bad:7", value: "{not valid json", checked: false, ok: true, status: 200)
+    match rpcDecodeEvent(evMalformed)
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assertEq(err.code, "INVALID_JSON")
+        assertEq(err.status, 200)
+    end
+
+    -- Fail-closed on invalid envelope field types
+    let evBadOk = UiEvent(kind: UiEventKind::Http, id: "rpc:bad:8", value: "{\"ok\":\"yes\"}", checked: false, ok: true, status: 200)
+    match rpcDecodeEvent(evBadOk)
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assertEq(err.code, "INVALID_ENVELOPE")
+    end
+
+    -- Fail-closed on non-HTTP/WS event kind
+    let evClick = UiEvent(kind: UiEventKind::Click, id: "btn", value: "{}", checked: false, ok: true, status: 0)
+    match rpcDecodeEvent(evClick)
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assertEq(err.code, "INVALID_EVENT")
+    end
+  end
+end

@@ -1,0 +1,196 @@
+namespace spur.ui.dnd
+  use spur::ui
+
+  use spur::ui::layout
+
+  use spur::ui::virtual
+
+  -- Pure-Spur headless drag-and-drop state machine (sortable lists, Kanban columns, split panes).
+
+  record DragState
+    active: Bool
+    itemId: String
+    sourceGroup: String
+    startIndex: Int
+    startX: Int
+    startY: Int
+    currentX: Int
+    currentY: Int
+    overIndex: Int
+    overGroup: String
+  end
+
+  function dragIdle() returns DragState
+  do
+    return DragState(
+      active: false,
+      itemId: "",
+      sourceGroup: "",
+      startIndex: -1,
+      startX: 0,
+      startY: 0,
+      currentX: 0,
+      currentY: 0,
+      overIndex: -1,
+      overGroup: "",
+    )
+  end
+
+  function dragStart(itemId: String, group: String, index: Int, x: Int, y: Int) returns DragState
+  do
+    return DragState(
+      active: true,
+      itemId: itemId,
+      sourceGroup: group,
+      startIndex: index,
+      startX: x,
+      startY: y,
+      currentX: x,
+      currentY: y,
+      overIndex: index,
+      overGroup: group,
+    )
+  end
+
+  function dragMove(state: DragState, x: Int, y: Int, overIndex: Int, overGroup: String) returns DragState
+  do
+    if not state.active
+      return state
+    end
+    var next = state
+    next.currentX = x
+    next.currentY = y
+    next.overIndex = overIndex
+    next.overGroup = overGroup
+    return next
+  end
+
+  function dragEnd(state: DragState) returns DragState
+  do
+    let _ = state
+    return dragIdle()
+  end
+
+  function dragDeltaX(state: DragState) returns Int
+  do
+    if not state.active
+      return 0
+    end
+    return state.currentX - state.startX
+  end
+
+  function dragDeltaY(state: DragState) returns Int
+  do
+    if not state.active
+      return 0
+    end
+    return state.currentY - state.startY
+  end
+
+  function dragIsDragging(state: DragState, itemId: String) returns Bool
+  do
+    return state.active and state.itemId == itemId
+  end
+
+  function dragOffsetStyle(state: DragState) returns StylePatch
+  do
+    if not state.active
+      return sxEmpty()
+    end
+    var p = sxEmpty()
+    p = sxTranslate(p, dragDeltaX(state), dragDeltaY(state))
+    p = sxLayer(p, Layer::Overlay)
+    p = sxCursor(p, UiCursor::Grabbing)
+    p = sxShadow(p, UiShadow::Lg)
+    p = sxOpacity(p, 92)
+    return p
+  end
+
+  function computeDropIndex(pointerY: Int, listTopY: Int, itemHeightPx: Int, itemCount: Int) returns Int
+  do
+    if itemCount <= 0
+      return 0
+    end
+    var step = itemHeightPx
+    if step < 1
+      step = 1
+    end
+    let rel = pointerY - listTopY
+    if rel <= 0
+      return 0
+    end
+    let idx = rel / step
+    if idx >= itemCount
+      return itemCount - 1
+    end
+    return idx
+  end
+
+  function reorderList<t>(items: List<t>, fromIndex: Int, toIndex: Int) returns List<t> effects [alloc]
+  do
+    let n = listLength(items)
+    var out: List<t> = listNew()
+    if fromIndex < 0 or fromIndex >= n or toIndex < 0 or toIndex >= n or fromIndex == toIndex
+      for i in 0..n
+        listPush(edit out, listGet(items, i))
+      end
+      return out
+    end
+    let moved = listGet(items, fromIndex)
+    if fromIndex < toIndex
+      for i in 0..n
+        if i < fromIndex
+          listPush(edit out, listGet(items, i))
+        else if i < toIndex
+          listPush(edit out, listGet(items, i + 1))
+        else if i == toIndex
+          listPush(edit out, moved)
+        else
+          listPush(edit out, listGet(items, i))
+        end
+      end
+    else
+      for i in 0..n
+        if i < toIndex
+          listPush(edit out, listGet(items, i))
+        else if i == toIndex
+          listPush(edit out, moved)
+        else if i <= fromIndex
+          listPush(edit out, listGet(items, i - 1))
+        else
+          listPush(edit out, listGet(items, i))
+        end
+      end
+    end
+    return out
+  end
+
+  function reorderStrings(items: List<String>, fromIndex: Int, toIndex: Int) returns List<String> effects [alloc]
+  do
+    return reorderList(items, fromIndex, toIndex)
+  end
+
+  function dragHandlePointer(
+    state: DragState,
+    itemId: String,
+    group: String,
+    index: Int,
+    pos: spur::ui::virtual::PointerPos,
+    listTopY: Int,
+    itemHeightPx: Int,
+    itemCount: Int
+  ) returns DragState
+  do
+    if pos.phase == "down"
+      return dragStart(itemId, group, index, pos.x, pos.y)
+    end
+    if pos.phase == "move"
+      let overIdx = computeDropIndex(pos.y, listTopY, itemHeightPx, itemCount)
+      return dragMove(state, pos.x, pos.y, overIdx, group)
+    end
+    if pos.phase == "up"
+      return dragEnd(state)
+    end
+    return state
+  end
+end

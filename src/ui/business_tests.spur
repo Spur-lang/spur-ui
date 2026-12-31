@@ -1,0 +1,374 @@
+namespace spur.ui.business_tests
+  use spur::ui
+
+  use spur::ui::forms
+
+  use spur::ui::datagrid
+
+  use spur::ui::palette
+
+  use spur::ui::testing
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  private function makeRow(id: String, c0: String, c1: String, c2: String) returns GridRow effects [alloc]
+  do
+    var cells: List<String> = listNew()
+    listPush(edit cells, c0)
+    listPush(edit cells, c1)
+    listPush(edit cells, c2)
+    return GridRow(id: id, cells: cells)
+  end
+
+  test "FormState validates all 7 FieldRules including MatchesField cross-field updates" effects [alloc]
+  do
+    var f = formNew()
+    var nameRules: List<FieldRule> = listNew()
+    listPush(edit nameRules, FieldRule::Required)
+    listPush(edit nameRules, FieldRule::MinLen(n: 3))
+    listPush(edit nameRules, FieldRule::MaxLen(n: 8))
+    f = formAddField(f, "name", "Name", "Ada", "3-8 chars", nameRules)
+
+    var emailRules: List<FieldRule> = listNew()
+    listPush(edit emailRules, FieldRule::Required)
+    listPush(edit emailRules, FieldRule::IsEmail)
+    listPush(edit emailRules, FieldRule::Contains(needle: "acme"))
+    f = formAddField(f, "email", "Email", "you@acme.dev", "Company email", emailRules)
+
+    var ageRules: List<FieldRule> = listNew()
+    listPush(edit ageRules, FieldRule::IsInt)
+    f = formAddField(f, "age", "Age", "42", "Whole number", ageRules)
+
+    var pwRules: List<FieldRule> = listNew()
+    listPush(edit pwRules, FieldRule::Required)
+    listPush(edit pwRules, FieldRule::MinLen(n: 4))
+    f = formAddField(f, "password", "Password", "", "", pwRules)
+
+    var confirmRules: List<FieldRule> = listNew()
+    listPush(edit confirmRules, FieldRule::MatchesField(otherName: "password"))
+    f = formAddField(f, "confirm", "Confirm", "", "", confirmRules)
+
+    assertEq(formIsValid(f), false)
+
+    f = formSetValue(f, "name", "   ")
+    assert(stringLength(formError(f, "name")) > 0)
+    f = formSetValue(f, "name", "ab")
+    assert(stdlib::text::contains(formError(f, "name"), "3"))
+    f = formSetValue(f, "name", "123456789")
+    assert(stdlib::text::contains(formError(f, "name"), "8"))
+    f = formSetValue(f, "name", "Alice")
+    assertEq(formError(f, "name"), "")
+    assertEq(formValue(f, "name"), "Alice")
+
+    f = formSetValue(f, "email", "not-an-email")
+    assert(stringLength(formError(f, "email")) > 0)
+    f = formSetValue(f, "email", "alice@other.org")
+    assert(stdlib::text::contains(formError(f, "email"), "acme"))
+    f = formSetValue(f, "email", "alice@acme.dev")
+    assertEq(formError(f, "email"), "")
+
+    f = formSetValue(f, "age", "12.5")
+    assert(stringLength(formError(f, "age")) > 0)
+    f = formSetValue(f, "age", "-42")
+    assertEq(formError(f, "age"), "")
+
+    f = formSetValue(f, "password", "secret")
+    f = formSetValue(f, "confirm", "wrong")
+    assert(stdlib::text::contains(formError(f, "confirm"), "password"))
+    f = formSetValue(f, "confirm", "secret")
+    assertEq(formError(f, "confirm"), "")
+    assertEq(formIsValid(f), true)
+
+    f = formSetValue(f, "password", "secret2")
+    assert(stringLength(formError(f, "confirm")) > 0)
+    assertEq(formIsValid(f), false)
+    f = formSetValue(f, "confirm", "secret2")
+    assertEq(formError(f, "confirm"), "")
+    assertEq(formIsValid(f), true)
+  end
+
+  test "FormState touch/submit gating and formFieldView ARIA invalid, describedBy, and alert" effects [alloc]
+  do
+    var rules: List<FieldRule> = listNew()
+    listPush(edit rules, FieldRule::Required)
+    listPush(edit rules, FieldRule::IsEmail)
+    var f = formAddField(formNew(), "work-email", "Work Email", "ada@acme.io", "Used for receipts", rules)
+
+    let validatedUntouched = formValidate(f)
+    assert(stringLength(formError(validatedUntouched, "work-email")) > 0)
+
+    var tUntouched = uiTreeNew()
+    let vUntouched = formFieldView(edit tUntouched, validatedUntouched, "work-email", rsEmpty())
+    assert(isSome(findById(tUntouched, "work-email")))
+    assert(isSome(findById(tUntouched, "work-email-help")))
+    assert(isNone(findById(tUntouched, "work-email-error")))
+    let wireUntouched = encodeFrame(frameNew("form-untouched", tUntouched, vUntouched))
+    assert(parseJsonOk(wireUntouched))
+    assert(not stdlib::text::contains(wireUntouched, "\"invalid\":true"))
+    assert(stdlib::text::contains(wireUntouched, "\"required\":true"))
+    assert(stdlib::text::contains(wireUntouched, "\"describedBy\":\"work-email-help\""))
+
+    let submitted = formTouchAll(f)
+    assertEq(submitted.submitted, true)
+    assert(stringLength(formError(submitted, "work-email")) > 0)
+
+    var tSubmitted = uiTreeNew()
+    let vSubmitted = formFieldView(edit tSubmitted, submitted, "work-email", rsOf(sxRadiusPx(sxEmpty(), 10)))
+    assert(isSome(findById(tSubmitted, "work-email-error")))
+    let wireSubmitted = encodeFrame(frameNew("form-submitted", tSubmitted, vSubmitted))
+    assert(parseJsonOk(wireSubmitted))
+    assert(stdlib::text::contains(wireSubmitted, "\"invalid\":true,\"required\":true,\"describedBy\":\"work-email-help work-email-error\""))
+    assert(stdlib::text::contains(wireSubmitted, "\"role\":\"alert\",\"live\":\"polite\""))
+    assert(stdlib::text::contains(wireSubmitted, "\"radiusPx\":10"))
+
+    let fixed = formSetValue(submitted, "work-email", "ada@acme.io")
+    assertEq(formIsValid(fixed), true)
+    var tFixed = uiTreeNew()
+    let vFixed = formFieldView(edit tFixed, fixed, "work-email", rsEmpty())
+    assert(isNone(findById(tFixed, "work-email-error")))
+    let inpNode = unwrapOr(findById(tFixed, "work-email"), -1)
+    assertEq(nodeValue(tFixed, inpNode), "ada@acme.io")
+    let wireFixed = encodeFrame(frameNew("form-fixed", tFixed, vFixed))
+    assert(parseJsonOk(wireFixed))
+    assert(not stdlib::text::contains(wireFixed, "\"invalid\":true"))
+  end
+
+  test "DataGrid filters case-insensitively, sorts stably Asc/Desc/None, selects, and windows" effects [alloc]
+  do
+    var rows: List<GridRow> = listNew()
+    listPush(edit rows, makeRow("r1", "Charlie", "Ops", "Active"))
+    listPush(edit rows, makeRow("r2", "alice", "Eng", "Paused"))
+    listPush(edit rows, makeRow("r3", "Bob", "eng", "Active"))
+    listPush(edit rows, makeRow("r4", "Diana", "Eng", "Active"))
+
+    var s = gridStateNew(2)
+    assertEq(s.sortCol, -1)
+    assertEq(s.sortDir, SortDir::None)
+    assertEq(gridSelectedCount(s), 0)
+
+    s = gridToggleSort(s, 0)
+    assertEq(s.sortCol, 0)
+    assertEq(s.sortDir, SortDir::Asc)
+    let asc = gridFilterAndSort(s, rows)
+    assertEq(listLength(asc), 4)
+    assertEq(listGet(asc, 0).id, "r2")
+    assertEq(listGet(asc, 1).id, "r3")
+    assertEq(listGet(asc, 2).id, "r1")
+    assertEq(listGet(asc, 3).id, "r4")
+
+    s = gridToggleSort(s, 0)
+    assertEq(s.sortDir, SortDir::Desc)
+    let desc = gridFilterAndSort(s, rows)
+    assertEq(listGet(desc, 0).id, "r4")
+    assertEq(listGet(desc, 3).id, "r2")
+
+    s = gridToggleSort(s, 0)
+    assertEq(s.sortCol, -1)
+    assertEq(s.sortDir, SortDir::None)
+
+    var stableState = gridToggleSort(gridStateNew(10), 1)
+    let byDept = gridFilterAndSort(stableState, rows)
+    assertEq(listGet(byDept, 0).id, "r2")
+    assertEq(listGet(byDept, 1).id, "r3")
+    assertEq(listGet(byDept, 2).id, "r4")
+    assertEq(listGet(byDept, 3).id, "r1")
+
+    var filtState = gridStateNew(2)
+    filtState.filterQuery = "ENG"
+    let engRows = gridFilterAndSort(filtState, rows)
+    assertEq(listLength(engRows), 3)
+
+    let page0 = gridWindow(engRows, 0, 2)
+    assertEq(listLength(page0), 2)
+    assertEq(listGet(page0, 0).id, "r2")
+    assertEq(listGet(page0, 1).id, "r3")
+    let page1 = gridWindow(engRows, 2, 2)
+    assertEq(listLength(page1), 1)
+    assertEq(listGet(page1, 0).id, "r4")
+    assertEq(listLength(gridWindow(engRows, 10, 2)), 0)
+
+    var sel = gridToggleSelect(gridStateNew(2), "r2")
+    sel = gridToggleSelect(sel, "r4")
+    assertEq(gridIsSelected(sel, "r2"), true)
+    assertEq(gridIsSelected(sel, "r3"), false)
+    assertEq(gridSelectedCount(sel), 2)
+    sel = gridToggleSelect(sel, "r2")
+    assertEq(gridIsSelected(sel, "r2"), false)
+    assertEq(gridSelectedCount(sel), 1)
+
+    let clamped = gridSetPage(sel, -5)
+    assertEq(clamped.pageOffset, 0)
+    assertEq(gridSetPage(sel, 4).pageOffset, 4)
+  end
+
+  test "dataGridView renders sort buttons, selection toggles, highlights, empty state, and pagination" effects [alloc]
+  do
+    var cols: List<GridColumn> = listNew()
+    listPush(edit cols, GridColumn(key: "name", label: "Name", sortable: true))
+    listPush(edit cols, GridColumn(key: "team", label: "Team", sortable: true))
+    listPush(edit cols, GridColumn(key: "status", label: "Status", sortable: false))
+
+    var rows: List<GridRow> = listNew()
+    listPush(edit rows, makeRow("u1", "Zoe", "Platform", "Active"))
+    listPush(edit rows, makeRow("u2", "Ada", "Core", "Active"))
+    listPush(edit rows, makeRow("u3", "Lin", "Design", "Paused"))
+
+    var s = gridToggleSort(gridStateNew(2), 0)
+    s = gridToggleSelect(s, "u2")
+
+    var t = uiTreeNew()
+    let g = dataGridView(edit t, "users", s, cols, rows)
+    assert(isSome(findById(t, "users-sort-0")))
+    assert(isSome(findById(t, "users-sort-1")))
+    assert(isNone(findById(t, "users-sort-2")))
+    assert(isSome(findById(t, "users-sel-u2")))
+    assert(isSome(findById(t, "users-sel-u3")))
+    assert(isNone(findById(t, "users-sel-u1")))
+    assert(isSome(findById(t, "users-prev")))
+    assert(isSome(findById(t, "users-next")))
+    let prevId = unwrapOr(findById(t, "users-prev"), -1)
+    let nextId = unwrapOr(findById(t, "users-next"), -1)
+    assertEq(listGet(t.nodes, prevId).disabled, true)
+    assertEq(listGet(t.nodes, nextId).disabled, false)
+    assert(hasText(t, "1 selected"))
+    assert(hasText(t, "Showing 1-2 of 3"))
+    let wire = encodeFrame(frameNew("grid-page", t, g))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"selected\":true"))
+    assert(stdlib::text::contains(wire, "\"checked\":true"))
+
+    var emptyStateGrid = gridStateNew(2)
+    emptyStateGrid.filterQuery = "zzzz-nomatch"
+    var tEmpty = uiTreeNew()
+    let gEmpty = dataGridView(edit tEmpty, "users", emptyStateGrid, cols, rows)
+    assert(hasText(tEmpty, "No matching rows"))
+    let wireEmpty = encodeFrame(frameNew("grid-empty", tEmpty, gEmpty))
+    assert(parseJsonOk(wireEmpty))
+  end
+
+  test "CommandPalette ranks matches with searchAndRank and emits dialog, combobox, and listbox ARIA" effects [alloc]
+  do
+    var cmds: List<PaletteCommand> = listNew()
+    listPush(edit cmds, PaletteCommand(
+      id: "cmd-theme",
+      title: "Toggle Theme",
+      category: "Appearance",
+      shortcut: "Cmd+Shift+L",
+      keywords: "dark light color",
+    ))
+    listPush(edit cmds, PaletteCommand(
+      id: "cmd-deploy",
+      title: "Deploy Production",
+      category: "Release",
+      shortcut: "Cmd+Shift+D",
+      keywords: "ship release prod",
+    ))
+    listPush(edit cmds, PaletteCommand(id: "cmd-deploy-st", title: "Deploy", category: "Release", shortcut: "Cmd+D", keywords: "push"))
+
+    let allFiltered = paletteFilter("   ", cmds)
+    assertEq(listLength(allFiltered), 3)
+
+    let ranked = paletteFilter("deploy", cmds)
+    assertEq(listLength(ranked), 2)
+    assertEq(listGet(ranked, 0).id, "cmd-deploy-st")
+    assertEq(listGet(ranked, 1).id, "cmd-deploy")
+
+    let byKw = paletteFilter("dark", cmds)
+    assertEq(listLength(byKw), 1)
+    assertEq(listGet(byKw, 0).id, "cmd-theme")
+
+    var st = paletteStateNew()
+    assertEq(st.open, false)
+    var tClosed = uiTreeNew()
+    let vClosed = paletteView(edit tClosed, "cmdk", st, cmds)
+    assert(isNone(findById(tClosed, "cmdk-listbox")))
+    let wireClosed = encodeFrame(frameNew("pal-closed", tClosed, vClosed))
+    assert(parseJsonOk(wireClosed))
+    assert(not stdlib::text::contains(wireClosed, "\"role\":\"dialog\""))
+
+    st = paletteSetQuery(paletteOpen(st), "deploy")
+    assertEq(st.open, true)
+    assertEq(st.query, "deploy")
+    var tOpen = uiTreeNew()
+    let vOpen = paletteView(edit tOpen, "cmdk", st, cmds)
+    assert(isSome(findById(tOpen, "cmdk")))
+    assert(isSome(findById(tOpen, "cmdk-input")))
+    assert(isSome(findById(tOpen, "cmdk-listbox")))
+    assert(isSome(findById(tOpen, "cmdk-opt-0")))
+    assert(isSome(findById(tOpen, "cmdk-opt-1")))
+    assert(isNone(findById(tOpen, "cmdk-opt-2")))
+    assert(hasText(tOpen, "Release"))
+    assert(hasText(tOpen, "Cmd+D"))
+    let wireOpen = encodeFrame(frameNew("pal-open", tOpen, vOpen))
+    assert(parseJsonOk(wireOpen))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"dialog\",\"modal\":true,\"dismissOutside\":true"))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"combobox\",\"expanded\":true,\"hasPopup\":\"listbox\",\"controls\":\"cmdk-listbox\",\"activeDescendant\":\"cmdk-opt-0\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"listbox\""))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"option\",\"selected\":true"))
+    assert(stdlib::text::contains(wireOpen, "\"z\":80"))
+
+    let closedAgain = paletteClose(st)
+    assertEq(closedAgain.open, false)
+    assertEq(closedAgain.query, "")
+  end
+
+  test "ToastQueue enforces maxVisible cap, deduplicates/dismisses, and renders Layer::Toast status stack" effects [alloc]
+  do
+    var q = toastQueueNew(2)
+    q = toastPush(q, ToastEntry(id: "t1", title: "Saved", message: "Draft saved", tone: Tone::Success))
+    q = toastPush(q, ToastEntry(id: "t2", title: "Warning", message: "Low quota", tone: Tone::Ochre))
+    q = toastPush(q, ToastEntry(id: "t3", title: "Error", message: "Sync failed", tone: Tone::Danger))
+
+    assertEq(listLength(q.items), 2)
+    assertEq(listGet(q.items, 0).id, "t2")
+    assertEq(listGet(q.items, 1).id, "t3")
+
+    var t = uiTreeNew()
+    let v = toastQueueView(edit t, q)
+    assert(isSome(findById(t, "toast-queue")))
+    assert(isNone(findById(t, "toast-t1")))
+    assert(isSome(findById(t, "toast-t2")))
+    assert(isSome(findById(t, "toast-t3")))
+    assert(isSome(findById(t, "toast-dismiss-t2")))
+    assert(isSome(findById(t, "toast-dismiss-t3")))
+    assert(hasText(t, "Sync failed"))
+    let wire = encodeFrame(frameNew("toasts", t, v))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"role\":\"status\",\"live\":\"polite\""))
+    assert(stdlib::text::contains(wire, "\"z\":100"))
+
+    let afterDismiss = toastDismiss(q, "t2")
+    assertEq(listLength(afterDismiss.items), 1)
+    assertEq(listGet(afterDismiss.items, 0).id, "t3")
+
+    let updated = toastPush(afterDismiss, ToastEntry(id: "t3", title: "Retrying", message: "Sync retrying", tone: Tone::Accent))
+    assertEq(listLength(updated.items), 1)
+    assertEq(listGet(updated.items, 0).title, "Retrying")
+
+    let minQueue = toastQueueNew(0)
+    assertEq(minQueue.maxVisible, 1)
+  end
+
+  test "CommandPalette handles empty search results without activeDescendant" effects [alloc]
+  do
+    var cmds: List<PaletteCommand> = listNew()
+    listPush(edit cmds, PaletteCommand(id: "cmd-save", title: "Save File", category: "File", shortcut: "Cmd+S", keywords: "write"))
+    let st = paletteSetQuery(paletteOpen(paletteStateNew()), "nonexistent-xyz")
+    var t = uiTreeNew()
+    let v = paletteView(edit t, "cmdk", st, cmds)
+    assert(hasText(t, "No matching commands"))
+    assert(isNone(findById(t, "cmdk-opt-0")))
+    let wire = encodeFrame(frameNew("pal-empty", t, v))
+    assert(parseJsonOk(wire))
+    assert(not stdlib::text::contains(wire, "activeDescendant"))
+  end
+end

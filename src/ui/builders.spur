@@ -10,7 +10,7 @@ namespace spur.ui
     let _ = listDrop(take nodes)
   end
 
-  function blankNode(kind: NodeKind, style: UiStyle) returns UiNodeRec
+  function blankNode(kind: NodeKind, style: UiStyle) returns UiNodeRec effects [alloc]
   do
     return UiNodeRec(
       kind: kind,
@@ -22,8 +22,11 @@ namespace spur.ui
       alt: "",
       placeholder: "",
       value: "",
+      inputType: InputType::Text,
+      dir: TextDir::Unset,
       checked: false,
       disabled: false,
+      readOnly: false,
       level: 0,
       island: "",
       chunk: "",
@@ -31,11 +34,13 @@ namespace spur.ui
       open: false,
       viewBox: "",
       svgPath: "",
+      shapes: listNew(),
       style: style,
       hasSx: false,
       sx: rsEmpty(),
       hasA11y: false,
       a11y: a11yEmpty(),
+      eventMask: 0,
       parent: -1,
       firstChild: -1,
       lastChild: -1,
@@ -135,6 +140,39 @@ namespace spur.ui
     return true
   end
 
+  function setReadOnly(edit tree: UiTree, nodeId: Int, readOnly: Bool) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.readOnly = readOnly
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setInputType(edit tree: UiTree, nodeId: Int, kind: InputType) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.inputType = kind
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setDir(edit tree: UiTree, nodeId: Int, dir: TextDir) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.dir = dir
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
   function setCustomStyle(edit tree: UiTree, nodeId: Int, sx: ResponsiveStyle) returns Bool effects [alloc]
   do
     if not isNodeId(tree, nodeId)
@@ -169,6 +207,42 @@ namespace spur.ui
     n.hasA11y = not isA11yEmpty(a11y)
     listSet(edit tree.nodes, nodeId, n)
     return true
+  end
+
+  private function addEventBit(edit tree: UiTree, nodeId: Int, bit: Int) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    if n.eventMask < 0
+      n.eventMask = 0
+    end
+    if n.eventMask / bit % 2 == 0
+      n.eventMask = n.eventMask + bit
+      listSet(edit tree.nodes, nodeId, n)
+    end
+    return true
+  end
+
+  function onScroll(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+  do
+    return addEventBit(edit tree, nodeId, eventMaskScroll())
+  end
+
+  function onHover(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+  do
+    return addEventBit(edit tree, nodeId, eventMaskHover())
+  end
+
+  function onFocus(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+  do
+    return addEventBit(edit tree, nodeId, eventMaskFocus())
+  end
+
+  function onPointer(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+  do
+    return addEventBit(edit tree, nodeId, eventMaskPointer())
   end
 
   function row(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]

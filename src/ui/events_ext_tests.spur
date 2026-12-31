@@ -1,0 +1,286 @@
+namespace spur.ui.events_ext_tests
+  use spur::ui
+
+  use spur::ui::app
+
+  use spur::ui::testing
+
+  use spur::ui::virtual
+
+  test "eventMask helpers and onScroll/onHover/onFocus/onPointer are idempotent and combine cleanly" effects [alloc]
+  do
+    assertEq(eventMaskScroll(), 1)
+    assertEq(eventMaskHover(), 2)
+    assertEq(eventMaskFocus(), 4)
+    assertEq(eventMaskPointer(), 8)
+
+    var t = uiTreeNew()
+    let b = box(edit t, defaultStyle())
+    assertEq(listGet(t.nodes, b).eventMask, 0)
+
+    -- Invalid node id returns false
+    assertEq(onScroll(edit t, -1), false)
+    assertEq(onHover(edit t, 99), false)
+    assertEq(onFocus(edit t, 99), false)
+    assertEq(onPointer(edit t, 99), false)
+
+    -- Idempotent per-bit sets
+    assertEq(onScroll(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 1)
+    assertEq(onScroll(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 1)
+
+    assertEq(onHover(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 3)
+    assertEq(onHover(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 3)
+
+    assertEq(onFocus(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 7)
+    assertEq(onFocus(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 7)
+
+    assertEq(onPointer(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 15)
+    assertEq(onPointer(edit t, b), true)
+    assertEq(onScroll(edit t, b), true)
+    assertEq(listGet(t.nodes, b).eventMask, 15)
+
+    uiTreeDrop(take t)
+  end
+
+  test "wire codec omits ev when 0 and encodes ev right after a11y and before c" effects [alloc]
+  do
+    var t0 = uiTreeNew()
+    let plain = box(edit t0, defaultStyle())
+    let _ = setId(edit t0, plain, "plain")
+    let wire0 = encodeFrame(frameNew("plain", t0, plain))
+    assert(not stdlib::text::contains(wire0, "\"ev\":"))
+
+    var t1 = uiTreeNew()
+    let root = box(edit t1, defaultStyle())
+    let _ = setId(edit t1, root, "card")
+    let _ = setA11y(edit t1, root, a11yRole(a11yEmpty(), AriaRole::Region))
+    let _ = onHover(edit t1, root)
+    let _ = onPointer(edit t1, root)
+    let child = text(edit t1, "hi", defaultStyle())
+    let _ = addChild(edit t1, root, child)
+    let wire1 = encodeFrame(frameNew("events", t1, root))
+    assert(stdlib::text::contains(wire1, "\"a11y\":{\"role\":\"region\"},\"ev\":10,\"c\":["))
+  end
+
+  test "scroll, hover, focus, and pointer events decode with app predicates and testing helpers" effects [alloc]
+  do
+    match decodeEvent(scrollEventJson("feed", 240, 4000, 600))
+      case Ok(ev)
+        assert(ev.kind == UiEventKind::Scroll)
+        assertEq(isScroll(ev, "feed"), true)
+        assertEq(isScroll(ev, "other"), false)
+        assertEq(isHover(ev, "feed"), false)
+        assertEq(ev.value, "240,4000,600")
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(hoverEventJson("card-1", true))
+      case Ok(ev)
+        assert(ev.kind == UiEventKind::Hover)
+        assertEq(isHover(ev, "card-1"), true)
+        assertEq(isHover(ev, "card-2"), false)
+        assertEq(ev.checked, true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(focusEventJson("search", false))
+      case Ok(ev)
+        assert(ev.kind == UiEventKind::Focus)
+        assertEq(isFocus(ev, "search"), true)
+        assertEq(isFocus(ev, "other"), false)
+        assertEq(ev.checked, false)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(pointerEventJson("canvas", "move", 42, -8))
+      case Ok(ev)
+        assert(ev.kind == UiEventKind::Pointer)
+        assertEq(isPointer(ev, "canvas"), true)
+        assertEq(isPointer(ev, "other"), false)
+        assertEq(ev.value, "move,42,-8")
+      case Err(_)
+        assert(false)
+    end
+  end
+
+  test "parseScrollEvent parses values, clamps negatives to 0, and rejects malformed inputs" effects [alloc]
+  do
+    let ev = UiEvent(kind: UiEventKind::Scroll, id: "list", value: "320,8000,640", checked: false, ok: true, status: 0)
+    match parseScrollEvent(ev)
+      case Ok(pos)
+        assertEq(pos.scrollTop, 320)
+        assertEq(pos.scrollHeight, 8000)
+        assertEq(pos.clientHeight, 640)
+      case Err(_)
+        assert(false)
+    end
+
+    let neg = UiEvent(kind: UiEventKind::Scroll, id: "list", value: "-25,-10,400", checked: false, ok: true, status: 0)
+    match parseScrollEvent(neg)
+      case Ok(pos)
+        assertEq(pos.scrollTop, 0)
+        assertEq(pos.scrollHeight, 0)
+        assertEq(pos.clientHeight, 400)
+      case Err(_)
+        assert(false)
+    end
+
+    let wrongKind = UiEvent(kind: UiEventKind::Click, id: "list", value: "0,100,50", checked: false, ok: true, status: 0)
+    assert(isErr(parseScrollEvent(wrongKind)))
+    let badArity = UiEvent(kind: UiEventKind::Scroll, id: "list", value: "10,20", checked: false, ok: true, status: 0)
+    assert(isErr(parseScrollEvent(badArity)))
+    let badNum = UiEvent(kind: UiEventKind::Scroll, id: "list", value: "10,abc,50", checked: false, ok: true, status: 0)
+    assert(isErr(parseScrollEvent(badNum)))
+  end
+
+  test "parsePointerEvent parses down/move/up coordinates and rejects invalid payloads" effects [alloc]
+  do
+    let evDown = UiEvent(kind: UiEventKind::Pointer, id: "pad", value: "down,15,28", checked: false, ok: true, status: 0)
+    match parsePointerEvent(evDown)
+      case Ok(p)
+        assertEq(p.phase, "down")
+        assertEq(p.x, 15)
+        assertEq(p.y, 28)
+      case Err(_)
+        assert(false)
+    end
+
+    let evMove = UiEvent(kind: UiEventKind::Pointer, id: "pad", value: "move,-4,120", checked: false, ok: true, status: 0)
+    match parsePointerEvent(evMove)
+      case Ok(p)
+        assertEq(p.phase, "move")
+        assertEq(p.x, -4)
+        assertEq(p.y, 120)
+      case Err(_)
+        assert(false)
+    end
+
+    let evUp = UiEvent(kind: UiEventKind::Pointer, id: "pad", value: "up,0,0", checked: false, ok: true, status: 0)
+    match parsePointerEvent(evUp)
+      case Ok(p)
+        assertEq(p.phase, "up")
+        assertEq(p.x, 0)
+        assertEq(p.y, 0)
+      case Err(_)
+        assert(false)
+    end
+
+    let badPhase = UiEvent(kind: UiEventKind::Pointer, id: "pad", value: "cancel,1,2", checked: false, ok: true, status: 0)
+    assert(isErr(parsePointerEvent(badPhase)))
+    let badCount = UiEvent(kind: UiEventKind::Pointer, id: "pad", value: "down,1", checked: false, ok: true, status: 0)
+    assert(isErr(parsePointerEvent(badCount)))
+    let badCoord = UiEvent(kind: UiEventKind::Pointer, id: "pad", value: "up,1,x", checked: false, ok: true, status: 0)
+    assert(isErr(parsePointerEvent(badCoord)))
+    let wrongKind = UiEvent(kind: UiEventKind::Hover, id: "pad", value: "down,1,2", checked: false, ok: true, status: 0)
+    assert(isErr(parsePointerEvent(wrongKind)))
+  end
+
+  test "computeVirtualRange handles 1,000,000 rows in O(visible) and clamps edge inputs" effects none
+  do
+    -- 1,000,000 rows at 40px height, 400px viewport, scrolled to row 5000, overscan 3
+    let million = computeVirtualRange(1000000, 40, 400, 200000, 3)
+    assertEq(million.startIndex, 4997)
+    assertEq(million.endIndex, 5014)
+    assertEq(million.endIndex - million.startIndex, 17)
+    assertEq(million.topSpacerPx, 199880)
+    assertEq(million.bottomSpacerPx, 39799440)
+    assertEq(million.totalHeightPx, 40000000)
+    assertEq(million.topSpacerPx + (million.endIndex - million.startIndex) * 40 + million.bottomSpacerPx, million.totalHeightPx)
+
+    -- Top of list: no top spacer
+    let top = computeVirtualRange(500, 32, 320, 0, 2)
+    assertEq(top.startIndex, 0)
+    assertEq(top.endIndex, 13)
+    assertEq(top.topSpacerPx, 0)
+    assertEq(top.bottomSpacerPx, 487 * 32)
+    assertEq(top.totalHeightPx, 500 * 32)
+
+    -- Bottom of list: no bottom spacer
+    let bottom = computeVirtualRange(100, 50, 300, 4800, 2)
+    assertEq(bottom.startIndex, 94)
+    assertEq(bottom.endIndex, 100)
+    assertEq(bottom.topSpacerPx, 94 * 50)
+    assertEq(bottom.bottomSpacerPx, 0)
+    assertEq(bottom.totalHeightPx, 5000)
+
+    -- Empty & negative clamping
+    let empty = computeVirtualRange(0, 40, 400, 100, 2)
+    assertEq(empty.startIndex, 0)
+    assertEq(empty.endIndex, 0)
+    assertEq(empty.topSpacerPx, 0)
+    assertEq(empty.bottomSpacerPx, 0)
+    assertEq(empty.totalHeightPx, 0)
+
+    let clamped = computeVirtualRange(10, 0, -50, -20, -3)
+    assertEq(clamped.startIndex, 0)
+    assertEq(clamped.endIndex, 1)
+    assertEq(clamped.topSpacerPx, 0)
+    assertEq(clamped.bottomSpacerPx, 9)
+    assertEq(clamped.totalHeightPx, 10)
+  end
+
+  test "virtualList builds Scroll container with ev=1, height, overflow auto, and conditional spacers" effects [alloc]
+  do
+    -- Middle range: both top and bottom spacers present
+    var t = uiTreeNew()
+    let rangeMid = computeVirtualRange(200, 40, 200, 800, 1)
+    var rows: List<Int> = listNew()
+    for i in rangeMid.startIndex..rangeMid.endIndex
+      let r = text(edit t, stringConcat("Row ", stdlib::text::formatInt64(i as Int64)), defaultStyle())
+      listPush(edit rows, r)
+    end
+    let expectedRows = rangeMid.endIndex - rangeMid.startIndex
+    let vl = virtualList(edit t, "feed-list", 200, rangeMid, rows)
+    let scrollRec = listGet(t.nodes, vl)
+    assert(scrollRec.kind == NodeKind::Scroll)
+    assertEq(scrollRec.id, "feed-list")
+    assertEq(scrollRec.eventMask, 1)
+    assertEq(scrollRec.childCount, expectedRows + 2)
+
+    let kids = childIds(t, vl)
+    assertEq(listLength(kids), expectedRows + 2)
+    assert(listGet(t.nodes, listGet(kids, 0)).kind == NodeKind::Box)
+    assert(listGet(t.nodes, listGet(kids, 1)).kind == NodeKind::Text)
+    assert(listGet(t.nodes, listGet(kids, expectedRows + 1)).kind == NodeKind::Box)
+
+    let wire = encodeFrame(frameNew("vlist", t, vl))
+    assert(stdlib::text::contains(wire, "\"k\":\"scroll\",\"id\":\"feed-list\""))
+    assert(stdlib::text::contains(wire, "\"h\":\"200px\""))
+    assert(stdlib::text::contains(wire, "\"overflow\":\"auto\""))
+    assert(stdlib::text::contains(wire, "\"ev\":1,\"c\":["))
+
+    -- Top range (topSpacerPx == 0): only rows + bottom spacer
+    var tTop = uiTreeNew()
+    let rangeTop = computeVirtualRange(50, 40, 120, 0, 0)
+    var topRows: List<Int> = listNew()
+    for i in rangeTop.startIndex..rangeTop.endIndex
+      listPush(edit topRows, text(edit tTop, "item", defaultStyle()))
+    end
+    let vlTop = virtualList(edit tTop, "top-list", 120, rangeTop, topRows)
+    assertEq(listGet(tTop.nodes, vlTop).childCount, rangeTop.endIndex - rangeTop.startIndex + 1)
+    let topKids = childIds(tTop, vlTop)
+    assert(listGet(tTop.nodes, listGet(topKids, 0)).kind == NodeKind::Text)
+    assert(listGet(tTop.nodes, listGet(topKids, listLength(topKids) - 1)).kind == NodeKind::Box)
+    uiTreeDrop(take tTop)
+
+    -- Small list (both spacers == 0): only rows
+    var tSmall = uiTreeNew()
+    let rangeSmall = computeVirtualRange(2, 40, 200, 0, 1)
+    var smallRows: List<Int> = listNew()
+    listPush(edit smallRows, text(edit tSmall, "a", defaultStyle()))
+    listPush(edit smallRows, text(edit tSmall, "b", defaultStyle()))
+    let vlSmall = virtualList(edit tSmall, "small-list", 200, rangeSmall, smallRows)
+    assertEq(listGet(tSmall.nodes, vlSmall).childCount, 2)
+    uiTreeDrop(take tSmall)
+  end
+end

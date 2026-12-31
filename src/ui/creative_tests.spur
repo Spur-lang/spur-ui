@@ -1,0 +1,161 @@
+namespace spur.ui.creative_tests
+  use spur::ui
+
+  use spur::ui::theme
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  private function encodePatchWire(p: StylePatch) returns String effects [alloc]
+  do
+    var t = uiTreeNew()
+    let b = box(edit t, defaultStyle())
+    let _ = setPatch(edit t, b, p)
+    return encodeFrame(frameNew("creative", t, b))
+  end
+
+  test "3-stop linear gradient, radial gradient, 2-stop compat and sxTextGradient encode cleanly" effects [alloc]
+  do
+    let p2 = sxGradient(sxEmpty(), 135, colorHex("#3b82f6"), colorHex("#8b5cf6"))
+    let w2 = encodePatchWire(p2)
+    assert(parseJsonOk(w2))
+    assert(stdlib::text::contains(w2, "\"gradient\":{\"angle\":135,\"from\":\"#3b82f6\",\"to\":\"#8b5cf6\"}"))
+    assertEq(stdlib::text::contains(w2, "\"kind\""), false)
+
+    let p3 = sxTextGradient(sxGradient3(sxEmpty(), 45, colorHex("#3b82f6"), colorHex("#8b5cf6"), colorHex("#ec4899")))
+    assertEq(isPatchEmpty(p3), false)
+    let w3 = encodePatchWire(p3)
+    assert(parseJsonOk(w3))
+    assert(stdlib::text::contains(w3, "\"gradient\":{\"kind\":\"linear3\",\"angle\":45,\"from\":\"#3b82f6\",\"via\":\"#8b5cf6\",\"to\":\"#ec4899\"}"))
+    assert(stdlib::text::contains(w3, "\"textGradient\":true"))
+
+    let pRad = sxRadialGradient(sxEmpty(), colorToken("primary"), colorRgba(11, 13, 16, 80))
+    assertEq(isPatchEmpty(pRad), false)
+    let wRad = encodePatchWire(pRad)
+    assert(parseJsonOk(wRad))
+    assert(stdlib::text::contains(wRad, "\"gradient\":{\"kind\":\"radial\",\"from\":\"var(--spur-primary)\",\"to\":\"rgba(11,13,16,0.8)\"}"))
+
+    let pOnlyClip = sxTextGradient(sxEmpty())
+    assertEq(isPatchEmpty(pOnlyClip), false)
+    assert(stdlib::text::contains(encodePatchWire(pOnlyClip), "\"textGradient\":true"))
+
+    let pBad3 = sxGradient3(sxEmpty(), 999, colorHex("#fff"), UiColor::Unset, colorHex("#000"))
+    assertEq(isPatchEmpty(pBad3), true)
+    assertEq(stdlib::text::contains(encodePatchWire(pBad3), "\"sx\""), false)
+
+    let pBadRad = sxRadialGradient(sxEmpty(), colorHex("not-a-color"), colorHex("#000"))
+    assertEq(isPatchEmpty(pBadRad), true)
+    assertEq(stdlib::text::contains(encodePatchWire(pBadRad), "\"sx\""), false)
+
+    let pClampAngle = sxGradient3(sxEmpty(), -999, colorHex("#111"), colorHex("#222"), colorHex("#333"))
+    assert(stdlib::text::contains(encodePatchWire(pClampAngle), "\"angle\":-360"))
+  end
+
+  test "all 6 UiAnimation variants, sxAnimDelay and sxStagger encode and clamp properly" effects [alloc]
+  do
+    assert(stdlib::text::contains(encodePatchWire(sxAnimate(sxEmpty(), UiAnimation::FadeIn)), "\"anim\":\"fade-in\""))
+    assert(stdlib::text::contains(encodePatchWire(sxAnimate(sxEmpty(), UiAnimation::SlideUp)), "\"anim\":\"slide-up\""))
+    assert(stdlib::text::contains(encodePatchWire(sxAnimate(sxEmpty(), UiAnimation::SlideDown)), "\"anim\":\"slide-down\""))
+    assert(stdlib::text::contains(encodePatchWire(sxAnimate(sxEmpty(), UiAnimation::ScaleIn)), "\"anim\":\"scale-in\""))
+    assert(stdlib::text::contains(encodePatchWire(sxAnimate(sxEmpty(), UiAnimation::Float)), "\"anim\":\"float\""))
+    assert(stdlib::text::contains(encodePatchWire(sxAnimate(sxEmpty(), UiAnimation::Pulse)), "\"anim\":\"pulse\""))
+    assertEq(isPatchEmpty(sxAnimate(sxEmpty(), UiAnimation::Unset)), true)
+
+    let pStagger = sxStagger(sxAnimate(sxEmpty(), UiAnimation::SlideUp), 4, 75)
+    let wStagger = encodePatchWire(pStagger)
+    assert(parseJsonOk(wStagger))
+    assert(stdlib::text::contains(wStagger, "\"anim\":\"slide-up\",\"animDelay\":300"))
+
+    let pZero = sxAnimDelay(sxEmpty(), 0)
+    assertEq(isPatchEmpty(pZero), false)
+    assert(stdlib::text::contains(encodePatchWire(pZero), "\"animDelay\":0"))
+
+    let pNeg = sxStagger(sxEmpty(), -5, 100)
+    assert(stdlib::text::contains(encodePatchWire(pNeg), "\"animDelay\":0"))
+
+    let pHuge = sxStagger(sxEmpty(), 200, 100)
+    assert(stdlib::text::contains(encodePatchWire(pHuge), "\"animDelay\":5000"))
+
+    let pDelayHi = sxAnimDelay(sxEmpty(), 99999)
+    assert(stdlib::text::contains(encodePatchWire(pDelayHi), "\"animDelay\":5000"))
+
+    let pZeroStep = sxStagger(sxEmpty(), 9999, 0)
+    assert(stdlib::text::contains(encodePatchWire(pZeroStep), "\"animDelay\":0"))
+  end
+
+  test "mergePatch preserves and overrides gradients, textGradient, animations and stagger delays" effects [alloc]
+  do
+    let base = sxStagger(sxAnimate(sxTextGradient(sxGradient3(sxEmpty(), 90, colorHex("#111"), colorHex("#222"), colorHex("#333"))), UiAnimation::FadeIn), 2, 100)
+    let kept = mergePatch(base, sxOpacity(sxEmpty(), 85))
+    let wKept = encodePatchWire(kept)
+    assert(parseJsonOk(wKept))
+    assert(stdlib::text::contains(wKept, "\"kind\":\"linear3\""))
+    assert(stdlib::text::contains(wKept, "\"textGradient\":true"))
+    assert(stdlib::text::contains(wKept, "\"anim\":\"fade-in\""))
+    assert(stdlib::text::contains(wKept, "\"animDelay\":200"))
+    assert(stdlib::text::contains(wKept, "\"opacity\":85"))
+
+    let over = sxAnimDelay(sxAnimate(sxRadialGradient(sxEmpty(), colorHex("#aaa"), colorHex("#bbb")), UiAnimation::ScaleIn), 0)
+    let merged = mergePatch(base, over)
+    let wMerged = encodePatchWire(merged)
+    assert(parseJsonOk(wMerged))
+    assert(stdlib::text::contains(wMerged, "\"gradient\":{\"kind\":\"radial\",\"from\":\"#aaa\",\"to\":\"#bbb\"}"))
+    assert(stdlib::text::contains(wMerged, "\"textGradient\":true"))
+    assert(stdlib::text::contains(wMerged, "\"anim\":\"scale-in\""))
+    assert(stdlib::text::contains(wMerged, "\"animDelay\":0"))
+  end
+
+  test "UiTheme fontUrl validation, themeWithFont and hostile URL rejection" effects [alloc]
+  do
+    let gUrl = "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&display=swap"
+    let bUrl = "https://fonts.bunny.net/css?family=inter:400,600,700"
+    let relDot = "./fonts/brand.css"
+    let relRoot = "/assets/fonts/display-v2.css"
+
+    assertEq(isValidFontUrl(gUrl), true)
+    assertEq(isValidFontUrl(bUrl), true)
+    assertEq(isValidFontUrl(relDot), true)
+    assertEq(isValidFontUrl(relRoot), true)
+
+    assertEq(isValidFontUrl(""), false)
+    assertEq(isValidFontUrl("https://fonts.googleapis.com/"), false)
+    assertEq(isValidFontUrl("https://fonts.googleapis.com/?family=Inter"), false)
+    assertEq(isValidFontUrl("https://fonts.googleapis.com/../evil.css"), false)
+    assertEq(isValidFontUrl("https://fonts.googleapis.com.evil.test/css"), false)
+    assertEq(isValidFontUrl("http://fonts.googleapis.com/css2?family=Inter"), false)
+    assertEq(isValidFontUrl("https://evil.test/font.css"), false)
+    assertEq(isValidFontUrl("javascript:alert(1)"), false)
+    assertEq(isValidFontUrl("data:text/css,body{}"), false)
+    assertEq(isValidFontUrl("//evil.test/font.css"), false)
+    assertEq(isValidFontUrl("./../secret.css"), false)
+    assertEq(isValidFontUrl("/fonts/../secret.css"), false)
+    assertEq(isValidFontUrl("/fonts/a\\b.css"), false)
+    assertEq(isValidFontUrl("/fonts/my font.css"), false)
+    assertEq(isValidFontUrl("/fonts/app.js"), false)
+    assertEq(isValidFontUrl("./.css"), false)
+    assertEq(isValidFontUrl("/.css"), false)
+
+    let styled = themeWithFont(themeNeutralDark(), "\"Space Grotesk\", sans-serif", gUrl)
+    assertEq(styled.fontSans, "\"Space Grotesk\", sans-serif")
+    assertEq(styled.fontUrl, gUrl)
+    let encoded = encodeThemeJson(styled)
+    assert(parseJsonOk(encoded))
+    assert(stdlib::text::contains(encoded, "\"fontUrl\":\"https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&display=swap\""))
+
+    let relTheme = themeWithFont(themeEmpty(), "Inter, sans-serif", relDot)
+    assertEq(encodeThemeJson(relTheme), "{\"fontSans\":\"Inter, sans-serif\",\"fontUrl\":\"./fonts/brand.css\"}")
+
+    var hostile = themeWithFont(themeEmpty(), "Inter; bad", "javascript:alert(1)")
+    assertEq(hostile.fontUrl, "")
+    hostile.fontUrl = "https://evil.test/steal.css"
+    assertEq(encodeThemeJson(hostile), "{}")
+  end
+end

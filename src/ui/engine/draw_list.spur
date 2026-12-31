@@ -1,0 +1,275 @@
+namespace spur.ui.engine
+  use spur::ui
+
+  choice DrawOp
+    PushClip(rect: LayoutRect)
+    PopClip
+    FillRect(rect: LayoutRect, radiusPx: Int, color: String, opacity: Int)
+    FillGradientRect(rect: LayoutRect, radiusPx: Int, angle: Int, fromColor: String, toColor: String, opacity: Int)
+    StrokeRect(rect: LayoutRect, radiusPx: Int, widthPx: Int, color: String)
+    DrawText(rect: LayoutRect, text: String, fontSizePx: Int, weight: Int, color: String, align: String)
+    DrawSvgPath(rect: LayoutRect, viewBox: String, pathData: String, strokeColor: String)
+  end
+
+  private function pickStr(cond: Bool, a: String, b: String) returns String
+  do
+    if cond
+      return a
+    end
+    return b
+  end
+
+  private function resolveTokenColor(name: String, t: spur::ui::theme::UiTheme) returns String
+  do
+    return match name
+      case "bg"
+        t.bg
+      case "fg"
+        t.fg
+      case "fg-muted"
+        t.fgMuted
+      case "muted"
+        t.fgMuted
+      case "surface"
+        t.surface
+      case "surface-raised"
+        t.surfaceRaised
+      case "elevated"
+        t.surfaceRaised
+      case "glass"
+        t.surfaceRaised
+      case "surface-sunken"
+        t.surfaceSunken
+      case "code"
+        t.surfaceSunken
+      case "border"
+        t.border
+      case "border-strong"
+        t.borderStrong
+      case "primary"
+        t.primary
+      case "on-primary"
+        t.onPrimary
+      case "accent"
+        t.accent
+      case "info"
+        t.info
+      case "teal"
+        t.info
+      case "success"
+        t.success
+      case "warn"
+        t.warn
+      case "ochre"
+        t.warn
+      case "danger"
+        t.danger
+      case "focus"
+        t.focus
+      else
+        ""
+    end
+  end
+
+  private function resolveUiColor(c: UiColor, theme: spur::ui::theme::UiTheme) returns String effects [alloc]
+  do
+    return match c
+      case UiColor::Unset
+        ""
+      case UiColor::Hex(v)
+        pickStr(isValidHexColor(v), v, "")
+      case UiColor::Rgba(_, _, _, _)
+        formatColor(c)
+      case UiColor::Token(name)
+        let m = resolveTokenColor(name, theme)
+        pickStr(stringLength(m) > 0, m, formatColor(c))
+    end
+  end
+
+  private function resolveRadiusPx(node: UiNodeRec, patch: StylePatch) returns Int
+  do
+    if patch.radiusPx >= 0
+      return patch.radiusPx
+    end
+    let ctrl = node.kind == NodeKind::Button or node.kind == NodeKind::Input or node.kind == NodeKind::Textarea or node.kind == NodeKind::Select or node.kind == NodeKind::Dialog
+    let r = node.style.radius
+    return pickInt(r == Radius::Square, 0, pickInt(r == Radius::Sm, 4, pickInt(r == Radius::Md, 8, pickInt(r == Radius::Lg, 12, pickInt(r == Radius::Full, 999, pickInt(ctrl, 8, 0))))))
+  end
+
+  private function resolveSurfaceBg(node: UiNodeRec, t: spur::ui::theme::UiTheme) returns String
+  do
+    if node.kind == NodeKind::Button and node.style.tone == Tone::Accent and (node.style.surface == Surface::Elevated or node.style.surface == Surface::Unset)
+      return t.primary
+    end
+    let s = node.style.surface
+    if s == Surface::Card
+      return t.surface
+    end
+    if s == Surface::Glass or s == Surface::Elevated or s == Surface::Pill
+      return t.surfaceRaised
+    end
+    if s == Surface::Code or node.kind == NodeKind::Input or node.kind == NodeKind::Textarea or node.kind == NodeKind::Select
+      return t.surfaceSunken
+    end
+    return pickStr(node.kind == NodeKind::Dialog, t.surfaceRaised, pickStr(node.kind == NodeKind::Divider, t.border, ""))
+  end
+
+  private function resolveFgColor(node: UiNodeRec, patch: StylePatch, t: spur::ui::theme::UiTheme) returns String effects [alloc]
+  do
+    let explicit = resolveUiColor(patch.fg, t)
+    if stringLength(explicit) > 0
+      return explicit
+    end
+    if node.kind == NodeKind::Button and node.style.tone == Tone::Accent and (node.style.surface == Surface::Elevated or node.style.surface == Surface::Unset)
+      return t.onPrimary
+    end
+    return match node.style.tone
+      case Tone::Muted
+        t.fgMuted
+      case Tone::Accent
+        t.accent
+      case Tone::Teal
+        t.info
+      case Tone::Ochre
+        t.warn
+      case Tone::Danger
+        t.danger
+      case Tone::Success
+        t.success
+      else
+        t.fg
+    end
+  end
+
+  private function resolveFontWeight(node: UiNodeRec) returns Int
+  do
+    let w = node.style.weight
+    let defW = pickInt(node.kind == NodeKind::Heading or node.kind == NodeKind::Dialog, 700, pickInt(node.kind == NodeKind::Button, 600, 400))
+    return pickInt(w == FontWeight::Normal, 400, pickInt(w == FontWeight::Medium, 500, pickInt(w == FontWeight::Semibold, 600, pickInt(w == FontWeight::Bold, 700, defW))))
+  end
+
+  private function resolveTextAlign(node: UiNodeRec, patch: StylePatch) returns String
+  do
+    let a = patch.textAlign
+    let defA = pickStr(node.kind == NodeKind::Button or node.kind == NodeKind::Badge, "center", "left")
+    return pickStr(a == UiTextAlign::Left, "left", pickStr(a == UiTextAlign::Center, "center", pickStr(a == UiTextAlign::Right, "right", pickStr(a == UiTextAlign::Justify, "justify", defA))))
+  end
+
+  private function sortedVisibleIndices(tree: UiTree, layout: LayoutTree) returns List<Int> effects [alloc]
+  do
+    var order: List<Int> = listNew()
+    for i in 0..listLength(layout.boxes)
+      let b = listGet(layout.boxes, i)
+      if b.visible and isNodeId(tree, b.nodeId)
+        listPush(edit order, i)
+        var j = listLength(order) - 1
+        while j > 0
+          let prev = listGet(order, j - 1)
+          let cur = listGet(order, j)
+          if listGet(layout.boxes, prev).zIndex > listGet(layout.boxes, cur).zIndex
+            listSet(edit order, j - 1, cur)
+            listSet(edit order, j, prev)
+            j = j - 1
+          else
+            j = 0
+          end
+        end
+      end
+    end
+    return order
+  end
+
+  private function emitNodeVisuals(node: UiNodeRec, b: LayoutBox, theme: spur::ui::theme::UiTheme, edit ops: List<DrawOp>)
+    effects [alloc]
+  do
+    let p = b.resolvedPatch
+    let r = b.rect
+    let rad = resolveRadiusPx(node, p)
+    let op = pickInt(p.opacity >= 0, p.opacity, pickInt(node.disabled, 50, 100))
+    if p.gradient.hasGradient
+      let fc = resolveUiColor(p.gradient.from, theme)
+      let tc = resolveUiColor(p.gradient.to, theme)
+      if stringLength(fc) > 0 and stringLength(tc) > 0
+        let gOp = DrawOp::FillGradientRect(rect: r, radiusPx: rad, angle: p.gradient.angle, fromColor: fc, toColor: tc, opacity: op)
+        listPush(edit ops, gOp)
+      end
+    else
+      let eBg = resolveUiColor(p.bg, theme)
+      let bg = pickStr(stringLength(eBg) > 0, eBg, resolveSurfaceBg(node, theme))
+      if stringLength(bg) > 0
+        listPush(edit ops, DrawOp::FillRect(rect: r, radiusPx: rad, color: bg, opacity: op))
+      end
+    end
+    let autoB = node.style.surface == Surface::Card or node.style.surface == Surface::Glass or node.style.surface == Surface::Code or node.kind == NodeKind::Input or node.kind == NodeKind::Textarea or node.kind == NodeKind::Select or node.kind == NodeKind::Dialog
+    if p.borderW > 0 and p.borderStyle != UiBorderStyle::NoBorder
+      let bc = resolveUiColor(p.borderColor, theme)
+      let sOp = DrawOp::StrokeRect(rect: r, radiusPx: rad, widthPx: p.borderW, color: pickStr(stringLength(bc) > 0, bc, theme.border))
+      listPush(edit ops, sOp)
+    end
+    if p.borderW < 0 and p.borderStyle != UiBorderStyle::NoBorder and autoB
+      listPush(edit ops, DrawOp::StrokeRect(rect: r, radiusPx: rad, widthPx: 1, color: theme.border))
+    end
+    let fg = resolveFgColor(node, p, theme)
+    let fs = nodeFontPx(node, p)
+    let wt = resolveFontWeight(node)
+    let al = resolveTextAlign(node, p)
+    let textKind = node.kind == NodeKind::Text or node.kind == NodeKind::Heading or node.kind == NodeKind::Code or node.kind == NodeKind::Button or node.kind == NodeKind::Link or node.kind == NodeKind::Badge or node.kind == NodeKind::Toggle or node.kind == NodeKind::Dialog
+    if textKind and stringLength(node.text) > 0
+      listPush(edit ops, DrawOp::DrawText(rect: r, text: node.text, fontSizePx: fs, weight: wt, color: fg, align: al))
+      return
+    end
+    if node.kind == NodeKind::Input or node.kind == NodeKind::Textarea or node.kind == NodeKind::Select
+      let hasV = stringLength(node.value) > 0
+      let txt = pickStr(hasV, node.value, node.placeholder)
+      let col = pickStr(hasV, fg, theme.fgMuted)
+      if stringLength(txt) > 0
+        listPush(edit ops, DrawOp::DrawText(rect: r, text: txt, fontSizePx: fs, weight: wt, color: col, align: al))
+      end
+      return
+    end
+    if node.kind == NodeKind::Svg and stringLength(node.svgPath) > 0
+      listPush(edit ops, DrawOp::DrawSvgPath(rect: r, viewBox: node.viewBox, pathData: node.svgPath, strokeColor: fg))
+    end
+  end
+
+  function buildDrawList(tree: UiTree, layout: LayoutTree, theme: spur::ui::theme::UiTheme) returns List<DrawOp>
+    effects [alloc]
+  do
+    var ops: List<DrawOp> = listNew()
+    let order = sortedVisibleIndices(tree, layout)
+    let vpRect = LayoutRect(x: 0, y: 0, width: layout.viewportWidth, height: layout.viewportHeight)
+    var hasClip = false
+    var curClip = vpRect
+    for i in 0..listLength(order)
+      let b = listGet(layout.boxes, listGet(order, i))
+      let node = listGet(tree.nodes, b.nodeId)
+      let clipBox = isClippingBox(node, b.resolvedPatch)
+      var wantClip = b.clip
+      if clipBox
+        wantClip = rectIntersect(b.clip, b.rect)
+      end
+      let needs = clipBox or not rectEquals(wantClip, vpRect)
+      if needs
+        if hasClip and not rectEquals(curClip, wantClip)
+          listPush(edit ops, DrawOp::PopClip)
+          listPush(edit ops, DrawOp::PushClip(rect: wantClip))
+          curClip = wantClip
+        end
+        if not hasClip
+          listPush(edit ops, DrawOp::PushClip(rect: wantClip))
+          hasClip = true
+          curClip = wantClip
+        end
+      end
+      if not needs and hasClip
+        listPush(edit ops, DrawOp::PopClip)
+        hasClip = false
+      end
+      emitNodeVisuals(node, b, theme, edit ops)
+    end
+    if hasClip
+      listPush(edit ops, DrawOp::PopClip)
+    end
+    return ops
+  end
+end

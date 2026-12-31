@@ -1,0 +1,413 @@
+namespace spur.ui.diff_tests
+  use spur::ui
+
+  use spur::ui::diff
+
+  private function dropBatch(take batch: PatchBatch) effects [alloc]
+  do
+    let PatchBatch(ops) = take batch
+    let _ = listDrop(take ops)
+  end
+
+  private function buildLargeTree(changedIdx: Int, changedText: String) returns UiFrame effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, pageContainerStyle())
+    for i in 0..49
+      let content = if i == changedIdx
+        changedText
+      else
+        stringConcat("item-", stdlib::text::formatInt64(i as Int64))
+      end
+      let child = text(edit t, content, defaultStyle())
+      let _ = addChild(edit t, root, child)
+    end
+    return frameNew("bench", t, root)
+  end
+
+  private function buildKeyedList(keys: List<String>, labels: List<String>) returns UiFrame effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    for i in 0..listLength(keys)
+      let child = text(edit t, listGet(labels, i), defaultStyle())
+      let _ = setKey(edit t, child, listGet(keys, i))
+      let _ = addChild(edit t, root, child)
+    end
+    return frameNew("list", t, root)
+  end
+
+  test "initial mount diff emits CreateNode, AppendChild, and SetRoot" effects [alloc]
+  do
+    var empty = uiTreeNew()
+    var t = uiTreeNew()
+    let root = col(edit t, cardStyle())
+    let title = heading(edit t, 1, "Hello", defaultStyle())
+    let btn = button(edit t, "go", "Go", buttonPrimaryStyle())
+    let _ = addChild(edit t, root, title)
+    let _ = addChild(edit t, root, btn)
+    var batch = diffTrees(empty, -1, t, root)
+    assertEq(listLength(batch.ops), 6)
+    match listGet(batch.ops, 0)
+      case PatchOp::CreateNode(nodeId, kind, _, _, _, _, _, _, _, _, _, _, _, styleJson)
+        assertEq(nodeId, root)
+        assert(kind == NodeKind::Col)
+        assert(stringLength(styleJson) > 0)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 1)
+      case PatchOp::CreateNode(nodeId, kind, _, _, txt, _, _, _, _, _, _, level, _, _)
+        assertEq(nodeId, title)
+        assert(kind == NodeKind::Heading)
+        assertEq(txt, "Hello")
+        assertEq(level, 1)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 2)
+      case PatchOp::AppendChild(parentId, childId)
+        assertEq(parentId, root)
+        assertEq(childId, title)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 4)
+      case PatchOp::AppendChild(parentId, childId)
+        assertEq(parentId, root)
+        assertEq(childId, btn)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 5)
+      case PatchOp::SetRoot(rootId)
+        assertEq(rootId, root)
+      else
+        assert(false)
+    end
+    dropBatch(take batch)
+    uiTreeDrop(take empty)
+    uiTreeDrop(take t)
+  end
+
+  test "identical trees emit zero ops fast path" effects [alloc]
+  do
+    let a = buildLargeTree(-1, "")
+    let b = buildLargeTree(-1, "")
+    var batch = diffTrees(a.tree, a.root, b.tree, b.root)
+    assertEq(listLength(batch.ops), 0)
+    var bin = encodePatchBinary(batch)
+    assertEq(bytesLength(bin), 12)
+    let _ = bytesDrop(take bin)
+    dropBatch(take batch)
+  end
+
+  test "single text change in 50-node tree emits 1 compact SetText op" effects [alloc]
+  do
+    let prev = buildLargeTree(-1, "")
+    let next = buildLargeTree(25, "updated!")
+    var batch = diffTrees(prev.tree, prev.root, next.tree, next.root)
+    assertEq(listLength(batch.ops), 1)
+    match listGet(batch.ops, 0)
+      case PatchOp::SetText(nodeId, txt)
+        assertEq(nodeId, 26)
+        assertEq(txt, "updated!")
+      else
+        assert(false)
+    end
+    var bin = encodePatchBinary(batch)
+    let fullJson = encodeFrame(next)
+    assertEq(bytesLength(bin), 29)
+    let wantBytes = [83, 80, 66, 80, 1, 0, 0, 0, 1, 0, 0, 0, 2, 26, 0, 0, 0, 8, 0, 0, 0, 117, 112, 100, 97, 116, 101, 100, 33]
+    for i in 0..29
+      assertEq(bytesGet(bin, i) as Int, arrayGet(wantBytes, i))
+    end
+    assert(bytesLength(bin) * 20 < stringLength(fullJson))
+    let _ = bytesDrop(take bin)
+    dropBatch(take batch)
+  end
+
+  test "root NodeKind replacement mounts new root, sets root, and removes old root" effects [alloc]
+  do
+    var t1 = uiTreeNew()
+    let r1 = col(edit t1, defaultStyle())
+    let c1 = text(edit t1, "old", defaultStyle())
+    let _ = addChild(edit t1, r1, c1)
+
+    var t2 = uiTreeNew()
+    let r2 = row(edit t2, defaultStyle())
+    let c2 = text(edit t2, "new", defaultStyle())
+    let _ = addChild(edit t2, r2, c2)
+
+    var batch = diffTrees(t1, r1, t2, r2)
+    assertEq(listLength(batch.ops), 5)
+    match listGet(batch.ops, 3)
+      case PatchOp::SetRoot(rootId)
+        assertEq(rootId, 2)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 4)
+      case PatchOp::RemoveNode(nodeId)
+        assertEq(nodeId, r1)
+      else
+        assert(false)
+    end
+    dropBatch(take batch)
+    uiTreeDrop(take t1)
+    uiTreeDrop(take t2)
+  end
+
+  test "attribute, value, flag, and style changes emit targeted delta ops" effects [alloc]
+  do
+    var t1 = uiTreeNew()
+    let r1 = col(edit t1, defaultStyle())
+    let inp1 = input(edit t1, "q", "abc", "Search", defaultStyle())
+    let lnk1 = link(edit t1, "/a", "Docs", defaultStyle())
+    let img1 = image(edit t1, "/1.png", "One", defaultStyle())
+    let tog1 = toggle(edit t1, "t1", "Dark", false, defaultStyle())
+    let _ = addChild(edit t1, r1, inp1)
+    let _ = addChild(edit t1, r1, lnk1)
+    let _ = addChild(edit t1, r1, img1)
+    let _ = addChild(edit t1, r1, tog1)
+
+    var t2 = uiTreeNew()
+    let r2 = col(edit t2, cardStyle())
+    let inp2 = input(edit t2, "q2", "xyz", "Find", defaultStyle())
+    let _ = setAriaLabel(edit t2, inp2, "Query")
+    let _ = setDisabled(edit t2, inp2, true)
+    let lnk2 = link(edit t2, "/b", "Docs", defaultStyle())
+    let img2 = image(edit t2, "/2.png", "Two", defaultStyle())
+    let tog2 = toggle(edit t2, "t1", "Dark", true, defaultStyle())
+    let _ = addChild(edit t2, r2, inp2)
+    let _ = addChild(edit t2, r2, lnk2)
+    let _ = addChild(edit t2, r2, img2)
+    let _ = addChild(edit t2, r2, tog2)
+
+    var batch = diffTrees(t1, r1, t2, r2)
+    assertEq(listLength(batch.ops), 10)
+    match listGet(batch.ops, 0)
+      case PatchOp::SetStyle(nodeId, styleJson)
+        assertEq(nodeId, r1)
+        assert(stdlib::text::contains(styleJson, "\"surface\":\"card\""))
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 1)
+      case PatchOp::SetValue(nodeId, val)
+        assertEq(nodeId, inp1)
+        assertEq(val, "xyz")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 2)
+      case PatchOp::SetFlags(nodeId, flags)
+        assertEq(nodeId, inp1)
+        assertEq(flags, 2)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 3)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, inp1)
+        assertEq(attrId, 1)
+        assertEq(val, "q2")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 4)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, inp1)
+        assertEq(attrId, 5)
+        assertEq(val, "Find")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 5)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, inp1)
+        assertEq(attrId, 6)
+        assertEq(val, "Query")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 6)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, lnk1)
+        assertEq(attrId, 2)
+        assertEq(val, "/b")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 7)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, img1)
+        assertEq(attrId, 3)
+        assertEq(val, "/2.png")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 8)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, img1)
+        assertEq(attrId, 4)
+        assertEq(val, "Two")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 9)
+      case PatchOp::SetFlags(nodeId, flags)
+        assertEq(nodeId, tog1)
+        assertEq(flags, 1)
+      else
+        assert(false)
+    end
+    dropBatch(take batch)
+    uiTreeDrop(take t1)
+    uiTreeDrop(take t2)
+  end
+
+  test "child add, remove, and keyed reorder emit minimal structural ops" effects [alloc]
+  do
+    var k1: List<String> = listNew()
+    var l1: List<String> = listNew()
+    listPush(edit k1, "a")
+    listPush(edit k1, "b")
+    listPush(edit k1, "c")
+    listPush(edit l1, "A")
+    listPush(edit l1, "B")
+    listPush(edit l1, "C")
+    let f1 = buildKeyedList(k1, l1)
+
+    var k2: List<String> = listNew()
+    var l2: List<String> = listNew()
+    listPush(edit k2, "c")
+    listPush(edit k2, "a")
+    listPush(edit k2, "d")
+    listPush(edit l2, "C2")
+    listPush(edit l2, "A")
+    listPush(edit l2, "D")
+    let f2 = buildKeyedList(k2, l2)
+
+    var batch = diffTrees(f1.tree, f1.root, f2.tree, f2.root)
+    assertEq(listLength(batch.ops), 5)
+    match listGet(batch.ops, 0)
+      case PatchOp::RemoveNode(nodeId)
+        assertEq(nodeId, 2)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 1)
+      case PatchOp::SetText(nodeId, txt)
+        assertEq(nodeId, 3)
+        assertEq(txt, "C2")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 2)
+      case PatchOp::InsertBefore(parentId, childId, beforeId)
+        assertEq(parentId, 0)
+        assertEq(childId, 3)
+        assertEq(beforeId, 1)
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 3)
+      case PatchOp::CreateNode(nodeId, kind, key, _, txt, _, _, _, _, _, _, _, _, _)
+        assertEq(nodeId, 4)
+        assert(kind == NodeKind::Text)
+        assertEq(key, "d")
+        assertEq(txt, "D")
+      else
+        assert(false)
+    end
+    match listGet(batch.ops, 4)
+      case PatchOp::AppendChild(parentId, childId)
+        assertEq(parentId, 0)
+        assertEq(childId, 4)
+      else
+        assert(false)
+    end
+    dropBatch(take batch)
+    let _ = listDrop(take k1)
+    let _ = listDrop(take l1)
+    let _ = listDrop(take k2)
+    let _ = listDrop(take l2)
+  end
+
+  test "encodePatchBinary and decodePatchBinary round-trip byte-for-byte and fail closed" effects [alloc]
+  do
+    var ops: List<PatchOp> = listNew()
+    listPush(edit ops, PatchOp::CreateNode(
+      nodeId: 10,
+      kind: NodeKind::Link,
+      key: "k1",
+      id: "nav",
+      text: "Spur 🚀",
+      href: "/docs",
+      src: "",
+      alt: "",
+      placeholder: "",
+      value: "",
+      flags: 3,
+      level: 0,
+      aria: "Docs link",
+      styleJson: "{\"tone\":\"accent\"}",
+    ))
+    listPush(edit ops, PatchOp::SetText(nodeId: 10, text: "Updated"))
+    listPush(edit ops, PatchOp::SetValue(nodeId: 11, value: "val"))
+    listPush(edit ops, PatchOp::SetFlags(nodeId: 11, flags: 5))
+    listPush(edit ops, PatchOp::SetAttr(nodeId: 10, attrId: 2, val: "https://spur.dev"))
+    listPush(edit ops, PatchOp::SetStyle(nodeId: 10, styleJson: "{\"pad\":\"sm\"}"))
+    listPush(edit ops, PatchOp::AppendChild(parentId: 0, childId: 10))
+    listPush(edit ops, PatchOp::InsertBefore(parentId: 0, childId: 11, beforeId: 10))
+    listPush(edit ops, PatchOp::RemoveNode(nodeId: 99))
+    listPush(edit ops, PatchOp::SetRoot(rootId: 0))
+    var batch = PatchBatch(ops: ops)
+    var wire = encodePatchBinary(batch)
+    assertEq(bytesGet(wire, 0), 83 as UInt8)
+    assertEq(bytesGet(wire, 1), 80 as UInt8)
+    assertEq(bytesGet(wire, 2), 66 as UInt8)
+    assertEq(bytesGet(wire, 3), 80 as UInt8)
+    assertEq(bytesGet(wire, 4), 1 as UInt8)
+    assertEq(bytesGet(wire, 5), 0 as UInt8)
+    assertEq(bytesGet(wire, 8), 10 as UInt8)
+
+    match decodePatchBinary(wire)
+      case Ok(decoded)
+        assertEq(listLength(decoded.ops), 10)
+        var reencoded = encodePatchBinary(decoded)
+        assert(stdlib::bytes::bytesEquals(wire, reencoded))
+        let _ = bytesDrop(take reencoded)
+        dropBatch(take decoded)
+      case Err(_)
+        assert(false)
+    end
+
+    var cut = bytesSlice(wire, 0, bytesLength(wire) - 1)
+    assert(isErr(decodePatchBinary(cut)))
+    let _ = bytesDrop(take cut)
+
+    var shortHdr = bytesSlice(wire, 0, 7)
+    assert(isErr(decodePatchBinary(shortHdr)))
+    let _ = bytesDrop(take shortHdr)
+
+    var badMagic = stdlib::bytes::bytesClone(wire)
+    bytesSet(edit badMagic, 0, 88 as UInt8)
+    assert(isErr(decodePatchBinary(badMagic)))
+    let _ = bytesDrop(take badMagic)
+
+    var badVer = stdlib::bytes::bytesClone(wire)
+    bytesSet(edit badVer, 4, 2 as UInt8)
+    assert(isErr(decodePatchBinary(badVer)))
+    let _ = bytesDrop(take badVer)
+
+    var trailing = stdlib::bytes::bytesClone(wire)
+    bytesPush(edit trailing, 0 as UInt8)
+    assert(isErr(decodePatchBinary(trailing)))
+    let _ = bytesDrop(take trailing)
+
+    let _ = bytesDrop(take wire)
+    dropBatch(take batch)
+  end
+end

@@ -318,7 +318,7 @@ namespace spur.ui
     assert(eventErr("{}"))
     assert(eventErr("{\"kind\":1}"))
     assert(eventErr("{\"kind\":\"CLICK\"}"))
-    assert(eventErr("{\"kind\":\"hover\"}"))
+    assert(eventErr("{\"kind\":\"unknown\"}"))
     assert(eventErr("{\"kind\":\"click\",\"id\":7}"))
     assert(eventErr("{\"kind\":\"input\",\"value\":null}"))
     assert(eventErr("{\"kind\":\"toggle\",\"checked\":\"yes\"}"))

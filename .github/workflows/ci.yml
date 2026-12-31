@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/spur"
           git clone --depth 1 https://github.com/Spur-lang/spur.git "$RUNNER_TEMP/spur"
-      - name: Format, check, and run native tests for src/ui, packages, and examples
+      - name: Format, check, and run native tests for src/ui, engine, packages, and examples
         run: |
           set -euo pipefail
           SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
@@ -56,6 +56,7 @@ jobs:
           cd "$RUNNER_TEMP/spur"
           "$SPUR3_SEED" fmt --check \
             "$UI_DIR/src/ui"/*.spur \
+            "$UI_DIR/src/ui/engine"/*.spur \
             "$UI_DIR/packages/spur-ui-web"/*.spur \
             "$UI_DIR/packages/spur-mobile"/*.spur \
             "$UI_DIR/examples"/*.spur
@@ -63,13 +64,17 @@ jobs:
           "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/src/ui"/*.spur
           "$SPUR3_SEED" test --native "$STD" "$UI_DIR/src/ui"/*.spur
 
+          mapfile -t LIB_SRCS < <(ls "$UI_DIR/src/ui"/*.spur | grep -v '_tests\.spur$')
+
+          "$SPUR3_SEED" check --no-hints "$STD" "${LIB_SRCS[@]}" "$UI_DIR/src/ui/engine"/*.spur
+          "$SPUR3_SEED" test --native "$STD" "${LIB_SRCS[@]}" "$UI_DIR/src/ui/engine"/*.spur
+
           "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/packages/spur-ui-web"/*.spur
           "$SPUR3_SEED" test --native "$STD" "$UI_DIR/packages/spur-ui-web"/*.spur
 
           "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
           "$SPUR3_SEED" test --native "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
 
-          mapfile -t LIB_SRCS < <(ls "$UI_DIR/src/ui"/*.spur | grep -v '_tests\.spur$')
           for example in "$UI_DIR/examples"/*.spur; do
             "$SPUR3_SEED" check --no-hints "$STD" "${LIB_SRCS[@]}" "$example"
             "$SPUR3_SEED" test --native "$STD" "${LIB_SRCS[@]}" "$example"
@@ -81,6 +86,15 @@ jobs:
           node packages/spur-ui-web/tests/dom_test.mjs
           node packages/spur-ui-web/tests/gpu_test.mjs
           node packages/spur-ui-web/tests/dev_server_test.mjs
+          node packages/spur-ui-web/tests/binary_patch_test.mjs
+          node packages/spur-ui-web/tests/island_gfx_test.mjs
+      - name: Run live WASM end-to-end smoke tests
+        env:
+          SPUR3_BIN: ${{ runner.temp }}/spur-seed/spur3
+          SPUR_STDLIB: ${{ runner.temp }}/spur/stdlib
+        run: |
+          set -euo pipefail
+          node packages/spur-ui-web/tests/wasm_smoke_test.mjs
       - name: Syntax-check mobile build scripts
         run: |
           set -euo pipefail

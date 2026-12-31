@@ -1,0 +1,309 @@
+namespace spur.ui.forms
+  use spur::ui
+
+  use spur::ui::a11y
+
+  choice FieldRule
+    Required
+    MinLen(n: Int)
+    MaxLen(n: Int)
+    Contains(needle: String)
+    IsEmail
+    IsInt
+    MatchesField(otherName: String)
+  end
+
+  record FormField
+    name: String
+    label: String
+    value: String
+    placeholder: String
+    helper: String
+    error: String
+    touched: Bool
+    required: Bool
+    rules: List<FieldRule>
+  end
+
+  record FormState
+    fields: List<FormField>
+    submitted: Bool
+  end
+
+  function formNew() returns FormState effects [alloc]
+  do
+    return FormState(fields: listNew(), submitted: false)
+  end
+
+  private function hasRequiredRule(rules: List<FieldRule>) returns Bool
+  do
+    for i in 0..listLength(rules)
+      let isReq = match listGet(rules, i)
+        case FieldRule::Required
+          true
+        else
+          false
+      end
+      if isReq
+        return true
+      end
+    end
+    return false
+  end
+
+  private function hasNonSpace(s: String) returns Bool
+  do
+    for i in 0..stringLength(s)
+      let c = stringByteAt(s, i)
+      if c != 32 and c != 9 and c != 10 and c != 13
+        return true
+      end
+    end
+    return false
+  end
+
+  private function isValidEmail(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 5
+      return false
+    end
+    var atPos = -1
+    var atCount = 0
+    for i in 0..n
+      let c = stringByteAt(s, i)
+      if c <= 32
+        return false
+      end
+      if c == 64
+        atPos = i
+        atCount = atCount + 1
+      end
+    end
+    if atCount != 1 or atPos < 1 or atPos >= n - 3
+      return false
+    end
+    var dotCount = 0
+    var lastDot = -1
+    var prevDot = false
+    for j in atPos + 1..n
+      let c = stringByteAt(s, j)
+      if c == 46
+        if j == atPos + 1 or prevDot
+          return false
+        end
+        dotCount = dotCount + 1
+        lastDot = j
+        prevDot = true
+      else
+        prevDot = false
+      end
+    end
+    return dotCount >= 1 and lastDot < n - 1
+  end
+
+  private function isValidInt(s: String) returns Bool
+  do
+    return match stdlib::text::parseInt64(s)
+      case Ok(_)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  function formValue(form: FormState, name: String) returns String
+  do
+    for i in 0..listLength(form.fields)
+      let f = listGet(form.fields, i)
+      if f.name == name
+        return f.value
+      end
+    end
+    return ""
+  end
+
+  function formError(form: FormState, name: String) returns String
+  do
+    for i in 0..listLength(form.fields)
+      let f = listGet(form.fields, i)
+      if f.name == name
+        return f.error
+      end
+    end
+    return ""
+  end
+
+  private function rulePasses(form: FormState, val: String, rule: FieldRule) returns Bool
+  do
+    return match rule
+      case FieldRule::Required
+        hasNonSpace(val)
+      case FieldRule::MinLen(n)
+        stringLength(val) >= n
+      case FieldRule::MaxLen(n)
+        stringLength(val) <= n
+      case FieldRule::Contains(needle)
+        stdlib::text::contains(val, needle)
+      case FieldRule::IsEmail
+        isValidEmail(val)
+      case FieldRule::IsInt
+        isValidInt(val)
+      case FieldRule::MatchesField(otherName)
+        val == formValue(form, otherName)
+    end
+  end
+
+  private function ruleErrorMessage(rule: FieldRule) returns String effects [alloc]
+  do
+    return match rule
+      case FieldRule::Required
+        "This field is required"
+      case FieldRule::MinLen(n)
+        stringConcat(stringConcat("Must be at least ", stdlib::text::formatInt64(n as Int64)), " characters")
+      case FieldRule::MaxLen(n)
+        stringConcat(stringConcat("Must be at most ", stdlib::text::formatInt64(n as Int64)), " characters")
+      case FieldRule::Contains(needle)
+        stringConcat(stringConcat("Must contain \"", needle), "\"")
+      case FieldRule::IsEmail
+        "Enter a valid email address"
+      case FieldRule::IsInt
+        "Must be a whole number"
+      case FieldRule::MatchesField(otherName)
+        stringConcat("Must match ", otherName)
+    end
+  end
+
+  private function validateFieldError(form: FormState, f: FormField) returns String effects [alloc]
+  do
+    for i in 0..listLength(f.rules)
+      let rule = listGet(f.rules, i)
+      if not rulePasses(form, f.value, rule)
+        return ruleErrorMessage(rule)
+      end
+    end
+    return ""
+  end
+
+  private function dependsOnField(f: FormField, targetName: String) returns Bool
+  do
+    for i in 0..listLength(f.rules)
+      let matched = match listGet(f.rules, i)
+        case FieldRule::MatchesField(otherName)
+          otherName == targetName
+        else
+          false
+      end
+      if matched
+        return true
+      end
+    end
+    return false
+  end
+
+  function formAddField(
+    form: FormState,
+    name: String,
+    label: String,
+    placeholder: String,
+    helper: String,
+    rules: List<FieldRule>
+  ) returns FormState
+    effects [alloc]
+  do
+    var nextFields: List<FormField> = listNew()
+    for i in 0..listLength(form.fields)
+      listPush(edit nextFields, listGet(form.fields, i))
+    end
+    let field = FormField(
+      name: name,
+      label: label,
+      value: "",
+      placeholder: placeholder,
+      helper: helper,
+      error: "",
+      touched: false,
+      required: hasRequiredRule(rules),
+      rules: rules,
+    )
+    listPush(edit nextFields, field)
+    return FormState(fields: nextFields, submitted: form.submitted)
+  end
+
+  function formSetValue(form: FormState, name: String, value: String) returns FormState effects [alloc]
+  do
+    var updatedFields: List<FormField> = listNew()
+    for i in 0..listLength(form.fields)
+      var f = listGet(form.fields, i)
+      if f.name == name
+        f.value = value
+        f.touched = true
+      end
+      listPush(edit updatedFields, f)
+    end
+    let mid = FormState(fields: updatedFields, submitted: form.submitted)
+    var finalFields: List<FormField> = listNew()
+    for i in 0..listLength(mid.fields)
+      var f = listGet(mid.fields, i)
+      if f.name == name or dependsOnField(f, name)
+        f.error = validateFieldError(mid, f)
+      end
+      listPush(edit finalFields, f)
+    end
+    return FormState(fields: finalFields, submitted: form.submitted)
+  end
+
+  function formValidate(form: FormState) returns FormState effects [alloc]
+  do
+    var nextFields: List<FormField> = listNew()
+    for i in 0..listLength(form.fields)
+      var f = listGet(form.fields, i)
+      f.error = validateFieldError(form, f)
+      listPush(edit nextFields, f)
+    end
+    return FormState(fields: nextFields, submitted: form.submitted)
+  end
+
+  function formTouchAll(form: FormState) returns FormState effects [alloc]
+  do
+    var nextFields: List<FormField> = listNew()
+    for i in 0..listLength(form.fields)
+      var f = listGet(form.fields, i)
+      f.touched = true
+      f.error = validateFieldError(form, f)
+      listPush(edit nextFields, f)
+    end
+    return FormState(fields: nextFields, submitted: true)
+  end
+
+  function formIsValid(form: FormState) returns Bool
+  do
+    for i in 0..listLength(form.fields)
+      let f = listGet(form.fields, i)
+      for r in 0..listLength(f.rules)
+        if not rulePasses(form, f.value, listGet(f.rules, r))
+          return false
+        end
+      end
+    end
+    return true
+  end
+
+  function formFieldView(edit tree: UiTree, form: FormState, name: String, inputRs: ResponsiveStyle) returns Int
+    effects [alloc]
+  do
+    for i in 0..listLength(form.fields)
+      let f = listGet(form.fields, i)
+      if f.name == name
+        let showErr = f.touched or form.submitted
+        let errText = if showErr
+          f.error
+        else
+          ""
+        end
+        return customField(edit tree, f.name, f.label, f.value, f.placeholder, f.helper, errText, f.required, inputRs)
+      end
+    end
+    return customField(edit tree, name, name, "", "", "", "", false, inputRs)
+  end
+end

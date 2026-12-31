@@ -1,0 +1,288 @@
+namespace spur.ui.table_tests
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::layout
+
+  use spur::ui::icons
+
+  use spur::ui::datagrid
+
+  use spur::ui::table
+
+  use spur::ui::testing
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  test "AriaRole table roles and AriaSort encode cleanly and omit Unset" effects [alloc]
+  do
+    assertEq(ariaRoleName(AriaRole::Table), "table")
+    assertEq(ariaRoleName(AriaRole::Grid), "grid")
+    assertEq(ariaRoleName(AriaRole::Row), "row")
+    assertEq(ariaRoleName(AriaRole::Columnheader), "columnheader")
+    assertEq(ariaRoleName(AriaRole::Gridcell), "gridcell")
+    assertEq(ariaSortName(AriaSort::Unset), "")
+    assertEq(ariaSortName(AriaSort::None), "none")
+    assertEq(ariaSortName(AriaSort::Ascending), "ascending")
+    assertEq(ariaSortName(AriaSort::Descending), "descending")
+
+    assertEq(isA11yEmpty(a11yEmpty()), true)
+    assertEq(isA11yEmpty(a11ySort(a11yEmpty(), AriaSort::Ascending)), false)
+
+    var t = uiTreeNew()
+    let n = box(edit t, defaultStyle())
+    let _ = setA11y(edit t, n, a11ySort(a11yRole(a11yEmpty(), AriaRole::Columnheader), AriaSort::Descending))
+    let wire = encodeFrame(frameNew("sort-test", t, n))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"role\":\"columnheader\",\"sort\":\"descending\""))
+
+    var t2 = uiTreeNew()
+    let n2 = box(edit t2, defaultStyle())
+    let _ = setA11y(edit t2, n2, a11yRole(a11yEmpty(), AriaRole::Table))
+    let wire2 = encodeFrame(frameNew("table-role", t2, n2))
+    assert(parseJsonOk(wire2))
+    assert(stdlib::text::contains(wire2, "\"role\":\"table\""))
+    assert(not stdlib::text::contains(wire2, "\"sort\""))
+  end
+
+  test "table headless state transitions: sort, selection, active row nav, and scroll" effects [alloc]
+  do
+    var s = tableStateNew()
+    assertEq(s.sortCol, -1)
+    assertEq(s.sortDir, SortDir::None)
+    assertEq(listLength(s.selectedIds), 0)
+    assertEq(s.activeRowIndex, 0)
+    assertEq(s.scrollTop, 0)
+
+    -- 3-state sort cycle on col 1, then switch to col 2, then reset with -1
+    s = tableToggleSort(s, 1)
+    assertEq(s.sortCol, 1)
+    assertEq(s.sortDir, SortDir::Asc)
+    s = tableToggleSort(s, 1)
+    assertEq(s.sortCol, 1)
+    assertEq(s.sortDir, SortDir::Desc)
+    s = tableToggleSort(s, 1)
+    assertEq(s.sortCol, -1)
+    assertEq(s.sortDir, SortDir::None)
+    s = tableToggleSort(s, 0)
+    s = tableToggleSort(s, 2)
+    assertEq(s.sortCol, 2)
+    assertEq(s.sortDir, SortDir::Asc)
+    s = tableToggleSort(s, -1)
+    assertEq(s.sortCol, -1)
+    assertEq(s.sortDir, SortDir::None)
+
+    -- Row selection: toggle, selectAll (with dedup), allSelected, clearSelection
+    var allIds: List<String> = listNew()
+    listPush(edit allIds, "u1")
+    listPush(edit allIds, "u2")
+    listPush(edit allIds, "u3")
+    var emptyIds: List<String> = listNew()
+    assertEq(tableAllSelected(s, emptyIds), false)
+    assertEq(tableAllSelected(s, allIds), false)
+
+    s = tableToggleRow(s, "u2")
+    assertEq(tableIsSelected(s, "u2"), true)
+    assertEq(tableIsSelected(s, "u1"), false)
+    assertEq(tableAllSelected(s, allIds), false)
+
+    s = tableToggleRow(s, "u2")
+    assertEq(tableIsSelected(s, "u2"), false)
+
+    var dupIds: List<String> = listNew()
+    listPush(edit dupIds, "u1")
+    listPush(edit dupIds, "u2")
+    listPush(edit dupIds, "u1")
+    listPush(edit dupIds, "u3")
+    s = tableSelectAll(s, dupIds)
+    assertEq(listLength(s.selectedIds), 3)
+    assertEq(tableAllSelected(s, allIds), true)
+    assertEq(tableIsSelected(s, "u1"), true)
+    assertEq(tableIsSelected(s, "u3"), true)
+
+    s = tableClearSelection(s)
+    assertEq(listLength(s.selectedIds), 0)
+    assertEq(tableAllSelected(s, allIds), false)
+
+    -- Active row keyboard navigation: ArrowDown, ArrowUp, Home, End, clamping, empty
+    s = tableMoveActiveRow(s, 4, "ArrowDown")
+    assertEq(s.activeRowIndex, 1)
+    s = tableMoveActiveRow(s, 4, "End")
+    assertEq(s.activeRowIndex, 3)
+    s = tableMoveActiveRow(s, 4, "ArrowDown")
+    assertEq(s.activeRowIndex, 3)
+    s = tableMoveActiveRow(s, 4, "ArrowUp")
+    assertEq(s.activeRowIndex, 2)
+    s = tableMoveActiveRow(s, 4, "Home")
+    assertEq(s.activeRowIndex, 0)
+    s = tableMoveActiveRow(s, 4, "ArrowUp")
+    assertEq(s.activeRowIndex, 0)
+    s = tableMoveActiveRow(s, 0, "ArrowDown")
+    assertEq(s.activeRowIndex, -1)
+    s = tableMoveActiveRow(s, 3, "ArrowDown")
+    assertEq(s.activeRowIndex, 0)
+
+    -- Scroll offset clamping
+    s = tableSetScroll(s, 420)
+    assertEq(s.scrollTop, 420)
+    s = tableSetScroll(s, -50)
+    assertEq(s.scrollTop, 0)
+  end
+
+  test "table headless ARIA prop helpers emit grid, columnheader, aria-sort, row, and gridcell" effects [alloc]
+  do
+    let colName = TableColumn(key: "name", label: "Name", sortable: true, align: UiTextAlign::Left, widthPx: 0)
+    let colActions = TableColumn(key: "actions", label: "Actions", sortable: false, align: UiTextAlign::Right, widthPx: 120)
+
+    let rootA11y = tableRootA11y("Team members")
+    assertEq(rootA11y.role, AriaRole::Grid)
+    assertEq(rootA11y.navKeys, true)
+
+    var s = tableStateNew()
+    let hdrUnsorted = tableHeaderCellA11y(colName, 0, s)
+    assertEq(hdrUnsorted.role, AriaRole::Columnheader)
+    assertEq(hdrUnsorted.sort, AriaSort::None)
+
+    s = tableToggleSort(s, 0)
+    let hdrAsc = tableHeaderCellA11y(colName, 0, s)
+    assertEq(hdrAsc.sort, AriaSort::Ascending)
+
+    s = tableToggleSort(s, 0)
+    let hdrDesc = tableHeaderCellA11y(colName, 0, s)
+    assertEq(hdrDesc.sort, AriaSort::Descending)
+
+    let hdrNonSortable = tableHeaderCellA11y(colActions, 1, s)
+    assertEq(hdrNonSortable.role, AriaRole::Columnheader)
+    assertEq(hdrNonSortable.sort, AriaSort::Unset)
+
+    let rowSelActive = tableRowA11y(true, true)
+    assertEq(rowSelActive.role, AriaRole::Row)
+    assertEq(rowSelActive.selected, TriState::Yes)
+    assertEq(rowSelActive.hasTabIndex, true)
+    assertEq(rowSelActive.tabIndex, 0)
+
+    let rowUnselInactive = tableRowA11y(false, false)
+    assertEq(rowUnselInactive.role, AriaRole::Row)
+    assertEq(rowUnselInactive.selected, TriState::No)
+    assertEq(rowUnselInactive.tabIndex, -1)
+
+    let cellA11y = tableCellA11y()
+    assertEq(cellA11y.role, AriaRole::Gridcell)
+
+    -- Verify custom headless markup encodes all four helpers onto the wire JSON cleanly
+    var t = uiTreeNew()
+    let g = col(edit t, defaultStyle())
+    let _ = setA11y(edit t, g, rootA11y)
+    let hAsc = box(edit t, defaultStyle())
+    let _ = setA11y(edit t, hAsc, hdrAsc)
+    let hDesc = box(edit t, defaultStyle())
+    let _ = setA11y(edit t, hDesc, hdrDesc)
+    let r = row(edit t, defaultStyle())
+    let _ = setA11y(edit t, r, rowSelActive)
+    let c = box(edit t, defaultStyle())
+    let _ = setA11y(edit t, c, cellA11y)
+    let _ = addChild(edit t, r, c)
+    let _ = addChild(edit t, g, hAsc)
+    let _ = addChild(edit t, g, hDesc)
+    let _ = addChild(edit t, g, r)
+
+    let wire = encodeFrame(frameNew("headless-aria", t, g))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"role\":\"grid\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wire, "\"role\":\"columnheader\",\"sort\":\"ascending\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"columnheader\",\"sort\":\"descending\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"row\",\"selected\":true,\"tabIndex\":0"))
+    assert(stdlib::text::contains(wire, "\"role\":\"gridcell\""))
+  end
+
+  test "tableStickyHeaderRow, tableNodeRow with custom cells, and tableScrollable with virtual spacers" effects [alloc]
+  do
+    var cols: List<TableColumn> = listNew()
+    listPush(edit cols, TableColumn(key: "name", label: "Service", sortable: true, align: UiTextAlign::Left, widthPx: 0))
+    listPush(edit cols, TableColumn(key: "status", label: "Status", sortable: true, align: UiTextAlign::Center, widthPx: 140))
+    listPush(edit cols, TableColumn(key: "action", label: "Action", sortable: false, align: UiTextAlign::Right, widthPx: 120))
+
+    var state = tableToggleSort(tableStateNew(), 0)
+    state = tableToggleRow(state, "svc-1")
+
+    var t = uiTreeNew()
+    let hdrRs = rsOf(sxRadiusPx(sxEmpty(), 10))
+    let headerNode = tableStickyHeaderRow(edit t, "ops", cols, state, hdrRs)
+
+    -- Row 1: custom cells combining icon + text, pillBadge, and button
+    let nameRow = row(edit t, styleAlign(styleGap(defaultStyle(), Space::Xs), Align::Center))
+    let checkIc = iconCheck(edit t, 16, colorToken("success"))
+    let nameTxt = text(edit t, "Billing API", defaultStyle())
+    let _ = addChild(edit t, nameRow, checkIc)
+    let _ = addChild(edit t, nameRow, nameTxt)
+    let statusBadge = pillBadge(edit t, "Healthy", Tone::Success)
+    let deployBtn = ghostButton(edit t, "deploy-svc-1", "Deploy")
+    var cells1: List<Int> = listNew()
+    listPush(edit cells1, nameRow)
+    listPush(edit cells1, statusBadge)
+    listPush(edit cells1, deployBtn)
+
+    let row1 = tableNodeRow(edit t, "ops", TableRowView(id: "svc-1", cells: cells1), cols, tableIsSelected(state, "svc-1"), true, rsOf(sxOpacity(sxEmpty(), 98)))
+
+    -- Row 2: unselected, inactive row
+    var cells2: List<Int> = listNew()
+    listPush(edit cells2, text(edit t, "Auth Worker", defaultStyle()))
+    listPush(edit cells2, pillBadge(edit t, "Degraded", Tone::Ochre))
+    listPush(edit cells2, primaryButton(edit t, "restart-svc-2", "Restart"))
+    let row2 = tableNodeRow(edit t, "ops", TableRowView(id: "svc-2", cells: cells2), cols, false, false, rsEmpty())
+
+    var visibleRows: List<Int> = listNew()
+    listPush(edit visibleRows, row1)
+    listPush(edit visibleRows, row2)
+
+    let tbl = tableScrollable(edit t, "ops-table", "Services table", 420, headerNode, visibleRows, 240, 960, rsOf(sxShadow(sxEmpty(), UiShadow::Md)))
+    let _ = onScroll(edit t, tbl)
+
+    assert(isSome(findById(t, "ops-table")))
+    assert(isSome(findById(t, "ops-header")))
+    assert(isSome(findById(t, "ops-sort-0")))
+    assert(isSome(findById(t, "ops-sort-1")))
+    assert(isSome(findById(t, "ops-row-svc-1")))
+    assert(isSome(findById(t, "ops-row-svc-2")))
+    assert(isSome(findById(t, "deploy-svc-1")))
+    assert(isSome(findById(t, "restart-svc-2")))
+    assert(hasText(t, "Service ▲"))
+    assert(hasText(t, "Billing API"))
+    assert(hasText(t, "Healthy"))
+    assert(hasText(t, "Degraded"))
+
+    -- Header + top spacer + 2 rows + bottom spacer = 5 children on scroll container
+    assertEq(listGet(t.nodes, tbl).childCount, 5)
+    assertEq(listGet(t.nodes, tbl).ariaLabel, "Services table")
+
+    let wire = encodeFrame(frameNew("custom-table", t, tbl))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"k\":\"scroll\",\"id\":\"ops-table\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"grid\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wire, "\"pos\":\"sticky\""))
+    assert(stdlib::text::contains(wire, "\"backdropBlur\":16"))
+    assert(stdlib::text::contains(wire, "\"role\":\"columnheader\",\"sort\":\"ascending\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"columnheader\",\"sort\":\"none\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"row\",\"selected\":true,\"tabIndex\":0"))
+    assert(stdlib::text::contains(wire, "\"role\":\"row\",\"selected\":false,\"tabIndex\":-1"))
+    assert(stdlib::text::contains(wire, "\"role\":\"gridcell\""))
+    assert(stdlib::text::contains(wire, "\"h\":\"420px\""))
+    assert(stdlib::text::contains(wire, "\"h\":\"240px\""))
+    assert(stdlib::text::contains(wire, "\"h\":\"960px\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"140px\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"120px\""))
+    assert(stdlib::text::contains(wire, "\"k\":\"svg\""))
+    assert(stdlib::text::contains(wire, "\"k\":\"badge\""))
+    assert(stdlib::text::contains(wire, "\"ev\":1"))
+  end
+end

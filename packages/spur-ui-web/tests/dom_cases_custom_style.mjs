@@ -290,3 +290,76 @@ test("apollo_theme.css: neutral modern default palette + opt-in Apollo preset", 
   assert.ok(css.includes('[data-spur-preset="apollo"]'), "opt-in Apollo dark selector");
   assert.ok(css.includes('[data-spur-preset="apollo"][data-spur-theme="light"]'), "opt-in Apollo light selector");
 });
+
+test("sx creative kit: 3-stop linear, radial gradients, textGradient, animations, stagger delay and keyframes", () => {
+  const rules3 = compileCustomStyleRules("spur-x-hero", {
+    base: {
+      gradient: { kind: "linear3", angle: 135, from: "#3b82f6", via: "#8b5cf6", to: "#ec4899" },
+      textGradient: true,
+      anim: "slide-up",
+      animDelay: 240,
+    },
+  });
+  assert.equal(rules3.length, 1);
+  assert.ok(rules3[0].includes("background-image:linear-gradient(135deg,#3b82f6,#8b5cf6,#ec4899)"));
+  assert.ok(rules3[0].includes("background-clip:text;-webkit-background-clip:text;color:transparent"));
+  assert.ok(rules3[0].includes("animation:spur-slide-up 420ms var(--spur-ease) both"));
+  assert.ok(rules3[0].includes("animation-delay:240ms"));
+
+  const rulesRad = compileCustomStyleRules("spur-x-orb", {
+    base: {
+      gradient: { kind: "radial", from: "var(--spur-primary)", to: "rgba(11, 13, 16, 0.8)" },
+      anim: "float",
+      animDelay: 0,
+    },
+  });
+  assert.equal(rulesRad.length, 1);
+  assert.ok(rulesRad[0].includes("background-image:radial-gradient(circle,var(--spur-primary),rgba(11,13,16,0.8))"));
+  assert.ok(rulesRad[0].includes("animation:spur-float 3000ms var(--spur-ease) infinite"));
+  assert.ok(rulesRad[0].includes("animation-delay:0ms"));
+
+  for (const [name, expected] of [
+    ["fade-in", "animation:spur-fade-in 360ms var(--spur-ease) both"],
+    ["slide-up", "animation:spur-slide-up 420ms var(--spur-ease) both"],
+    ["slide-down", "animation:spur-slide-down 420ms var(--spur-ease) both"],
+    ["scale-in", "animation:spur-scale-in 320ms var(--spur-ease) both"],
+    ["float", "animation:spur-float 3000ms var(--spur-ease) infinite"],
+    ["pulse", "animation:spur-pulse 2000ms var(--spur-ease) infinite"],
+  ]) {
+    const r = compileCustomStyleRules("spur-x-anim", { base: { anim: name } });
+    assert.equal(r.length, 1);
+    assert.ok(r[0].includes(expected), `anim ${name} must compile to ${expected}`);
+  }
+
+  // Hostile / invalid creative kit values fail closed
+  const bad = compileCustomStyleRules("spur-x-bad", {
+    base: {
+      gradient: { kind: "linear3", angle: 90, from: "#fff", via: "red;color:blue", to: "#000" },
+      textGradient: "true",
+      anim: "fade-in; } body { display: none",
+      animDelay: 5001,
+    },
+  });
+  assert.deepEqual(bad, []);
+  assert.deepEqual(compileCustomStyleRules("spur-x-bad2", {
+    base: {
+      gradient: { kind: "conic", from: "#fff", to: "#000" },
+      anim: "bounce",
+      animDelay: -10,
+    },
+  }), []);
+  assert.deepEqual(compileCustomStyleRules("spur-x-bad3", {
+    base: {
+      gradient: { kind: "radial", from: "#fff", to: "url(javascript:alert(1))" },
+      animDelay: 12.5,
+    },
+  }), []);
+
+  // Verify apollo_utils.css defines all 6 keyframes and prefers-reduced-motion override
+  const utilsCss = readFileSync(new URL("../apollo_utils.css", import.meta.url), "utf8");
+  for (const kf of ["spur-fade-in", "spur-slide-up", "spur-slide-down", "spur-scale-in", "spur-float", "spur-pulse"]) {
+    assert.ok(utilsCss.includes(`@keyframes ${kf}`), `apollo_utils.css must define @keyframes ${kf}`);
+  }
+  assert.ok(utilsCss.includes("@media (prefers-reduced-motion: reduce)"), "must respect prefers-reduced-motion");
+  assert.ok(utilsCss.includes("animation-duration: 0.01ms !important"), "must disable animations under reduced motion");
+});

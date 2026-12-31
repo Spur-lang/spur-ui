@@ -23,6 +23,31 @@ namespace spur.ui
     Dialog
     Divider
     Svg
+    Span
+    Strong
+    Em
+    InlineCode
+  end
+
+  choice InputType
+    Text
+    Password
+    Email
+    Number
+    Search
+    Url
+    Tel
+    Date
+    Time
+    Range
+    Color
+  end
+
+  choice TextDir
+    Unset
+    Ltr
+    Rtl
+    Auto
   end
 
   record UiNodeRec
@@ -35,8 +60,11 @@ namespace spur.ui
     alt: String
     placeholder: String
     value: String
+    inputType: InputType
+    dir: TextDir
     checked: Bool
     disabled: Bool
+    readOnly: Bool
     level: Int
     island: String
     chunk: String
@@ -44,11 +72,13 @@ namespace spur.ui
     open: Bool
     viewBox: String
     svgPath: String
+    shapes: List<SvgShape>
     style: UiStyle
     hasSx: Bool
     sx: ResponsiveStyle
     hasA11y: Bool
     a11y: UiA11y
+    eventMask: Int
     parent: Int
     firstChild: Int
     lastChild: Int
@@ -110,6 +140,12 @@ namespace spur.ui
     Ws
     Sse
     File
+    Viewport
+    Back
+    Scroll
+    Hover
+    Focus
+    Pointer
   end
 
   record UiEvent
@@ -179,6 +215,56 @@ namespace spur.ui
         "divider"
       case NodeKind::Svg
         "svg"
+      case NodeKind::Span
+        "span"
+      case NodeKind::Strong
+        "strong"
+      case NodeKind::Em
+        "em"
+      case NodeKind::InlineCode
+        "inline_code"
+    end
+  end
+
+  function inputTypeName(t: InputType) returns String
+  do
+    return match t
+      case InputType::Text
+        ""
+      case InputType::Password
+        "password"
+      case InputType::Email
+        "email"
+      case InputType::Number
+        "number"
+      case InputType::Search
+        "search"
+      case InputType::Url
+        "url"
+      case InputType::Tel
+        "tel"
+      case InputType::Date
+        "date"
+      case InputType::Time
+        "time"
+      case InputType::Range
+        "range"
+      case InputType::Color
+        "color"
+    end
+  end
+
+  function textDirName(d: TextDir) returns String
+  do
+    return match d
+      case TextDir::Unset
+        ""
+      case TextDir::Ltr
+        "ltr"
+      case TextDir::Rtl
+        "rtl"
+      case TextDir::Auto
+        "auto"
     end
   end
 
@@ -197,9 +283,13 @@ namespace spur.ui
         true
       case NodeKind::Box
         true
+      case NodeKind::Text
+        true
       case NodeKind::Button
         true
       case NodeKind::Link
+        true
+      case NodeKind::Code
         true
       case NodeKind::Select
         true
@@ -210,10 +300,36 @@ namespace spur.ui
     end
   end
 
+  private function isInlineChild(k: NodeKind) returns Bool
+  do
+    return match k
+      case NodeKind::Span
+        true
+      case NodeKind::Strong
+        true
+      case NodeKind::Em
+        true
+      case NodeKind::InlineCode
+        true
+      case NodeKind::Link
+        true
+      case NodeKind::Badge
+        true
+      else
+        false
+    end
+  end
+
   function acceptsChild(parent: NodeKind, child: NodeKind) returns Bool
   do
     if parent == NodeKind::Select or child == NodeKind::SelectOption
       return parent == NodeKind::Select and child == NodeKind::SelectOption
+    end
+    if parent == NodeKind::Text
+      return isInlineChild(child)
+    end
+    if parent == NodeKind::Code
+      return child == NodeKind::Span
     end
     return acceptsChildren(parent)
   end
@@ -268,7 +384,49 @@ namespace spur.ui
     if name == "file"
       return Some(UiEventKind::File)
     end
+    if name == "viewport"
+      return Some(UiEventKind::Viewport)
+    end
+    if name == "back"
+      return Some(UiEventKind::Back)
+    end
+    if name == "scroll"
+      return Some(UiEventKind::Scroll)
+    end
+    if name == "hover"
+      return Some(UiEventKind::Hover)
+    end
+    if name == "focus"
+      return Some(UiEventKind::Focus)
+    end
+    if name == "pointer"
+      return Some(UiEventKind::Pointer)
+    end
     return None
+  end
+
+  function eventMaskScroll() returns Int
+    ensures result == 1
+  do
+    return 1
+  end
+
+  function eventMaskHover() returns Int
+    ensures result == 2
+  do
+    return 2
+  end
+
+  function eventMaskFocus() returns Int
+    ensures result == 4
+  do
+    return 4
+  end
+
+  function eventMaskPointer() returns Int
+    ensures result == 8
+  do
+    return 8
   end
 
   function nodeCount(tree: UiTree) returns Int

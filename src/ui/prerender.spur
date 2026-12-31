@@ -1,0 +1,420 @@
+namespace spur.ui.prerender
+  use spur::ui
+
+  use spur::ui::route
+
+  use stdlib::text
+
+  private function finishBytes(take out: Bytes) returns String effects [alloc]
+  do
+    let res = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return res
+  end
+
+  private function iStr(v: Int) returns String effects [alloc]
+  do
+    return formatInt64(v as Int64)
+  end
+
+  private function pushStr(edit out: Bytes, s: String) effects [alloc]
+  do
+    for i in 0..stringLength(s)
+      bytesPush(edit out, stringByteAt(s, i) as UInt8)
+    end
+  end
+
+  private function pushEscaped(edit out: Bytes, s: String) effects [alloc]
+  do
+    for i in 0..stringLength(s)
+      let c = stringByteAt(s, i)
+      if c == 38
+        pushStr(edit out, "&amp;")
+      else if c == 60
+        pushStr(edit out, "&lt;")
+      else if c == 62
+        pushStr(edit out, "&gt;")
+      else if c == 34
+        pushStr(edit out, "&quot;")
+      else if c == 39
+        pushStr(edit out, "&#39;")
+      else
+        bytesPush(edit out, c as UInt8)
+      end
+    end
+  end
+
+  function escapeHtml(text: String) returns String effects [alloc]
+  do
+    var out = bytesNew()
+    pushEscaped(edit out, text)
+    return finishBytes(take out)
+  end
+
+  private function pushCondAttr(edit out: Bytes, on: Bool, name: String, value: String) effects [alloc]
+  do
+    if on
+      pushStr(edit out, " " + name + "=\"")
+      pushEscaped(edit out, value)
+      pushStr(edit out, "\"")
+    end
+  end
+
+  private function pushAttr(edit out: Bytes, name: String, value: String) effects [alloc]
+  do
+    pushCondAttr(edit out, stringLength(value) > 0, name, value)
+  end
+
+  private function pushFlag(edit out: Bytes, name: String, on: Bool) effects [alloc]
+  do
+    if on
+      pushStr(edit out, " " + name)
+    end
+  end
+
+  private function spaceScale(s: Space) returns String
+  do
+    return match s
+      case Space::Unset
+        ""
+      case Space::Zero
+        "0"
+      case Space::Xs
+        "1"
+      case Space::Sm
+        "2"
+      case Space::Md
+        "3"
+      case Space::Lg
+        "4"
+      case Space::Xl
+        "5"
+    end
+  end
+
+  private function pushClass(edit out: Bytes, prefix: String, val: String) effects [alloc]
+  do
+    if stringLength(val) > 0
+      pushStr(edit out, " " + prefix + val)
+    end
+  end
+
+  function computeClassList(node: UiNodeRec) returns String effects [alloc]
+  do
+    var out = bytesNew()
+    var base = "spur-" + nodeKindName(node.kind)
+    if node.kind == NodeKind::Button
+      base = "spur-btn"
+    else if node.kind == NodeKind::Image
+      base = "spur-img"
+    else if node.kind == NodeKind::InlineCode
+      base = "spur-inline-code"
+    end
+    pushStr(edit out, base)
+    pushFlag(edit out, "spur-h" + iStr(clampRange(node.level, 1, 4)), node.kind == NodeKind::Heading)
+    let s = node.style
+    pushFlag(edit out, "spur-tone-" + toneName(s.tone), s.tone != Tone::Default)
+    pushClass(edit out, "spur-surface-", surfaceName(s.surface))
+    pushClass(edit out, "spur-pad-", spaceScale(s.pad))
+    pushClass(edit out, "spur-gap-", spaceScale(s.gap))
+    pushClass(edit out, "spur-radius-", radiusName(s.radius))
+    pushClass(edit out, "spur-align-", alignName(s.align))
+    pushClass(edit out, "spur-justify-", justifyName(s.justify))
+    pushClass(edit out, "spur-size-", textSizeName(s.size))
+    pushClass(edit out, "spur-weight-", fontWeightName(s.weight))
+    pushFlag(edit out, "spur-cols-" + iStr(clampCols(s.cols)), s.cols >= 1)
+    pushFlag(edit out, "spur-grow", s.grow)
+    pushFlag(edit out, "spur-wrap", s.wrap)
+    pushFlag(edit out, "spur-mono", s.mono)
+    pushClass(edit out, "spur-maxw-", maxWidthName(s.maxW))
+    return finishBytes(take out)
+  end
+
+  private function pushTriAttr(edit out: Bytes, name: String, tri: TriState) effects [alloc]
+  do
+    pushCondAttr(edit out, tri == TriState::Yes, name, "true")
+    pushCondAttr(edit out, tri == TriState::No, name, "false")
+  end
+
+  private function pushA11yAttrs(edit out: Bytes, node: UiNodeRec) effects [alloc]
+  do
+    if not node.hasA11y or isA11yEmpty(node.a11y)
+      return
+    end
+    let a = node.a11y
+    pushAttr(edit out, "role", ariaRoleName(a.role))
+    pushTriAttr(edit out, "aria-expanded", a.expanded)
+    pushTriAttr(edit out, "aria-selected", a.selected)
+    pushTriAttr(edit out, "aria-pressed", a.pressed)
+    pushTriAttr(edit out, "aria-checked", a.checked)
+    pushCondAttr(edit out, a.invalid, "aria-invalid", "true")
+    pushCondAttr(edit out, a.required, "aria-required", "true")
+    pushCondAttr(edit out, a.modal, "aria-modal", "true")
+    pushCondAttr(edit out, a.busy, "aria-busy", "true")
+    pushAttr(edit out, "aria-live", ariaLiveName(a.live))
+    pushAttr(edit out, "aria-haspopup", ariaPopupName(a.hasPopup))
+    pushCondAttr(edit out, isValidAriaId(a.controls), "aria-controls", a.controls)
+    pushCondAttr(edit out, isValidAriaId(a.activeDescendant), "aria-activedescendant", a.activeDescendant)
+    pushCondAttr(edit out, isValidAriaIdList(a.describedBy), "aria-describedby", a.describedBy)
+    pushCondAttr(edit out, isValidAriaIdList(a.labelledBy), "aria-labelledby", a.labelledBy)
+    pushCondAttr(edit out, a.hasTabIndex, "tabindex", iStr(clampRange(a.tabIndex, -1, 0)))
+    pushCondAttr(edit out, a.navKeys, "data-spur-nav-keys", "1")
+    pushCondAttr(edit out, a.dismissOutside, "data-spur-dismiss-outside", "1")
+    pushCondAttr(edit out, isValidAriaId(node.id), "id", node.id)
+  end
+
+  private function pushCommonAttrs(edit out: Bytes, node: UiNodeRec) effects [alloc]
+  do
+    pushCondAttr(edit out, true, "class", computeClassList(node))
+    pushAttr(edit out, "data-spur-id", node.id)
+    pushAttr(edit out, "data-spur-key", node.key)
+    var label = node.ariaLabel
+    if stringLength(label) == 0 and (node.kind == NodeKind::Input or node.kind == NodeKind::Textarea)
+      label = node.placeholder
+    else if stringLength(label) == 0 and node.kind == NodeKind::Dialog
+      label = node.text
+    end
+    pushAttr(edit out, "aria-label", label)
+    pushA11yAttrs(edit out, node)
+  end
+
+  private function isValidViewBox(vb: String) returns Bool
+  do
+    let n = stringLength(vb)
+    if n < 7 or n > 64
+      return false
+    end
+    var parts = 0
+    var st = 0
+    var dot = false
+    for i in 0..n
+      let c = stringByteAt(vb, i)
+      if c == 32 and st == 2
+        parts = parts + 1
+        st = 0
+        dot = false
+      else if c == 45 and st == 0 and parts < 2
+        st = 1
+      else if c == 46 and st == 2 and not dot
+        dot = true
+        st = 3
+      else if c >= 48 and c <= 57
+        st = 2
+      else if c != 32 or st != 0
+        return false
+      end
+    end
+    return st == 2 and parts == 3
+  end
+
+  private function pushShapePaint(edit out: Bytes, sh: SvgShape) effects [alloc]
+  do
+    let fill = formatColor(sh.fill)
+    pushFlag(edit out, "fill=\"none\"", stringLength(fill) == 0)
+    pushAttr(edit out, "fill", fill)
+    pushAttr(edit out, "stroke", formatColor(sh.stroke))
+    pushCondAttr(edit out, sh.strokeWidth > 0, "stroke-width", iStr(clampRange(sh.strokeWidth, 0, 32)))
+    let op = sh.opacity
+    if op >= 0 and op < 100
+      var opStr = "0." + iStr(op)
+      if op == 0
+        opStr = "0"
+      else if op % 10 == 0
+        opStr = "0." + iStr(op / 10)
+      else if op < 10
+        opStr = "0.0" + iStr(op)
+      end
+      pushAttr(edit out, "opacity", opStr)
+    end
+  end
+
+  private function pushSvgShape(edit out: Bytes, sh: SvgShape) effects [alloc]
+  do
+    var endTag = ""
+    if sh.kind == SvgShapeKind::Path and isValidSvgPath(sh.d)
+      pushStr(edit out, "<path d=\"" + sh.d + "\"")
+      endTag = "></path>"
+    else if sh.kind == SvgShapeKind::Circle and sh.r >= 0
+      pushStr(edit out, "<circle cx=\"" + iStr(clampRange(sh.x, -10000, 10000)) + "\" cy=\"" + iStr(clampRange(sh.y, -10000, 10000)) + "\" r=\"" + iStr(clampRange(sh.r, 0, 10000)) + "\"")
+      endTag = "></circle>"
+    else if sh.kind == SvgShapeKind::Rect and sh.w >= 0 and sh.h >= 0
+      pushStr(edit out, "<rect x=\"" + iStr(clampRange(sh.x, -10000, 10000)) + "\" y=\"" + iStr(clampRange(sh.y, -10000, 10000)) + "\" width=\"" + iStr(clampRange(sh.w, 0, 10000)) + "\" height=\"" + iStr(clampRange(sh.h, 0, 10000)) + "\"")
+      pushCondAttr(edit out, sh.rx > 0, "rx", iStr(clampRange(sh.rx, 0, 10000)))
+      endTag = "></rect>"
+    else if sh.kind == SvgShapeKind::Line
+      pushStr(edit out, "<line x1=\"" + iStr(clampRange(sh.x, -10000, 10000)) + "\" y1=\"" + iStr(clampRange(sh.y, -10000, 10000)) + "\" x2=\"" + iStr(clampRange(sh.x2, -10000, 10000)) + "\" y2=\"" + iStr(clampRange(sh.y2, -10000, 10000)) + "\"")
+      endTag = "></line>"
+    end
+    if stringLength(endTag) > 0
+      pushShapePaint(edit out, sh)
+      pushStr(edit out, endTag)
+    end
+  end
+
+  private function pushSvgElement(edit out: Bytes, node: UiNodeRec) effects [alloc]
+  do
+    let hasShapes = listLength(node.shapes) > 0
+    var vb = "0 0 24 24"
+    if isValidViewBox(node.viewBox)
+      vb = node.viewBox
+    end
+    pushStr(edit out, "<svg xmlns=\"http://www.w3.org/2000/svg\"")
+    pushCommonAttrs(edit out, node)
+    pushStr(edit out, " viewBox=\"" + vb + "\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"")
+    pushFlag(edit out, "stroke=\"currentColor\" stroke-width=\"2\"", not hasShapes)
+    pushFlag(edit out, "aria-hidden=\"true\"", stringLength(node.ariaLabel) == 0)
+    pushStr(edit out, ">")
+    if hasShapes
+      for i in 0..clampRange(listLength(node.shapes), 0, 256)
+        pushSvgShape(edit out, listGet(node.shapes, i))
+      end
+    else if isValidSvgPath(node.svgPath)
+      pushStr(edit out, "<path d=\"" + node.svgPath + "\"></path>")
+    end
+    pushStr(edit out, "</svg>")
+  end
+
+  private function tagForKind(n: UiNodeRec) returns String effects [alloc]
+  do
+    let k = n.kind
+    if k == NodeKind::Text
+      return "p"
+    else if k == NodeKind::Heading
+      return "h" + iStr(clampRange(n.level, 1, 4))
+    else if k == NodeKind::Toggle
+      return "label"
+    else if k == NodeKind::Link
+      return "a"
+    else if k == NodeKind::Code
+      return "pre"
+    else if k == NodeKind::Badge
+      return "span"
+    else if k == NodeKind::Image
+      return "img"
+    else if k == NodeKind::Divider
+      return "hr"
+    else if k == NodeKind::InlineCode
+      return "code"
+    else if k == NodeKind::Row or k == NodeKind::Col or k == NodeKind::Stack or k == NodeKind::Scroll or k == NodeKind::Grid or k == NodeKind::Box or k == NodeKind::Island or k == NodeKind::Spacer
+      return "div"
+    end
+    return nodeKindName(k)
+  end
+
+  private function pushOpenNode(edit out: Bytes, tree: UiTree, id: Int, edit stack: List<Int>) effects [alloc]
+  do
+    let n = listGet(tree.nodes, id)
+    let k = n.kind
+    if k == NodeKind::Svg
+      pushSvgElement(edit out, n)
+      return
+    end
+    let tag = tagForKind(n)
+    pushStr(edit out, "<" + tag)
+    pushFlag(edit out, "type=\"button\"", k == NodeKind::Button)
+    pushFlag(edit out, "type=\"text\"", k == NodeKind::Input)
+    pushCommonAttrs(edit out, n)
+    if k == NodeKind::Input or k == NodeKind::Textarea
+      pushCondAttr(edit out, k == NodeKind::Input and stringLength(n.value) > 0, "value", n.value)
+      pushAttr(edit out, "placeholder", n.placeholder)
+    else if k == NodeKind::Image
+      pushCondAttr(edit out, isSafeHref(n.src), "src", n.src)
+      pushCondAttr(edit out, true, "alt", n.alt)
+      pushStr(edit out, " loading=\"lazy\" decoding=\"async\"")
+    else if k == NodeKind::Island
+      pushAttr(edit out, "data-spur-island", n.island)
+      pushAttr(edit out, "data-spur-chunk", n.chunk)
+    else if k == NodeKind::SelectOption
+      pushCondAttr(edit out, true, "value", n.value)
+      if isNodeId(tree, n.parent)
+        let p = listGet(tree.nodes, n.parent)
+        pushFlag(edit out, "selected", p.kind == NodeKind::Select and stringLength(p.value) > 0 and p.value == n.value)
+      end
+    else if k == NodeKind::Link and isSafeHref(n.href)
+      pushAttr(edit out, "href", n.href)
+      let lo = toAsciiLower(n.href)
+      pushFlag(edit out, "rel=\"noopener noreferrer\"", startsWith(lo, "http://") or startsWith(lo, "https://"))
+    end
+    pushFlag(edit out, "aria-hidden=\"true\"", k == NodeKind::Spacer)
+    pushFlag(edit out, "disabled", n.disabled and (k == NodeKind::Button or k == NodeKind::Input or k == NodeKind::Textarea or k == NodeKind::Select or k == NodeKind::SelectOption))
+    pushFlag(edit out, "readonly", n.readOnly and (k == NodeKind::Input or k == NodeKind::Textarea))
+    pushFlag(edit out, "open", k == NodeKind::Dialog and n.open)
+    pushStr(edit out, ">")
+    if k == NodeKind::Input or k == NodeKind::Divider or k == NodeKind::Image
+      return
+    else if k == NodeKind::Toggle
+      pushStr(edit out, "<input type=\"checkbox\"")
+      pushFlag(edit out, "checked", n.checked)
+      pushFlag(edit out, "disabled", n.disabled)
+      pushStr(edit out, "><span>" + escapeHtml(n.text) + "</span></label>")
+      return
+    else if k == NodeKind::Code
+      pushStr(edit out, "<code>")
+      if n.childCount == 0
+        pushStr(edit out, escapeHtml(n.text) + "</code></pre>")
+        return
+      end
+    else if n.childCount == 0
+      if k == NodeKind::Textarea
+        pushEscaped(edit out, n.value)
+      else if k == NodeKind::Heading or k == NodeKind::Badge or k == NodeKind::Span or k == NodeKind::Strong or k == NodeKind::Em or k == NodeKind::InlineCode or k == NodeKind::SelectOption or k == NodeKind::Text or k == NodeKind::Button or k == NodeKind::Link
+        pushEscaped(edit out, n.text)
+      end
+      pushStr(edit out, "</" + tag + ">")
+      return
+    end
+    listPush(edit stack, -1 - id)
+    let kids = childIds(tree, id)
+    let kn = listLength(kids)
+    for j in 0..kn
+      listPush(edit stack, listGet(kids, kn - 1 - j))
+    end
+    let _ = listDrop(take kids)
+  end
+
+  function renderNodeHtml(tree: UiTree, nodeId: Int) returns String effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return ""
+    end
+    var out = bytesNew()
+    var stack: List<Int> = listNew()
+    listPush(edit stack, nodeId)
+    var budget = listLength(tree.nodes) * 4 + 16
+    while listLength(stack) > 0 and budget > 0
+      budget = budget - 1
+      let top = listGet(stack, listLength(stack) - 1)
+      let _ = listPop(edit stack)
+      if top >= 0
+        pushOpenNode(edit out, tree, top, edit stack)
+      else
+        let n = listGet(tree.nodes, -1 - top)
+        if n.kind == NodeKind::Code
+          pushStr(edit out, "</code></pre>")
+        else
+          pushStr(edit out, "</" + tagForKind(n) + ">")
+        end
+      end
+    end
+    let _ = listDrop(take stack)
+    return finishBytes(take out)
+  end
+
+  function prerenderFrameHtml(frame: UiFrame) returns String effects [alloc]
+  do
+    return "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">" + renderNodeHtml(frame.tree, frame.root) + "</div>"
+  end
+
+  function prerenderDocumentHtml(frame: UiFrame, baseHref: String, description: String) returns String effects [alloc]
+  do
+    var base = "/"
+    if isSafeHref(baseHref)
+      base = baseHref
+    end
+    var desc = ""
+    if stringLength(description) > 0
+      desc = "<meta name=\"description\" content=\"" + escapeHtml(description) + "\">\n"
+    end
+    return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + escapeHtml(base) + "\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" + desc + "<title>" + escapeHtml(frame.title) + "</title>\n<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n</head>\n<body>\n" + prerenderFrameHtml(frame) + "\n</body>\n</html>\n"
+  end
+end

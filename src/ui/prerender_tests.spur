@@ -1,0 +1,318 @@
+namespace spur.ui.prerender_tests
+  use spur::ui
+
+  use spur::ui::prerender
+
+  use spur::ui::rich
+
+  use stdlib::text
+
+  test "escapeHtml escapes all five HTML metacharacters and neutralizes XSS payloads" effects [alloc]
+  do
+    assertEq(escapeHtml("plain text 123"), "plain text 123")
+    assertEq(escapeHtml("a & b < c > d \"e\" 'f'"), "a &amp; b &lt; c &gt; d &quot;e&quot; &#39;f&#39;")
+    let xss = escapeHtml("<script>alert(\"xss\")</script><img src=x onerror='1'>")
+    assert(not contains(xss, "<script>"))
+    assert(not contains(xss, "<img"))
+    assert(contains(xss, "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"))
+    assert(contains(xss, "onerror=&#39;1&#39;"))
+  end
+
+  test "computeClassList matches dom_style.mjs tokens across styles and headings" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let b = button(edit t, "go", "Go", buttonPrimaryStyle())
+    assertEq(computeClassList(listGet(t.nodes, b)), "spur-btn spur-tone-accent spur-surface-elevated spur-pad-2 spur-radius-md spur-weight-semibold")
+
+    let c = code(edit t, "x", codeBlockStyle())
+    assertEq(computeClassList(listGet(t.nodes, c)), "spur-code spur-surface-code spur-pad-3 spur-radius-md spur-size-sm spur-mono")
+
+    var st = defaultStyle()
+    st.tone = Tone::Teal
+    st.surface = Surface::Glass
+    st.pad = Space::Zero
+    st.gap = Space::Xl
+    st.radius = Radius::Full
+    st.align = Align::Center
+    st.justify = Justify::Between
+    st.size = TextSize::Xl3
+    st.weight = FontWeight::Bold
+    st.cols = 15
+    st.grow = true
+    st.wrap = true
+    st.mono = true
+    st.maxW = MaxWidth::Lg
+    let g = grid(edit t, 15, st)
+    assertEq(computeClassList(listGet(t.nodes, g)), "spur-grid spur-tone-teal spur-surface-glass spur-pad-0 spur-gap-5 spur-radius-full spur-align-center spur-justify-between spur-size-3xl spur-weight-bold spur-cols-12 spur-grow spur-wrap spur-mono spur-maxw-lg")
+
+    let h = heading(edit t, 9, "Big", defaultStyle())
+    assertEq(computeClassList(listGet(t.nodes, h)), "spur-heading spur-h4")
+    let img = image(edit t, "/a.png", "A", defaultStyle())
+    assertEq(computeClassList(listGet(t.nodes, img)), "spur-img")
+    let ic = inlineCode(edit t, "fn", defaultStyle())
+    assertEq(computeClassList(listGet(t.nodes, ic)), "spur-inline-code")
+    uiTreeDrop(take t)
+  end
+
+  test "renderNodeHtml renders all 27 NodeKinds semantically" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+
+    let r = row(edit t, defaultStyle())
+    let st = stack(edit t, defaultStyle())
+    let sc = scroll(edit t, defaultStyle())
+    let gr = grid(edit t, 3, defaultStyle())
+    let bx = box(edit t, cardStyle())
+    let sp = spacer(edit t)
+    let isl = island(edit t, "chart", "charts_v1", defaultStyle())
+    let _ = setId(edit t, isl, "isl-1")
+
+    let p = text(edit t, "Hello <world>", defaultStyle())
+    let h1 = heading(edit t, 1, "Title", defaultStyle())
+    let h4 = heading(edit t, 9, "Clamped", defaultStyle())
+    let btn = button(edit t, "save", "Save & Go", defaultStyle())
+    let _ = setDisabled(edit t, btn, true)
+    let _ = setKey(edit t, btn, "k-save")
+    let inp = input(edit t, "q", "v\"1", "Search <items>", defaultStyle())
+    let _ = setDisabled(edit t, inp, true)
+    let ta = textarea(edit t, "bio", "Line <1>", "Your bio", defaultStyle())
+    let tog = toggle(edit t, "dark", "Dark <mode>", true, defaultStyle())
+    let lnk = link(edit t, "https://example.com/docs?a=1&b=2", "Docs", defaultStyle())
+    let cd = code(edit t, "let x = a < b", codeBlockStyle())
+    let bdg = badge(edit t, "v1", pillStyle())
+    let img = image(edit t, "/img/hero.png", "Hero \"alt\"", defaultStyle())
+
+    let sel = select(edit t, "plan", "pro", defaultStyle())
+    let opt1 = selectOption(edit t, "free", "Free")
+    let opt2 = selectOption(edit t, "pro", "Pro")
+    let _ = addChild(edit t, sel, opt1)
+    let _ = addChild(edit t, sel, opt2)
+
+    let dlg = dialog(edit t, "confirm", "Confirm <delete>", true, defaultStyle())
+    let dlgBody = text(edit t, "Are you sure?", defaultStyle())
+    let _ = addChild(edit t, dlg, dlgBody)
+
+    let div = divider(edit t, defaultStyle())
+    let icn = svg(edit t, "0 0 24 24", "M5 12h14", defaultStyle())
+
+    let inlineP = text(edit t, "", defaultStyle())
+    let s1 = span(edit t, "a", defaultStyle())
+    let s2 = strong(edit t, "b", defaultStyle())
+    let s3 = em(edit t, "c", defaultStyle())
+    let s4 = inlineCode(edit t, "d", defaultStyle())
+    let _ = addChild(edit t, inlineP, s1)
+    let _ = addChild(edit t, inlineP, s2)
+    let _ = addChild(edit t, inlineP, s3)
+    let _ = addChild(edit t, inlineP, s4)
+
+    let _ = addChild(edit t, root, r)
+    let _ = addChild(edit t, root, st)
+    let _ = addChild(edit t, root, sc)
+    let _ = addChild(edit t, root, gr)
+    let _ = addChild(edit t, root, bx)
+    let _ = addChild(edit t, root, sp)
+    let _ = addChild(edit t, root, isl)
+    let _ = addChild(edit t, root, p)
+    let _ = addChild(edit t, root, h1)
+    let _ = addChild(edit t, root, h4)
+    let _ = addChild(edit t, root, btn)
+    let _ = addChild(edit t, root, inp)
+    let _ = addChild(edit t, root, ta)
+    let _ = addChild(edit t, root, tog)
+    let _ = addChild(edit t, root, lnk)
+    let _ = addChild(edit t, root, cd)
+    let _ = addChild(edit t, root, bdg)
+    let _ = addChild(edit t, root, img)
+    let _ = addChild(edit t, root, sel)
+    let _ = addChild(edit t, root, dlg)
+    let _ = addChild(edit t, root, div)
+    let _ = addChild(edit t, root, icn)
+    let _ = addChild(edit t, root, inlineP)
+
+    let html = renderNodeHtml(t, root)
+    assert(startsWith(html, "<div class=\"spur-col\">"))
+    assert(endsWith(html, "</div>"))
+    assert(contains(html, "<div class=\"spur-row\"></div>"))
+    assert(contains(html, "<div class=\"spur-stack\"></div>"))
+    assert(contains(html, "<div class=\"spur-scroll\"></div>"))
+    assert(contains(html, "<div class=\"spur-grid spur-cols-3\"></div>"))
+    assert(contains(html, "<div class=\"spur-box spur-surface-card spur-pad-4 spur-gap-3 spur-radius-lg\"></div>"))
+    assert(contains(html, "<div class=\"spur-spacer spur-grow\" aria-hidden=\"true\"></div>"))
+    assert(contains(html, "data-spur-island=\"chart\" data-spur-chunk=\"charts_v1\""))
+    assert(contains(html, "<p class=\"spur-text\">Hello &lt;world&gt;</p>"))
+    assert(contains(html, "<h1 class=\"spur-heading spur-h1\">Title</h1>"))
+    assert(contains(html, "<h4 class=\"spur-heading spur-h4\">Clamped</h4>"))
+    assert(contains(html, "<button type=\"button\" class=\"spur-btn\" data-spur-id=\"save\" data-spur-key=\"k-save\" disabled>Save &amp; Go</button>"))
+    assert(contains(html, "<input type=\"text\" class=\"spur-input\" data-spur-id=\"q\" aria-label=\"Search &lt;items&gt;\" value=\"v&quot;1\" placeholder=\"Search &lt;items&gt;\" disabled>"))
+    assert(contains(html, "<textarea class=\"spur-textarea\" data-spur-id=\"bio\" aria-label=\"Your bio\" placeholder=\"Your bio\">Line &lt;1&gt;</textarea>"))
+    assert(contains(html, "<label class=\"spur-toggle\" data-spur-id=\"dark\"><input type=\"checkbox\" checked><span>Dark &lt;mode&gt;</span></label>"))
+    assert(contains(html, "<a class=\"spur-link\" href=\"https://example.com/docs?a=1&amp;b=2\" rel=\"noopener noreferrer\">Docs</a>"))
+    assert(contains(html, "<pre class=\"spur-code spur-surface-code spur-pad-3 spur-radius-md spur-size-sm spur-mono\"><code>let x = a &lt; b</code></pre>"))
+    assert(contains(html, "<span class=\"spur-badge spur-surface-pill spur-pad-1 spur-radius-full spur-size-sm spur-weight-medium\">v1</span>"))
+    assert(contains(html, "<img class=\"spur-img\" src=\"/img/hero.png\" alt=\"Hero &quot;alt&quot;\" loading=\"lazy\" decoding=\"async\">"))
+    assert(contains(html, "<select class=\"spur-select\" data-spur-id=\"plan\"><option class=\"spur-option\" value=\"free\">Free</option><option class=\"spur-option\" value=\"pro\" selected>Pro</option></select>"))
+    assert(contains(html, "<dialog class=\"spur-dialog\" data-spur-id=\"confirm\" aria-label=\"Confirm &lt;delete&gt;\" open><p class=\"spur-text\">Are you sure?</p></dialog>"))
+    assert(contains(html, "<hr class=\"spur-divider\">"))
+    assert(contains(html, "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"spur-svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M5 12h14\"></path></svg>"))
+    assert(contains(html, "<p class=\"spur-text\"><span class=\"spur-span\">a</span><strong class=\"spur-strong\">b</strong><em class=\"spur-em\">c</em><code class=\"spur-inline-code\">d</code></p>"))
+    uiTreeDrop(take t)
+  end
+
+  test "renderNodeHtml blocks javascript:, data:, and protocol-relative URLs on Link and Image" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let l1 = link(edit t, "javascript:alert(1)", "Evil", defaultStyle())
+    let l2 = link(edit t, "DATA:text/html,<script>", "Data", defaultStyle())
+    let l3 = link(edit t, "//evil.example/x", "Proto", defaultStyle())
+    let l4 = link(edit t, "/safe/path", "Safe", defaultStyle())
+    let badImg = image(edit t, "javascript:alert(1)", "BadImg", defaultStyle())
+    let _ = addChild(edit t, root, l1)
+    let _ = addChild(edit t, root, l2)
+    let _ = addChild(edit t, root, l3)
+    let _ = addChild(edit t, root, l4)
+    let _ = addChild(edit t, root, badImg)
+    let html = renderNodeHtml(t, root)
+    assert(not contains(html, "javascript:"))
+    assert(not contains(html, "DATA:"))
+    assert(not contains(html, "//evil.example"))
+    assert(contains(html, "<a class=\"spur-link\">Evil</a>"))
+    assert(contains(html, "<a class=\"spur-link\" href=\"/safe/path\">Safe</a>"))
+    assert(contains(html, "<img class=\"spur-img\" alt=\"BadImg\" loading=\"lazy\" decoding=\"async\">"))
+    uiTreeDrop(take t)
+  end
+
+  test "renderNodeHtml renders richParagraph and highlightCode cleanly" effects [alloc]
+  do
+    var t = uiTreeNew()
+    var runs: List<InlineRun> = listNew()
+    listPush(edit runs, InlineRun::Plain(text: "Run "))
+    listPush(edit runs, InlineRun::Bold(text: "Spur"))
+    listPush(edit runs, InlineRun::Plain(text: " "))
+    listPush(edit runs, InlineRun::Italic(text: "SSR"))
+    listPush(edit runs, InlineRun::Plain(text: " "))
+    listPush(edit runs, InlineRun::Code(text: "<html/>"))
+    listPush(edit runs, InlineRun::Link(text: "docs", href: "/docs"))
+    let p = richParagraph(edit t, runs, defaultStyle())
+    let pHtml = renderNodeHtml(t, p)
+    assert(contains(pHtml, "<strong class=\"spur-strong\">Spur</strong>"))
+    assert(contains(pHtml, "<em class=\"spur-em\">SSR</em>"))
+    assert(contains(pHtml, "<code class=\"spur-inline-code\">&lt;html/&gt;</code>"))
+    assert(contains(pHtml, "<a class=\"spur-link\" href=\"/docs\">docs</a>"))
+
+    let c = highlightCode(edit t, "spur", "let x = 42 -- <tag>")
+    let cHtml = renderNodeHtml(t, c)
+    assert(startsWith(cHtml, "<pre class=\"spur-code"))
+    assert(contains(cHtml, "<code><span class=\"spur-span spur-tone-accent\">let</span>"))
+    assert(contains(cHtml, "<span class=\"spur-span spur-tone-ochre\">42</span>"))
+    assert(contains(cHtml, "<span class=\"spur-span spur-tone-muted\">-- &lt;tag&gt;</span></code></pre>"))
+    let _ = listDrop(take runs)
+    uiTreeDrop(take t)
+  end
+
+  test "renderNodeHtml renders multi-color Svg shapes and drops hostile paths or viewBoxes" effects [alloc]
+  do
+    var t = uiTreeNew()
+    var shapes: List<SvgShape> = listNew()
+    listPush(edit shapes, svgShapeOpacity(svgPathShape("M4 12 L20 12", colorHex("#3b82f6"), colorHex("#1d4ed8"), 2), 80))
+    listPush(edit shapes, svgCircleShape(12, 12, 6, colorRgba(255, 128, 0, 50), UiColor::Unset, 0))
+    listPush(edit shapes, svgRectShape(2, 2, 20, 16, 4, colorToken("accent"), colorHex("#ffffff"), 1))
+    listPush(edit shapes, svgLineShape(0, 0, 24, 24, colorHex("#22c55e"), 2))
+    -- Hostile shape should be dropped
+    listPush(edit shapes, svgPathShape("M0 0\"><script>alert(1)</script>", colorHex("#fff"), UiColor::Unset, 0))
+    listPush(edit shapes, svgCircleShape(1, 1, -5, colorHex("#fff"), UiColor::Unset, 0))
+
+    let s = svgMulti(edit t, "0 0 24 24", shapes, defaultStyle())
+    let _ = setAriaLabel(edit t, s, "Chart")
+    let html = renderNodeHtml(t, s)
+    assert(contains(html, "aria-label=\"Chart\""))
+    assert(not contains(html, "aria-hidden=\"true\""))
+    assert(not contains(html, "<script>"))
+    assert(contains(html, "<path d=\"M4 12 L20 12\" fill=\"#3b82f6\" stroke=\"#1d4ed8\" stroke-width=\"2\" opacity=\"0.8\"></path>"))
+    assert(contains(html, "<circle cx=\"12\" cy=\"12\" r=\"6\" fill=\"rgba(255,128,0,0.5)\"></circle>"))
+    assert(contains(html, "<rect x=\"2\" y=\"2\" width=\"20\" height=\"16\" rx=\"4\" fill=\"var(--spur-accent)\" stroke=\"#ffffff\" stroke-width=\"1\"></rect>"))
+    assert(contains(html, "<line x1=\"0\" y1=\"0\" x2=\"24\" y2=\"24\" fill=\"none\" stroke=\"#22c55e\" stroke-width=\"2\"></line>"))
+
+    -- Hostile viewBox falls back to 0 0 24 24
+    let badVb = svg(edit t, "0 0\" onload=\"alert(1)", "M1 1", defaultStyle())
+    let badHtml = renderNodeHtml(t, badVb)
+    assert(contains(badHtml, "viewBox=\"0 0 24 24\""))
+    assert(not contains(badHtml, "onload"))
+    uiTreeDrop(take t)
+  end
+
+  test "renderNodeHtml emits validated UiA11y attributes and DOM id" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let btn = button(edit t, "combo-1", "Select", defaultStyle())
+    var a = a11yRole(a11yEmpty(), AriaRole::Combobox)
+    a = a11yExpanded(a, true)
+    a = a11ySelected(a, false)
+    a = a11yPressed(a, true)
+    a = a11yChecked(a, false)
+    a = a11yInvalid(a, true)
+    a = a11yRequired(a, true)
+    a = a11yModal(a, true)
+    a = a11yLive(a, AriaLive::Polite)
+    a = a11yHasPopup(a, AriaPopup::Listbox)
+    a = a11yControls(a, "menu-1")
+    a = a11yDescribedBy(a, "help-1 err-1")
+    a = a11yLabelledBy(a, "lbl-1")
+    a = a11yActiveDescendant(a, "opt-2")
+    a = a11yTabIndex(a, -5)
+    a = a11yNavKeys(a, true)
+    a = a11yDismissOutside(a, true)
+    let _ = setA11y(edit t, btn, a)
+
+    let html = renderNodeHtml(t, btn)
+    assert(contains(html, "role=\"combobox\""))
+    assert(contains(html, "aria-expanded=\"true\""))
+    assert(contains(html, "aria-selected=\"false\""))
+    assert(contains(html, "aria-pressed=\"true\""))
+    assert(contains(html, "aria-checked=\"false\""))
+    assert(contains(html, "aria-invalid=\"true\""))
+    assert(contains(html, "aria-required=\"true\""))
+    assert(contains(html, "aria-modal=\"true\""))
+    assert(contains(html, "aria-live=\"polite\""))
+    assert(contains(html, "aria-haspopup=\"listbox\""))
+    assert(contains(html, "aria-controls=\"menu-1\""))
+    assert(contains(html, "aria-describedby=\"help-1 err-1\""))
+    assert(contains(html, "aria-labelledby=\"lbl-1\""))
+    assert(contains(html, "aria-activedescendant=\"opt-2\""))
+    assert(contains(html, "tabindex=\"-1\""))
+    assert(contains(html, "data-spur-nav-keys=\"1\""))
+    assert(contains(html, "data-spur-dismiss-outside=\"1\""))
+    assert(contains(html, "id=\"combo-1\""))
+    uiTreeDrop(take t)
+  end
+
+  test "prerenderFrameHtml and prerenderDocumentHtml emit full SEO-ready HTML5 output" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, pageContainerStyle())
+    let h = heading(edit t, 1, "Welcome to Spur", defaultStyle())
+    let _ = addChild(edit t, root, h)
+    let frame = frameNew("Spur <SSR> & Docs", t, root)
+
+    let frag = prerenderFrameHtml(frame)
+    assert(startsWith(frag, "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">"))
+    assert(contains(frag, "<h1 class=\"spur-heading spur-h1\">Welcome to Spur</h1>"))
+    assert(endsWith(frag, "</div>"))
+
+    let doc = prerenderDocumentHtml(frame, "/docs/", "Fast \"pure-Spur\" SSR & hydration")
+    assert(startsWith(doc, "<!doctype html>\n<html lang=\"en\">\n<head>\n"))
+    assert(contains(doc, "<base href=\"/docs/\">"))
+    assert(contains(doc, "<meta name=\"description\" content=\"Fast &quot;pure-Spur&quot; SSR &amp; hydration\">"))
+    assert(contains(doc, "<title>Spur &lt;SSR&gt; &amp; Docs</title>"))
+    assert(contains(doc, "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">"))
+    assert(contains(doc, frag))
+    assert(endsWith(doc, "</body>\n</html>\n"))
+
+    -- Unsafe baseHref falls back to "/"
+    let safeDoc = prerenderDocumentHtml(frame, "javascript:alert(1)", "")
+    assert(contains(safeDoc, "<base href=\"/\">"))
+    assert(not contains(safeDoc, "javascript:"))
+    assert(not contains(safeDoc, "meta name=\"description\""))
+  end
+end

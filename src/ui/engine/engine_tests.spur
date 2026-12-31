@@ -1,0 +1,397 @@
+namespace spur.ui.engine_tests
+  use spur::ui
+
+  use spur::ui::viewport
+
+  use spur::ui::theme
+
+  use spur::ui::engine
+
+  private function mustBox(layout: LayoutTree, nodeId: Int) returns LayoutBox
+  do
+    return match layoutBoxFor(layout, nodeId)
+      case Some(b)
+        b
+      case None
+        assert(false)
+        LayoutBox(
+          nodeId: -1,
+          rect: LayoutRect(x: 0, y: 0, width: 0, height: 0),
+          clip: LayoutRect(x: 0, y: 0, width: 0, height: 0),
+          zIndex: 0,
+          visible: false,
+          resolvedPatch: sxEmpty(),
+        )
+    end
+  end
+
+  test "evaluateMediaQuery covers all 13 MediaQuery variants" effects none
+  do
+    var phone = viewportNew(390, 844, PointerKind::Touch)
+    phone.prefersDark = true
+    phone.reducedMotion = true
+    phone.highContrast = true
+
+    var desktop = viewportNew(1440, 900, PointerKind::Mouse)
+    desktop.prefersDark = false
+    desktop.reducedMotion = false
+    desktop.highContrast = false
+
+    assertEq(evaluateMediaQuery(MediaQuery::MinWidth(px: 768), phone, 320), false)
+    assertEq(evaluateMediaQuery(MediaQuery::MinWidth(px: 768), desktop, 1200), true)
+
+    assertEq(evaluateMediaQuery(MediaQuery::MaxWidth(px: 640), phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::MaxWidth(px: 640), desktop, 1200), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::WidthBetween(minPx: 320, maxPx: 500), phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::WidthBetween(minPx: 320, maxPx: 500), desktop, 1200), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::ContainerMin(px: 400), phone, 320), false)
+    assertEq(evaluateMediaQuery(MediaQuery::ContainerMin(px: 400), phone, 420), true)
+
+    assertEq(evaluateMediaQuery(MediaQuery::ContainerMax(px: 400), desktop, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::ContainerMax(px: 400), desktop, 600), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::Touch, phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::Touch, desktop, 1200), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::Mouse, phone, 320), false)
+    assertEq(evaluateMediaQuery(MediaQuery::Mouse, desktop, 1200), true)
+
+    assertEq(evaluateMediaQuery(MediaQuery::Portrait, phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::Portrait, desktop, 1200), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::Landscape, phone, 320), false)
+    assertEq(evaluateMediaQuery(MediaQuery::Landscape, desktop, 1200), true)
+
+    assertEq(evaluateMediaQuery(MediaQuery::PrefersDark, phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::PrefersDark, desktop, 1200), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::PrefersLight, phone, 320), false)
+    assertEq(evaluateMediaQuery(MediaQuery::PrefersLight, desktop, 1200), true)
+
+    assertEq(evaluateMediaQuery(MediaQuery::ReducedMotion, phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::ReducedMotion, desktop, 1200), false)
+
+    assertEq(evaluateMediaQuery(MediaQuery::HighContrast, phone, 320), true)
+    assertEq(evaluateMediaQuery(MediaQuery::HighContrast, desktop, 1200), false)
+  end
+
+  test "resolveNodePatch cascades breakpoints and matching rules" effects [alloc]
+  do
+    var rs = rsOf(sxCols(sxGapPx(sxEmpty(), 8), 1))
+    rs = rsSm(rs, sxCols(sxEmpty(), 2))
+    rs = rsMd(rs, sxGapPx(sxEmpty(), 12))
+    rs = rsLg(rs, sxCols(sxEmpty(), 3))
+    rs = rsXl(rs, sxCols(sxEmpty(), 4))
+    rs = rsContainerMin(rs, 500, sxRadiusPx(sxEmpty(), 16))
+    rs = rsPrefersDark(rs, sxOpacity(sxEmpty(), 95))
+
+    let phone = viewportNew(390, 844, PointerKind::Touch)
+    let pPhone = resolveNodePatch(rs, phone, 360)
+    assertEq(pPhone.cols, 1)
+    assertEq(pPhone.gapPx, 8)
+    assertEq(pPhone.radiusPx, -1)
+    assertEq(pPhone.opacity, 95)
+
+    var desktop = viewportNew(1440, 900, PointerKind::Mouse)
+    desktop.prefersDark = false
+    let pDesk = resolveNodePatch(rs, desktop, 600)
+    assertEq(pDesk.cols, 4)
+    assertEq(pDesk.gapPx, 12)
+    assertEq(pDesk.radiusPx, 16)
+    assertEq(pDesk.opacity, -1)
+  end
+
+  test "spacePx and resolveLengthPx resolve all length units" effects none
+  do
+    assertEq(spacePx(Space::Zero), 0)
+    assertEq(spacePx(Space::Xs), 4)
+    assertEq(spacePx(Space::Sm), 8)
+    assertEq(spacePx(Space::Md), 12)
+    assertEq(spacePx(Space::Lg), 16)
+    assertEq(spacePx(Space::Xl), 24)
+
+    assertEq(resolveLengthPx(packLength(lenPx(120)), 500, 1000, 800, 99), 120)
+    assertEq(resolveLengthPx(packLength(lenRem(2)), 500, 1000, 800, 99), 32)
+    assertEq(resolveLengthPx(packLength(lenRemDec(1, 5)), 500, 1000, 800, 99), 24)
+    assertEq(resolveLengthPx(packLength(lenPct(50)), 500, 1000, 800, 99), 250)
+    assertEq(resolveLengthPx(packLength(lenVw(25)), 500, 1000, 800, 99), 250)
+    assertEq(resolveLengthPx(packLength(lenVh(50)), 500, 1000, 800, 99), 400)
+    assertEq(resolveLengthPx(packLength(lenDvh(100)), 500, 1000, 800, 99), 800)
+    assertEq(resolveLengthPx(packLength(lenAuto()), 500, 1000, 800, 99), 99)
+    assertEq(resolveLengthPx(0, 500, 1000, 800, 99), 99)
+  end
+
+  test "computeLayout handles responsive 1-col vs 3-col grid, row grow, and hidden-on-mobile" effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = col(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, root, sxGapPx(sxPadXY(sxEmpty(), lenPx(20), lenPx(20)), 16))
+
+    let g = grid(edit tree, 1, defaultStyle())
+    var gRs = rsOf(sxGapPx(sxCols(sxDisplay(sxEmpty(), UiDisplay::Grid), 1), 12))
+    gRs = rsLg(gRs, sxCols(sxEmpty(), 3))
+    let _ = setCustomStyle(edit tree, g, gRs)
+    let _ = addChild(edit tree, root, g)
+
+    let c1 = box(edit tree, cardStyle())
+    let c2 = box(edit tree, cardStyle())
+    let c3 = box(edit tree, cardStyle())
+    let c4 = box(edit tree, cardStyle())
+    let _ = setPatch(edit tree, c1, sxHeight(sxEmpty(), lenPx(80)))
+    let _ = setPatch(edit tree, c2, sxHeight(sxEmpty(), lenPx(80)))
+    let _ = setPatch(edit tree, c3, sxHeight(sxEmpty(), lenPx(80)))
+    let _ = setPatch(edit tree, c4, sxHeight(sxEmpty(), lenPx(80)))
+    let _ = addChild(edit tree, g, c1)
+    let _ = addChild(edit tree, g, c2)
+    let _ = addChild(edit tree, g, c3)
+    let _ = addChild(edit tree, g, c4)
+
+    let toolbar = row(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, toolbar, sxGapPx(sxEmpty(), 10))
+    let _ = addChild(edit tree, root, toolbar)
+
+    let leftFixed = button(edit tree, "back", "Back", buttonGhostStyle())
+    let _ = setPatch(edit tree, leftFixed, sxWidth(sxEmpty(), lenPx(80)))
+    var growStyle = defaultStyle()
+    growStyle.grow = true
+    let midGrow = box(edit tree, growStyle)
+    let _ = setPatch(edit tree, midGrow, sxHeight(sxEmpty(), lenPx(40)))
+    let rightFixed = button(edit tree, "save", "Save", buttonPrimaryStyle())
+    let _ = setPatch(edit tree, rightFixed, sxWidth(sxEmpty(), lenPx(100)))
+    let _ = addChild(edit tree, toolbar, leftFixed)
+    let _ = addChild(edit tree, toolbar, midGrow)
+    let _ = addChild(edit tree, toolbar, rightFixed)
+
+    let desktopOnly = text(edit tree, "Desktop sidebar notice", defaultStyle())
+    let hiddenRs = rsMd(rsOf(sxDisplay(sxEmpty(), UiDisplay::Hidden)), sxDisplay(sxEmpty(), UiDisplay::Block))
+    let _ = setCustomStyle(edit tree, desktopOnly, hiddenRs)
+    let _ = addChild(edit tree, root, desktopOnly)
+
+    let phone = viewportNew(390, 844, PointerKind::Touch)
+    let phoneLayout = computeLayout(tree, root, phone)
+    let pc1 = mustBox(phoneLayout, c1)
+    let pc2 = mustBox(phoneLayout, c2)
+    let pc3 = mustBox(phoneLayout, c3)
+    assertEq(pc1.rect.width, 350)
+    assertEq(pc2.rect.x, pc1.rect.x)
+    assert(pc2.rect.y > pc1.rect.y)
+    assert(pc3.rect.y > pc2.rect.y)
+
+    let pMid = mustBox(phoneLayout, midGrow)
+    let pRight = mustBox(phoneLayout, rightFixed)
+    assertEq(pMid.rect.width, 350 - 80 - 100 - 20)
+    assertEq(pRight.rect.x, pMid.rect.x + pMid.rect.width + 10)
+
+    let pHidden = mustBox(phoneLayout, desktopOnly)
+    assertEq(pHidden.visible, false)
+    assertEq(pHidden.rect.width, 0)
+
+    let desktop = viewportNew(1440, 900, PointerKind::Mouse)
+    let deskLayout = computeLayout(tree, root, desktop)
+    let dc1 = mustBox(deskLayout, c1)
+    let dc2 = mustBox(deskLayout, c2)
+    let dc3 = mustBox(deskLayout, c3)
+    let dc4 = mustBox(deskLayout, c4)
+    assertEq(dc1.rect.y, dc2.rect.y)
+    assertEq(dc2.rect.y, dc3.rect.y)
+    assert(dc2.rect.x > dc1.rect.x)
+    assert(dc3.rect.x > dc2.rect.x)
+    assertEq(dc4.rect.x, dc1.rect.x)
+    assertEq(dc4.rect.y, dc1.rect.y + 80 + 12)
+
+    let dMid = mustBox(deskLayout, midGrow)
+    assertEq(dMid.rect.width, 1400 - 80 - 100 - 20)
+
+    let dShown = mustBox(deskLayout, desktopOnly)
+    assertEq(dShown.visible, true)
+    assert(dShown.rect.width > 0)
+    assert(dShown.rect.height > 0)
+  end
+
+  test "hitTest and hitTestInteractive respect z-index layering, button child walk-up, and scroll clipping" effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = stack(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, root, sxSize(sxEmpty(), lenPx(400), lenPx(400)))
+
+    let scroller = scroll(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, scroller, sxSize(sxEmpty(), lenPx(300), lenPx(100)))
+    let _ = addChild(edit tree, root, scroller)
+
+    let topBtn = button(edit tree, "top-btn", "", buttonPrimaryStyle())
+    let _ = setPatch(edit tree, topBtn, sxSize(sxEmpty(), lenPx(200), lenPx(60)))
+    let topLabel = text(edit tree, "Click Me", defaultStyle())
+    let _ = addChild(edit tree, topBtn, topLabel)
+    let _ = addChild(edit tree, scroller, topBtn)
+
+    let clippedBtn = button(edit tree, "clipped-btn", "Hidden Below Scroll", buttonPrimaryStyle())
+    let _ = setPatch(edit tree, clippedBtn, sxSize(sxEmpty(), lenPx(200), lenPx(80)))
+    let _ = addChild(edit tree, scroller, clippedBtn)
+
+    let disabledBtn = button(edit tree, "disabled-btn", "Nope", buttonGhostStyle())
+    let _ = setDisabled(edit tree, disabledBtn, true)
+    let _ = setPatch(edit tree, disabledBtn, sxPosition(sxSize(sxEmpty(), lenPx(80), lenPx(40)), UiPosition::Absolute, lenPx(250), UiLength::Unset, UiLength::Unset, lenPx(10)))
+    let _ = addChild(edit tree, root, disabledBtn)
+
+    let modal = box(edit tree, cardStyle())
+    let modalPatch = sxZ(sxPosition(sxSize(sxEmpty(), lenPx(120), lenPx(50)), UiPosition::Absolute, lenPx(10), UiLength::Unset, UiLength::Unset, lenPx(10)), 80)
+    let _ = setPatch(edit tree, modal, modalPatch)
+    let modalBtn = button(edit tree, "modal-ok", "OK", buttonPrimaryStyle())
+    let _ = setPatch(edit tree, modalBtn, sxSize(sxEmpty(), lenPx(80), lenPx(36)))
+    let _ = addChild(edit tree, modal, modalBtn)
+    let _ = addChild(edit tree, root, modal)
+
+    let vp = viewportNew(800, 600, PointerKind::Mouse)
+    let layout = computeLayout(tree, root, vp)
+
+    assertEq(hitTest(tree, layout, 40, 35), Some(modalBtn))
+    assertEq(hitTestInteractive(tree, layout, 40, 35), Some(modalBtn))
+
+    assertEq(hitTest(tree, layout, 150, 15), Some(topLabel))
+    assertEq(hitTestInteractive(tree, layout, 150, 15), Some(topBtn))
+
+    assertEq(hitTestInteractive(tree, layout, 50, 80), Some(clippedBtn))
+    assertEq(hitTestInteractive(tree, layout, 50, 120), None)
+
+    assertEq(hitTest(tree, layout, 30, 270), Some(disabledBtn))
+    assertEq(hitTestInteractive(tree, layout, 30, 270), None)
+  end
+
+  test "buildDrawList emits gradients, fills, strokes, text, svg paths, and balanced clips" effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = col(edit tree, defaultStyle())
+
+    let hero = box(edit tree, defaultStyle())
+    var heroP = sxGradient(sxRadiusPx(sxHeight(sxEmpty(), lenPx(120)), 16), 135, colorHex("#3b82f6"), colorToken("accent"))
+    heroP = sxBorder(heroP, 2, UiBorderStyle::Solid, colorToken("border-strong"))
+    let _ = setPatch(edit tree, hero, heroP)
+    let _ = addChild(edit tree, root, hero)
+
+    let scroller = scroll(edit tree, cardStyle())
+    let _ = setPatch(edit tree, scroller, sxHeight(sxEmpty(), lenPx(100)))
+    let _ = addChild(edit tree, root, scroller)
+
+    let title = heading(edit tree, 1, "Spur Engine", defaultStyle())
+    let _ = addChild(edit tree, scroller, title)
+
+    let icon = svg(edit tree, "0 0 24 24", "M4 12h16", defaultStyle())
+    let _ = addChild(edit tree, scroller, icon)
+
+    let inp = input(edit tree, "search", "", "Search...", defaultStyle())
+    let _ = addChild(edit tree, scroller, inp)
+
+    let vp = viewportNew(640, 480, PointerKind::Mouse)
+    let layout = computeLayout(tree, root, vp)
+    let dark = themeNeutralDark()
+    let ops = buildDrawList(tree, layout, dark)
+
+    var gradCount = 0
+    var fillCount = 0
+    var strokeCount = 0
+    var textCount = 0
+    var svgCount = 0
+    var pushClips = 0
+    var popClips = 0
+    var sawHeroGrad = false
+    var sawTitle = false
+    var sawPlaceholder = false
+    var sawSvg = false
+
+    for i in 0..listLength(ops)
+      match listGet(ops, i)
+        case DrawOp::PushClip(_)
+          pushClips = pushClips + 1
+        case DrawOp::PopClip
+          popClips = popClips + 1
+        case DrawOp::FillGradientRect(_, rad, angle, fromC, toC, _)
+          gradCount = gradCount + 1
+          if rad == 16 and angle == 135 and fromC == "#3b82f6" and toC == dark.accent
+            sawHeroGrad = true
+          end
+        case DrawOp::FillRect(_, _, _, _)
+          fillCount = fillCount + 1
+        case DrawOp::StrokeRect(_, _, _, _)
+          strokeCount = strokeCount + 1
+        case DrawOp::DrawText(_, txt, sz, wt, col, _)
+          textCount = textCount + 1
+          if txt == "Spur Engine" and sz == 32 and wt == 700 and col == dark.fg
+            sawTitle = true
+          end
+          if txt == "Search..." and col == dark.fgMuted
+            sawPlaceholder = true
+          end
+        case DrawOp::DrawSvgPath(_, vb, pd, sc)
+          svgCount = svgCount + 1
+          if vb == "0 0 24 24" and pd == "M4 12h16" and sc == dark.fg
+            sawSvg = true
+          end
+      end
+    end
+
+    assertEq(gradCount, 1)
+    assert(sawHeroGrad)
+    assert(fillCount >= 2)
+    assert(strokeCount >= 2)
+    assertEq(textCount, 2)
+    assert(sawTitle)
+    assert(sawPlaceholder)
+    assertEq(svgCount, 1)
+    assert(sawSvg)
+    assert(pushClips >= 1)
+    assertEq(pushClips, popClips)
+  end
+
+  test "computeLayout handles text wrapping, grid colSpan, Stack, Fixed/Absolute offsets, and zIndex propagation" effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = col(edit tree, defaultStyle())
+
+    let narrow = box(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, narrow, sxWidth(sxEmpty(), lenPx(100)))
+    let tNarrow = text(edit tree, "This long paragraph wraps across multiple lines inside a narrow container box", defaultStyle())
+    let _ = addChild(edit tree, narrow, tNarrow)
+    let _ = addChild(edit tree, root, narrow)
+
+    let wide = box(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, wide, sxWidth(sxEmpty(), lenPx(900)))
+    let tWide = text(edit tree, "This long paragraph wraps across multiple lines inside a narrow container box", defaultStyle())
+    let _ = addChild(edit tree, wide, tWide)
+    let _ = addChild(edit tree, root, wide)
+
+    let g = grid(edit tree, 3, defaultStyle())
+    let _ = setPatch(edit tree, g, sxGapPx(sxEmpty(), 10))
+    let span2 = box(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, span2, sxColSpan(sxHeight(sxEmpty(), lenPx(40)), 2))
+    let span1 = box(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, span1, sxHeight(sxEmpty(), lenPx(40)))
+    let _ = addChild(edit tree, g, span2)
+    let _ = addChild(edit tree, g, span1)
+    let _ = addChild(edit tree, root, g)
+
+    let overlay = box(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, overlay, sxZ(sxPosition(sxSize(sxEmpty(), lenPx(200), lenPx(60)), UiPosition::Fixed, lenPx(12), UiLength::Unset, UiLength::Unset, lenPx(24)), 100))
+    let overlayLabel = text(edit tree, "Toast", defaultStyle())
+    let _ = addChild(edit tree, overlay, overlayLabel)
+    let _ = addChild(edit tree, root, overlay)
+
+    let vp = viewportNew(920, 600, PointerKind::Mouse)
+    let layout = computeLayout(tree, root, vp)
+
+    assert(mustBox(layout, tNarrow).rect.height > mustBox(layout, tWide).rect.height)
+
+    let bSpan2 = mustBox(layout, span2)
+    let bSpan1 = mustBox(layout, span1)
+    assertEq(bSpan2.rect.y, bSpan1.rect.y)
+    assert(bSpan2.rect.width > bSpan1.rect.width * 2)
+
+    let bOverlay = mustBox(layout, overlay)
+    let bLabel = mustBox(layout, overlayLabel)
+    assertEq(bOverlay.rect.x, 24)
+    assertEq(bOverlay.rect.y, 12)
+    assertEq(bOverlay.zIndex, 100)
+    assertEq(bLabel.zIndex, 100)
+  end
+end

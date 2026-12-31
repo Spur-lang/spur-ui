@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { createDevServer, RELOAD_ENDPOINT } from "../dev_server.mjs";
 import { parseArgs, scaffoldApp, stageWebDist } from "../cli.mjs";
+import { mountSpurApp } from "../app.mjs";
+import { FakeNode, mount } from "./dom_shim.mjs";
 
 function makeTempDir(prefix = "spur-web-test-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -319,6 +321,83 @@ const cases = [
       assert.equal(devOpts.port, 8080);
       assert.equal(devOpts.host, "0.0.0.0");
       assert.equal(devOpts.liveReload, false);
+
+      const ssrOpts = parseArgs(["build", "--stage-only", "--prerender-html", "ssr.html"]);
+      assert.equal(ssrOpts.prerenderHtml, "ssr.html");
+    },
+  },
+  {
+    name: "stageWebDist embeds prerenderHtml into index.html and 404.html with data-spur-ssr=1",
+    async fn() {
+      const tmp = makeTempDir();
+      try {
+        const outDir = path.join(tmp, "dist");
+        const ssrInner = '<div class="spur-col"><h1 class="spur-heading spur-h1">SSR First Paint</h1></div>';
+        stageWebDist({
+          outDir,
+          title: "SSR Demo",
+          prerenderHtml: ssrInner,
+        });
+        const indexHtml = fs.readFileSync(path.join(outDir, "index.html"), "utf8");
+        const fallbackHtml = fs.readFileSync(path.join(outDir, "404.html"), "utf8");
+        assert.equal(fallbackHtml, indexHtml, "404.html must remain byte-identical to index.html");
+        assert.ok(
+          indexHtml.includes(`<div id="app" class="spur-root" data-spur-ssr="1">${ssrInner}</div>`),
+          "index.html must embed prerenderHtml inside #app with data-spur-ssr=1",
+        );
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "mountSpurApp hydrates SSR root cleanly: clears data-spur-ssr and static children with zero duplicate DOM nodes",
+    async fn() {
+      const { doc, root } = mount();
+      root.setAttribute("data-spur-ssr", "1");
+      // Pre-populate static SSR children (not owned by dom.mjs META)
+      const ssrCol = doc.createElement("div");
+      ssrCol.className = "spur-col";
+      const ssrH1 = doc.createElement("h1");
+      ssrH1.textContent = "SSR Static Title";
+      ssrCol.appendChild(ssrH1);
+      root.appendChild(ssrCol);
+      const extraStatic = doc.createElement("p");
+      extraStatic.textContent = "Extra SSR Sibling";
+      root.appendChild(extraStatic);
+      assert.equal(root.childNodes.length, 2);
+
+      const win = new FakeNode(doc);
+      win.document = doc;
+      win.scrollTo = () => {};
+      win.setTimeout = setTimeout;
+      win.location = { href: "https://app.example/", origin: "https://app.example", pathname: "/", search: "", hash: "", protocol: "https:" };
+      win.history = { pushState: () => {}, replaceState: () => {} };
+
+      const spur = {
+        spurAppInit: () => JSON.stringify({
+          v: 1,
+          title: "Hydrated App",
+          tree: {
+            k: "col",
+            c: [
+              { k: "heading", level: 1, text: "Live WASM Title" },
+              { k: "button", id: "go", text: "Click" },
+            ],
+          },
+        }),
+        spurAppEvent: () => "",
+      };
+
+      const app = await mountSpurApp({ root, spur, win, doc });
+      assert.equal(root.hasAttribute("data-spur-ssr"), false, "data-spur-ssr removed on hydration");
+      assert.equal(root.getAttribute("data-spur-hydrated"), "1", "data-spur-hydrated=1 set on hydration");
+      assert.equal(root.childNodes.length, 1, "zero duplicate root children after hydration");
+      assert.equal(root.firstChild.childNodes.length, 2);
+      assert.equal(root.firstChild.childNodes[0].textContent, "Live WASM Title");
+      assert.equal(root.firstChild.childNodes[1].textContent, "Click");
+      assert.equal(doc.title, "Hydrated App");
+      app.destroy();
     },
   },
 ];

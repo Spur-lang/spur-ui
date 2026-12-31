@@ -1,0 +1,331 @@
+namespace spur.ui.rich
+  use spur::ui
+
+  choice InlineRun
+    Plain(text: String)
+    Bold(text: String)
+    Italic(text: String)
+    Code(text: String)
+    Link(text: String, href: String)
+    Toned(text: String, tone: Tone)
+  end
+
+  function richParagraph(edit tree: UiTree, runs: List<InlineRun>, style: UiStyle) returns Int effects [alloc]
+  do
+    let p = text(edit tree, "", style)
+    for i in 0..listLength(runs)
+      let child = match listGet(runs, i)
+        case InlineRun::Plain(t)
+          span(edit tree, t, defaultStyle())
+        case InlineRun::Bold(t)
+          strong(edit tree, t, defaultStyle())
+        case InlineRun::Italic(t)
+          em(edit tree, t, defaultStyle())
+        case InlineRun::Code(t)
+          inlineCode(edit tree, t, defaultStyle())
+        case InlineRun::Link(t, href)
+          link(edit tree, href, t, defaultStyle())
+        case InlineRun::Toned(t, tone)
+          var s = defaultStyle()
+          s.tone = tone
+          span(edit tree, t, s)
+      end
+      let _ = addChild(edit tree, p, child)
+    end
+    return p
+  end
+
+  private function isDigit(c: Int) returns Bool
+  do
+    return c >= 48 and c <= 57
+  end
+
+  private function isHex(c: Int) returns Bool
+  do
+    return isDigit(c) or c >= 65 and c <= 70 or c >= 97 and c <= 102
+  end
+
+  private function isUpper(c: Int) returns Bool
+  do
+    return c >= 65 and c <= 90
+  end
+
+  private function isIdentStart(c: Int) returns Bool
+  do
+    return c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 95
+  end
+
+  private function isIdentCont(c: Int) returns Bool
+  do
+    return isIdentStart(c) or isDigit(c)
+  end
+
+  private function isSpurKeyword(w: String) returns Bool
+  do
+    if w == "namespace" or w == "use" or w == "function" or w == "private" or w == "returns" or w == "effects"
+      return true
+    end
+    if w == "do" or w == "end" or w == "let" or w == "var" or w == "edit" or w == "take" or w == "return"
+      return true
+    end
+    if w == "if" or w == "else" or w == "while" or w == "for" or w == "in" or w == "match" or w == "case"
+      return true
+    end
+    if w == "record" or w == "choice" or w == "test" or w == "requires" or w == "ensures" or w == "try"
+      return true
+    end
+    return w == "as" or w == "and" or w == "or" or w == "not" or w == "true" or w == "false"
+  end
+
+  private function isJsKeyword(w: String) returns Bool
+  do
+    if w == "import" or w == "export" or w == "from" or w == "const" or w == "let" or w == "var" or w == "function"
+      return true
+    end
+    if w == "return" or w == "if" or w == "else" or w == "for" or w == "while" or w == "switch" or w == "case"
+      return true
+    end
+    if w == "break" or w == "continue" or w == "default" or w == "try" or w == "catch" or w == "finally" or w == "throw"
+      return true
+    end
+    if w == "new" or w == "class" or w == "extends" or w == "async" or w == "await" or w == "typeof" or w == "instanceof"
+      return true
+    end
+    return w == "in" or w == "of" or w == "true" or w == "false" or w == "null" or w == "undefined"
+  end
+
+  private function isJsBuiltin(w: String) returns Bool
+  do
+    return w == "console" or w == "document" or w == "window" or w == "globalThis"
+  end
+
+  private function isBashKeyword(w: String) returns Bool
+  do
+    if w == "if" or w == "then" or w == "else" or w == "elif" or w == "fi" or w == "for" or w == "in"
+      return true
+    end
+    if w == "do" or w == "done" or w == "while" or w == "case" or w == "esac" or w == "function"
+      return true
+    end
+    return w == "return" or w == "export" or w == "local" or w == "set" or w == "exit" or w == "true" or w == "false"
+  end
+
+  private function isBashBuiltin(w: String) returns Bool
+  do
+    if w == "echo" or w == "cd" or w == "ls" or w == "mkdir" or w == "rm" or w == "cp" or w == "mv"
+      return true
+    end
+    return w == "cat" or w == "grep" or w == "sed" or w == "awk" or w == "curl" or w == "git" or w == "node" or w == "npm" or w == "spur3"
+  end
+
+  private function classifyWord(lang: String, w: String) returns Tone
+  do
+    if lang == "spur"
+      if isSpurKeyword(w)
+        return Tone::Accent
+      end
+      if stringLength(w) > 0 and isUpper(stringByteAt(w, 0))
+        return Tone::Teal
+      end
+      return Tone::Default
+    end
+    if lang == "js"
+      if isJsKeyword(w)
+        return Tone::Accent
+      end
+      if isJsBuiltin(w) or stringLength(w) > 0 and isUpper(stringByteAt(w, 0))
+        return Tone::Teal
+      end
+      return Tone::Default
+    end
+    if lang == "json"
+      if w == "true" or w == "false" or w == "null"
+        return Tone::Accent
+      end
+      return Tone::Default
+    end
+    if lang == "bash"
+      if isBashKeyword(w)
+        return Tone::Accent
+      end
+      if isBashBuiltin(w)
+        return Tone::Teal
+      end
+      return Tone::Default
+    end
+    return Tone::Default
+  end
+
+  private function scanLineComment(src: String, start: Int, n: Int) returns Int
+  do
+    var i = start
+    while i < n and stringByteAt(src, i) != 10
+      i = i + 1
+    end
+    return i
+  end
+
+  private function scanBlockComment(src: String, start: Int, n: Int) returns Int
+  do
+    var i = start + 2
+    while i < n
+      if stringByteAt(src, i) == 42 and i + 1 < n and stringByteAt(src, i + 1) == 47
+        return i + 2
+      end
+      i = i + 1
+    end
+    return n
+  end
+
+  private function scanString(src: String, start: Int, n: Int, quote: Int, allowEscape: Bool) returns Int
+  do
+    var i = start + 1
+    while i < n
+      let c = stringByteAt(src, i)
+      if allowEscape and c == 92 and i + 1 < n
+        i = i + 2
+      else
+        if c == quote
+          return i + 1
+        end
+        i = i + 1
+      end
+    end
+    return n
+  end
+
+  private function scanNumber(src: String, start: Int, n: Int) returns Int
+  do
+    var i = start
+    if i < n and stringByteAt(src, i) == 45
+      i = i + 1
+    end
+    if i + 1 < n and stringByteAt(src, i) == 48 and (stringByteAt(src, i + 1) == 120 or stringByteAt(src, i + 1) == 88)
+      i = i + 2
+      while i < n and isHex(stringByteAt(src, i))
+        i = i + 1
+      end
+      return i
+    end
+    while i < n and isDigit(stringByteAt(src, i))
+      i = i + 1
+    end
+    if i + 1 < n and stringByteAt(src, i) == 46 and isDigit(stringByteAt(src, i + 1))
+      i = i + 1
+      while i < n and isDigit(stringByteAt(src, i))
+        i = i + 1
+      end
+    end
+    return i
+  end
+
+  private function scanBashVar(src: String, start: Int, n: Int) returns Int
+  do
+    var i = start + 1
+    if i < n and stringByteAt(src, i) == 123
+      i = i + 1
+      while i < n and stringByteAt(src, i) != 125
+        i = i + 1
+      end
+      if i < n
+        i = i + 1
+      end
+      return i
+    end
+    while i < n and isIdentCont(stringByteAt(src, i))
+      i = i + 1
+    end
+    return i
+  end
+
+  private function emitCodeSpan(edit tree: UiTree, block: Int, content: String, tone: Tone) effects [alloc]
+  do
+    if stringLength(content) == 0
+      return
+    end
+    var s = defaultStyle()
+    s.tone = tone
+    let c = span(edit tree, content, s)
+    let _ = addChild(edit tree, block, c)
+  end
+
+  private function isSupportedLang(lang: String) returns Bool
+  do
+    return lang == "spur" or lang == "js" or lang == "json" or lang == "bash"
+  end
+
+  function highlightCode(edit tree: UiTree, lang: String, source: String) returns Int effects [alloc]
+  do
+    let block = code(edit tree, "", codeBlockStyle())
+    let n = stringLength(source)
+    if n == 0
+      return block
+    end
+    if not isSupportedLang(lang)
+      emitCodeSpan(edit tree, block, source, Tone::Default)
+      return block
+    end
+    var i = 0
+    var plainStart = 0
+    while i < n
+      let c = stringByteAt(source, i)
+      var tokEnd = -1
+      var tokTone = Tone::Default
+      if lang == "spur" and c == 45 and i + 1 < n and stringByteAt(source, i + 1) == 45
+        tokEnd = scanLineComment(source, i, n)
+        tokTone = Tone::Muted
+      else if lang == "js" and c == 47 and i + 1 < n and stringByteAt(source, i + 1) == 47
+        tokEnd = scanLineComment(source, i, n)
+        tokTone = Tone::Muted
+      else if lang == "js" and c == 47 and i + 1 < n and stringByteAt(source, i + 1) == 42
+        tokEnd = scanBlockComment(source, i, n)
+        tokTone = Tone::Muted
+      else if lang == "bash" and c == 35
+        tokEnd = scanLineComment(source, i, n)
+        tokTone = Tone::Muted
+      else if c == 34
+        tokEnd = scanString(source, i, n, 34, true)
+        tokTone = Tone::Success
+      else if c == 39 and lang != "json"
+        tokEnd = scanString(source, i, n, 39, lang != "bash")
+        tokTone = Tone::Success
+      else if c == 96 and lang == "js"
+        tokEnd = scanString(source, i, n, 96, true)
+        tokTone = Tone::Success
+      else if isDigit(c) or lang == "json" and c == 45 and i + 1 < n and isDigit(stringByteAt(source, i + 1))
+        tokEnd = scanNumber(source, i, n)
+        tokTone = Tone::Ochre
+      else if lang == "bash" and c == 36 and i + 1 < n and (isIdentStart(stringByteAt(source, i + 1)) or stringByteAt(source, i + 1) == 123)
+        tokEnd = scanBashVar(source, i, n)
+        tokTone = Tone::Teal
+      else if isIdentStart(c)
+        var j = i + 1
+        while j < n and isIdentCont(stringByteAt(source, j))
+          j = j + 1
+        end
+        let wordTone = classifyWord(lang, stringSlice(source, i, j))
+        if wordTone != Tone::Default
+          tokEnd = j
+          tokTone = wordTone
+        else
+          i = j
+        end
+      else
+        i = i + 1
+      end
+
+      if tokEnd > i
+        if i > plainStart
+          emitCodeSpan(edit tree, block, stringSlice(source, plainStart, i), Tone::Default)
+        end
+        emitCodeSpan(edit tree, block, stringSlice(source, i, tokEnd), tokTone)
+        i = tokEnd
+        plainStart = tokEnd
+      end
+    end
+    if n > plainStart
+      emitCodeSpan(edit tree, block, stringSlice(source, plainStart, n), Tone::Default)
+    end
+    return block
+  end
+end

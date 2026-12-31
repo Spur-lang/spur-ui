@@ -13,10 +13,48 @@ namespace spur.ui
     return out
   end
 
+  function linearGradient3(angle: Int, from: UiColor, via: UiColor, to: UiColor) returns UiGradient
+  do
+    return UiGradient(
+      hasGradient: true,
+      kind: UiGradientKind::Linear3,
+      angle: clampRange(angle, -360, 360),
+      from: from,
+      via: via,
+      to: to,
+    )
+  end
+
+  function radialGradient(from: UiColor, to: UiColor) returns UiGradient
+  do
+    return UiGradient(hasGradient: true, kind: UiGradientKind::Radial, angle: 0, from: from, via: UiColor::Unset, to: to)
+  end
+
   function sxGradient(p: StylePatch, angle: Int, from: UiColor, to: UiColor) returns StylePatch
   do
     var out = p
     out.gradient = linearGradient(angle, from, to)
+    return out
+  end
+
+  function sxGradient3(p: StylePatch, angle: Int, from: UiColor, via: UiColor, to: UiColor) returns StylePatch
+  do
+    var out = p
+    out.gradient = linearGradient3(angle, from, via, to)
+    return out
+  end
+
+  function sxRadialGradient(p: StylePatch, from: UiColor, to: UiColor) returns StylePatch
+  do
+    var out = p
+    out.gradient = radialGradient(from, to)
+    return out
+  end
+
+  function sxTextGradient(p: StylePatch) returns StylePatch
+  do
+    var out = p
+    out.textGradient = true
     return out
   end
 
@@ -307,6 +345,29 @@ namespace spur.ui
     return out
   end
 
+  function sxAnimate(p: StylePatch, anim: UiAnimation) returns StylePatch
+  do
+    var out = p
+    out.anim = anim
+    return out
+  end
+
+  function sxAnimDelay(p: StylePatch, ms: Int) returns StylePatch
+  do
+    var out = p
+    out.animDelayMs = clampRange(ms, 0, 5000)
+    return out
+  end
+
+  function sxStagger(p: StylePatch, index: Int, stepMs: Int) returns StylePatch
+  do
+    let idx = clampRange(index, 0, 5000)
+    let step = clampRange(stepMs, 0, 5000)
+    var out = p
+    out.animDelayMs = clampRange(idx * step, 0, 5000)
+    return out
+  end
+
   function sxScale(p: StylePatch, pct: Int) returns StylePatch
   do
     var out = p
@@ -332,7 +393,14 @@ namespace spur.ui
     return out
   end
 
-  function rsOf(base: StylePatch) returns ResponsiveStyle
+  function sxContainer(p: StylePatch) returns StylePatch
+  do
+    var out = p
+    out.container = true
+    return out
+  end
+
+  function rsOf(base: StylePatch) returns ResponsiveStyle effects [alloc]
   do
     var r = rsEmpty()
     r.base = base
@@ -388,7 +456,85 @@ namespace spur.ui
     return out
   end
 
-  function sxHoverLift(base: StylePatch) returns ResponsiveStyle
+  function rsWhen(rs: ResponsiveStyle, query: MediaQuery, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    var nextRules: List<MediaRule> = listNew()
+    for i in 0..listLength(rs.rules)
+      listPush(edit nextRules, listGet(rs.rules, i))
+    end
+    listPush(edit nextRules, MediaRule(query: query, patch: patch))
+    var out = rs
+    out.rules = nextRules
+    return out
+  end
+
+  function rsMinWidth(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::MinWidth(px: clampRange(px, 1, 10000)), patch)
+  end
+
+  function rsMaxWidth(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::MaxWidth(px: clampRange(px, 1, 10000)), patch)
+  end
+
+  function rsWidthBetween(rs: ResponsiveStyle, minPx: Int, maxPx: Int, patch: StylePatch) returns ResponsiveStyle
+    effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::WidthBetween(minPx: clampRange(minPx, 1, 10000), maxPx: clampRange(maxPx, 1, 10000)), patch)
+  end
+
+  function rsContainerMin(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::ContainerMin(px: clampRange(px, 1, 10000)), patch)
+  end
+
+  function rsContainerMax(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::ContainerMax(px: clampRange(px, 1, 10000)), patch)
+  end
+
+  function rsTouch(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::Touch, patch)
+  end
+
+  function rsMouse(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::Mouse, patch)
+  end
+
+  function rsPortrait(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::Portrait, patch)
+  end
+
+  function rsLandscape(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::Landscape, patch)
+  end
+
+  function rsPrefersDark(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::PrefersDark, patch)
+  end
+
+  function rsPrefersLight(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::PrefersLight, patch)
+  end
+
+  function rsReducedMotion(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::ReducedMotion, patch)
+  end
+
+  function rsHighContrast(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+  do
+    return rsWhen(rs, MediaQuery::HighContrast, patch)
+  end
+
+  function sxHoverLift(base: StylePatch) returns ResponsiveStyle effects [alloc]
   do
     var b = base
     if b.transition == UiTransition::Unset

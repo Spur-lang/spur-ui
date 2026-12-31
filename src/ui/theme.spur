@@ -21,6 +21,7 @@ namespace spur.ui.theme
     focus: String
     fontSans: String
     fontMono: String
+    fontUrl: String
     radiusScale: String
     density: String
   end
@@ -57,6 +58,7 @@ namespace spur.ui.theme
       focus: "",
       fontSans: "",
       fontMono: "",
+      fontUrl: "",
       radiusScale: "",
       density: "",
     )
@@ -84,6 +86,7 @@ namespace spur.ui.theme
       focus: "#60a5fa",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "default",
       density: "default",
     )
@@ -111,6 +114,7 @@ namespace spur.ui.theme
       focus: "#2563eb",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "default",
       density: "default",
     )
@@ -138,6 +142,7 @@ namespace spur.ui.theme
       focus: "#818cf8",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "rounded",
       density: "default",
     )
@@ -165,6 +170,7 @@ namespace spur.ui.theme
       focus: "#34d399",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "default",
       density: "default",
     )
@@ -192,6 +198,7 @@ namespace spur.ui.theme
       focus: "#fda4af",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "rounded",
       density: "comfortable",
     )
@@ -219,6 +226,7 @@ namespace spur.ui.theme
       focus: "#ffff00",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "sharp",
       density: "comfortable",
     )
@@ -246,6 +254,7 @@ namespace spur.ui.theme
       focus: "#e9a77f",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "default",
       density: "default",
     )
@@ -273,6 +282,7 @@ namespace spur.ui.theme
       focus: "#477f91",
       fontSans: defaultFontSans(),
       fontMono: defaultFontMono(),
+      fontUrl: "",
       radiusScale: "default",
       density: "default",
     )
@@ -305,6 +315,141 @@ namespace spur.ui.theme
       end
     end
     return doubleQuotes % 2 == 0 and singleQuotes % 2 == 0
+  end
+
+  private function startsWithPrefix(s: String, prefix: String) returns Bool
+  do
+    let m = stringLength(prefix)
+    if stringLength(s) < m
+      return false
+    end
+    for i in 0..m
+      if stringByteAt(s, i) != stringByteAt(prefix, i)
+        return false
+      end
+    end
+    return true
+  end
+
+  private function endsWithCss(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 4
+      return false
+    end
+    return stringByteAt(s, n - 4) == 46 and stringByteAt(s, n - 3) == 99 and stringByteAt(s, n - 2) == 115 and stringByteAt(s, n - 1) == 115
+  end
+
+  private function hasDoubleDotInRange(s: String, start: Int, stop: Int) returns Bool
+  do
+    var i = start
+    while i + 1 < stop
+      if stringByteAt(s, i) == 46 and stringByteAt(s, i + 1) == 46
+        return true
+      end
+      i = i + 1
+    end
+    return false
+  end
+
+  private function hasPathTraversalSeq(s: String, start: Int, stop: Int) returns Bool
+  do
+    var i = start
+    while i + 2 < stop
+      let a = stringByteAt(s, i)
+      let b = stringByteAt(s, i + 1)
+      let c = stringByteAt(s, i + 2)
+      if a == 46 and b == 46 and c == 47
+        return true
+      end
+      if a == 47 and b == 46 and c == 46
+        return true
+      end
+      i = i + 1
+    end
+    return false
+  end
+
+  private function isSafeRelPathByte(c: Int) returns Bool
+  do
+    let alphaNum = c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122
+    return alphaNum or c == 45 or c == 46 or c == 47 or c == 95
+  end
+
+  function isValidFontUrl(url: String) returns Bool
+  do
+    let n = stringLength(url)
+    if n < 1 or n > 512
+      return false
+    end
+    for i in 0..n
+      let c = stringByteAt(url, i)
+      if c <= 32 or c >= 127 or c == 34 or c == 39 or c == 60 or c == 62 or c == 92 or c == 96
+        return false
+      end
+    end
+    let gPrefix = "https://fonts.googleapis.com/"
+    let bPrefix = "https://fonts.bunny.net/"
+    var hostPrefixLen = 0
+    if startsWithPrefix(url, gPrefix)
+      hostPrefixLen = stringLength(gPrefix)
+    else if startsWithPrefix(url, bPrefix)
+      hostPrefixLen = stringLength(bPrefix)
+    end
+
+    if hostPrefixLen > 0
+      if n <= hostPrefixLen
+        return false
+      end
+      var pathEnd = n
+      for i in hostPrefixLen..n
+        if stringByteAt(url, i) == 63
+          pathEnd = i
+          break
+        end
+      end
+      if pathEnd <= hostPrefixLen
+        return false
+      end
+      if hasDoubleDotInRange(url, hostPrefixLen, pathEnd) or hasPathTraversalSeq(url, hostPrefixLen, n)
+        return false
+      end
+      return true
+    end
+    let isRelDot = startsWithPrefix(url, "./")
+    let isRelRoot = stringByteAt(url, 0) == 47 and n >= 2 and stringByteAt(url, 1) != 47
+    if not isRelDot and not isRelRoot
+      return false
+    end
+    let minLen = if isRelDot
+      7
+    else
+      6
+    end
+    if n < minLen or not endsWithCss(url) or hasDoubleDotInRange(url, 0, n)
+      return false
+    end
+    for i in 0..n
+      if not isSafeRelPathByte(stringByteAt(url, i))
+        return false
+      end
+    end
+    return true
+  end
+
+  function themeWithFont(theme: UiTheme, fontSans: String, fontUrl: String) returns UiTheme
+  do
+    var out = theme
+    if isValidFontStack(fontSans)
+      out.fontSans = fontSans
+    end
+    if isValidFontUrl(fontUrl)
+      out.fontUrl = fontUrl
+    else if stringLength(fontUrl) == 0
+      out.fontUrl = ""
+    end
+
+    return out
   end
 
   private function isValidColorScheme(s: String) returns Bool
@@ -363,6 +508,9 @@ namespace spur.ui.theme
     end
     if isValidFontStack(theme.fontMono)
       putThemeStr(edit doc, o, "fontMono", theme.fontMono)
+    end
+    if isValidFontUrl(theme.fontUrl)
+      putThemeStr(edit doc, o, "fontUrl", theme.fontUrl)
     end
     if isValidRadiusScale(theme.radiusScale)
       putThemeStr(edit doc, o, "radiusScale", theme.radiusScale)

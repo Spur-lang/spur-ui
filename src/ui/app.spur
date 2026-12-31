@@ -116,4 +116,34 @@ namespace spur.ui.app
   do
     return ev.kind == UiEventKind::File and ev.id == id
   end
+
+  function isViewport(ev: UiEvent) returns Bool
+  do
+    return ev.kind == UiEventKind::Viewport
+  end
+
+  function isBack(ev: UiEvent) returns Bool
+  do
+    return ev.kind == UiEventKind::Back
+  end
+
+  function isScroll(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Scroll and ev.id == id
+  end
+
+  function isHover(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Hover and ev.id == id
+  end
+
+  function isFocus(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Focus and ev.id == id
+  end
+
+  function isPointer(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Pointer and ev.id == id
+  end
 end

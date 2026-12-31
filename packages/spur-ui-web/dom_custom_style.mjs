@@ -51,12 +51,34 @@ const TRANSITIONS = Object.freeze({
   spring: "all 320ms cubic-bezier(0.34,1.56,0.64,1)",
 });
 
+const ANIMATIONS = Object.freeze({
+  "fade-in": "spur-fade-in 360ms var(--spur-ease) both",
+  "slide-up": "spur-slide-up 420ms var(--spur-ease) both",
+  "slide-down": "spur-slide-down 420ms var(--spur-ease) both",
+  "scale-in": "spur-scale-in 320ms var(--spur-ease) both",
+  float: "spur-float 3000ms var(--spur-ease) infinite",
+  pulse: "spur-pulse 2000ms var(--spur-ease) infinite",
+});
+
 const BREAKPOINTS = Object.freeze([
   ["sm", 640],
   ["md", 768],
   ["lg", 1024],
   ["xl", 1280],
 ]);
+
+const MAX_CUSTOM_RULES = 32;
+
+const SIMPLE_MEDIA_QUERIES = Object.freeze({
+  touch: "@media (pointer:coarse)",
+  mouse: "@media (pointer:fine)",
+  portrait: "@media (orientation:portrait)",
+  landscape: "@media (orientation:landscape)",
+  dark: "@media (prefers-color-scheme:dark)",
+  light: "@media (prefers-color-scheme:light)",
+  reduced_motion: "@media (prefers-reduced-motion:reduce)",
+  high_contrast: "@media (prefers-contrast:more)",
+});
 
 const STATES = Object.freeze([
   ["hover", ":hover"],
@@ -115,7 +137,23 @@ function normalizeColor(v) {
   return null;
 }
 
-function compileDecls(b) {
+function compileMediaQueryPrefix(q) {
+  if (!isObj(q) || typeof q.k !== "string") return null;
+  const k = q.k;
+  if (k === "min_w") return isIntIn(q.px, 1, 10000) ? `@media (min-width:${q.px}px)` : null;
+  if (k === "max_w") return isIntIn(q.px, 1, 10000) ? `@media (max-width:${q.px}px)` : null;
+  if (k === "between_w") {
+    return isIntIn(q.min, 1, 10000) && isIntIn(q.max, 1, 10000) && q.min <= q.max
+      ? `@media (min-width:${q.min}px) and (max-width:${q.max}px)`
+      : null;
+  }
+  if (k === "cq_min") return isIntIn(q.px, 1, 10000) ? `@container (min-width:${q.px}px)` : null;
+  if (k === "cq_max") return isIntIn(q.px, 1, 10000) ? `@container (max-width:${q.px}px)` : null;
+  if (Object.hasOwn(SIMPLE_MEDIA_QUERIES, k)) return SIMPLE_MEDIA_QUERIES[k];
+  return null;
+}
+
+function compilePatchDecls(b) {
   if (!isObj(b)) return "";
   const d = [];
 
@@ -126,12 +164,38 @@ function compileDecls(b) {
   if (fg !== null) d.push(`color:${fg}`);
   const bc = normalizeColor(b.borderColor);
   if (bc !== null) d.push(`border-color:${bc}`);
-  if (isObj(b.gradient) && isIntIn(b.gradient.angle, -360, 360)) {
-    const from = normalizeColor(b.gradient.from);
-    const to = normalizeColor(b.gradient.to);
-    if (from !== null && to !== null) {
-      d.push(`background-image:linear-gradient(${b.gradient.angle}deg,${from},${to})`);
+  if (isObj(b.gradient)) {
+    const g = b.gradient;
+    const kind = g.kind;
+    if (kind === "radial") {
+      const from = normalizeColor(g.from);
+      const to = normalizeColor(g.to);
+      if (from !== null && to !== null) {
+        d.push(`background-image:radial-gradient(circle,${from},${to})`);
+      }
+    } else if (kind === "linear3") {
+      if (isIntIn(g.angle, -360, 360)) {
+        const from = normalizeColor(g.from);
+        const via = normalizeColor(g.via);
+        const to = normalizeColor(g.to);
+        if (from !== null && via !== null && to !== null) {
+          d.push(`background-image:linear-gradient(${g.angle}deg,${from},${via},${to})`);
+        }
+      }
+    } else if (kind === undefined || kind === "linear") {
+      if (isIntIn(g.angle, -360, 360)) {
+        const from = normalizeColor(g.from);
+        const to = normalizeColor(g.to);
+        if (from !== null && to !== null) {
+          d.push(`background-image:linear-gradient(${g.angle}deg,${from},${to})`);
+        }
+      }
     }
+  }
+  if (b.textGradient === true) {
+    d.push("background-clip:text");
+    d.push("-webkit-background-clip:text");
+    d.push("color:transparent");
   }
 
   // Border, shadow, effects, radius
@@ -164,6 +228,7 @@ function compileDecls(b) {
   if (isIntIn(b.z, -10, 9999)) d.push(`z-index:${b.z}`);
   if (typeof b.overflow === "string" && OVERFLOWS.has(b.overflow)) d.push(`overflow:${b.overflow}`);
   if (b.shrink === 0 || b.shrink === 1) d.push(`flex-shrink:${b.shrink}`);
+  if (b.container === true) d.push("container-type:inline-size");
 
   // Typography
   if (typeof b.textAlign === "string" && TEXT_ALIGNS.has(b.textAlign)) d.push(`text-align:${b.textAlign}`);
@@ -190,6 +255,12 @@ function compileDecls(b) {
   if (typeof b.transition === "string" && Object.hasOwn(TRANSITIONS, b.transition)) {
     d.push(`transition:${TRANSITIONS[b.transition]}`);
   }
+  if (typeof b.anim === "string" && Object.hasOwn(ANIMATIONS, b.anim)) {
+    d.push(`animation:${ANIMATIONS[b.anim]}`);
+  }
+  if (isIntIn(b.animDelay, 0, 5000)) {
+    d.push(`animation-delay:${b.animDelay}ms`);
+  }
   const tf = [];
   if (isIntIn(b.tx, -2000, 2000)) tf.push(`translateX(${b.tx}px)`);
   if (isIntIn(b.ty, -2000, 2000)) tf.push(`translateY(${b.ty}px)`);
@@ -203,19 +274,34 @@ function compileDecls(b) {
 function compileSlots(sx) {
   if (!isObj(sx)) return null;
   const baseObj = isObj(sx.base) ? { ...sx, ...sx.base } : sx;
+  const customRules = [];
+  if (Array.isArray(sx.rules)) {
+    const scanLimit = Math.min(sx.rules.length, MAX_CUSTOM_RULES * 4);
+    for (let i = 0; i < scanLimit && customRules.length < MAX_CUSTOM_RULES; i += 1) {
+      const entry = sx.rules[i];
+      if (!isObj(entry)) continue;
+      const prefix = compileMediaQueryPrefix(entry.q);
+      if (prefix === null) continue;
+      const decls = compilePatchDecls(entry.p);
+      if (!decls) continue;
+      customRules.push([prefix, decls]);
+    }
+  }
   const slots = {
-    base: compileDecls(baseObj),
-    hover: compileDecls(sx.hover),
-    focus: compileDecls(sx.focus),
-    active: compileDecls(sx.active),
-    sm: compileDecls(sx.sm),
-    md: compileDecls(sx.md),
-    lg: compileDecls(sx.lg),
-    xl: compileDecls(sx.xl),
+    base: compilePatchDecls(baseObj),
+    hover: compilePatchDecls(sx.hover),
+    focus: compilePatchDecls(sx.focus),
+    active: compilePatchDecls(sx.active),
+    sm: compilePatchDecls(sx.sm),
+    md: compilePatchDecls(sx.md),
+    lg: compilePatchDecls(sx.lg),
+    xl: compilePatchDecls(sx.xl),
+    rules: customRules,
   };
   if (
     !slots.base && !slots.hover && !slots.focus && !slots.active &&
-    !slots.sm && !slots.md && !slots.lg && !slots.xl
+    !slots.sm && !slots.md && !slots.lg && !slots.xl &&
+    customRules.length === 0
   ) {
     return null;
   }
@@ -230,6 +316,9 @@ function rulesFromSlots(className, slots) {
   }
   for (const [key, minW] of BREAKPOINTS) {
     if (slots[key]) rules.push(`@media (min-width:${minW}px){.${className}{${slots[key]}}}`);
+  }
+  for (const [prefix, decls] of slots.rules) {
+    rules.push(`${prefix}{.${className}{${decls}}}`);
   }
   return rules;
 }
@@ -296,7 +385,11 @@ function insertRuleSafe(doc, styleEl, rule) {
 export function ensureCustomStyleClass(doc, sx) {
   const slots = compileSlots(sx);
   if (slots === null) return "";
-  const canonicalKey = `${slots.base}|${slots.hover}|${slots.focus}|${slots.active}|${slots.sm}|${slots.md}|${slots.lg}|${slots.xl}`;
+  const baseKey = `${slots.base}|${slots.hover}|${slots.focus}|${slots.active}|${slots.sm}|${slots.md}|${slots.lg}|${slots.xl}`;
+  const rulesKey = slots.rules.length > 0
+    ? `|${slots.rules.map(([prefix, decls]) => `${prefix}=${decls}`).join("\x1f")}`
+    : "";
+  const canonicalKey = `${baseKey}${rulesKey}`;
   if (!doc || typeof doc !== "object") return `spur-x-${hashCanonical(canonicalKey)}`;
 
   const state = getDocState(doc);

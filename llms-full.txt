@@ -1,0 +1,2531 @@
+# Spur UI — Complete LLM Reference (`llms-full.txt`)
+
+> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (49 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
+
+---
+
+## 1. Quickstart Mental Model & Spur3 Syntax Checklist
+
+### Architecture Mental Model
+
+1. **Flat Arena `UiTree` (`spur::ui`)**: Every UI node lives in a flat `List<UiNodeRec>` addressed by integer `nodeId: Int`. Children are linked via `parent`, `firstChild`, `lastChild`, `nextSibling`, `childCount` using `addChild(edit tree, parent, child)`. Zero cyclic pointers, zero `unsafe`, `effects [alloc]` only.
+2. **Pure-Functional Frame Loop (`spur::ui::app`)**: A Spur app exports two functions to its host:
+   - `spurAppInit(path: String) returns String effects [alloc]`
+   - `spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]` (or stateful `spurAppEvent(rawEvent: String)`)
+   Both return a `spur-ui/v1` JSON `UiFrame` encoded via `pageEncode(take page, root)` (or `encodeFrame(frame)`). The host patches the DOM without `innerHTML`, executes `cmds: List<AppCmd>`, and feeds back `UiEvent` JSON.
+3. **Headless-First, Optional Starter Views**:
+   - **Core primitives & styling**: `spur::ui` (`row`, `col`, `box`, `text`, `button`, `input`, `dialog`, `svg`, `StylePatch`, `ResponsiveStyle`, `UiA11y`, `mergeStyle`).
+   - **Headless domain logic**: `spur::ui::a11y`, `forms`, `mask`, `table`, `datagrid`, `virtual`, `dnd`, `palette`, `route`, `router`, `nav`, `viewport`, `search`, `rpc`, `devtools`.
+   - **Optional starter kits**: `spur::ui::kit`, `spur::ui::components`, `spur::ui::layout`, `spur::ui::theme`, `spur::ui::icons`.
+4. **Multiple Rendering Targets from One `UiTree`**:
+   - **Web SPA (JSON)**: `encodeFrame` → `packages/spur-ui-web/app.mjs` (`mountSpurApp` + `patchTree`).
+   - **Web SPA (Binary Patch)**: `diffTrees` + `encodePatchBinary` (`SPURBP01`) → `binary_patch.mjs` (`createBinaryPatcher`).
+   - **SSR Pre-render**: `prerenderFrameHtml` / `prerenderDocumentHtml` → static HTML (`data-spur-ssr="1"`) hydrated by `mountSpurApp`.
+   - **Cross-Platform Pure-Spur Engine**: `computeLayout` + `hitTestInteractive` + `buildDrawList` (`spur::ui::engine`) → `List<DrawOp>` for Metal, Vulkan, WebGPU, or software renderers.
+
+### Spur3 Compiler & Syntax Checklist (Zero-Error Rules)
+
+1. **Namespaces & Imports**: Declare with dots (`namespace my.app ... end`). Import with `::` (`use spur::ui`, `use spur::ui::app`).
+2. **Import Placement**: `use` statements MUST live inside `namespace ... end`, never at file top level, and NEVER with `as` aliases.
+3. **Explicit Ownership (`edit` / `take`)**: Mutable borrow (`edit x`) and move (`take x`) MUST appear at BOTH the function definition and every call site (`listPush(edit xs, item)`, `pageEncode(take page, root)`).
+4. **MVS Non-Aliasing**: Never nest two `edit` borrows of the same variable in one call expression. Bind child node IDs first:
+   - BAD: `addChild(edit page.tree, root, text(edit page.tree, "Hi", defaultStyle()))`
+   - GOOD: `let t = text(edit page.tree, "Hi", defaultStyle())` then `let _ = addChild(edit page.tree, root, t)`
+5. **Bindings**: Use `let` for immutable locals and `var` for mutable locals. Never write `mut` or local `const`.
+6. **Comments**: Use `--` line comments ONLY. Never use `//`, `/* ... */`, or `#`.
+7. **Blocks & Control Flow**: Use `do ... end`, `if cond` (newline — NO `then` keyword!) `... else if ... else ... end`, `match x case ... end`, `for i in 0..n ... end`, `while ... end`. No `{}` braces and no `;` semicolons.
+8. **No Anonymous Tuples**: Define a named `record` instead of returning `(A, B)`.
+9. **Running `spur3`**: Invoke `spur3` from the Spur compiler repository directory with `--stdlib=/path/to/spur/stdlib` (passing paths to `spur-ui` `.spur` files).
+10. **Common Stdlib Helpers Used with `spur-ui`**: `listNew()`, `listPush(edit xs, v)`, `listGet(xs, i)`, `listSet(edit xs, i, v)`, `listLength(xs)`, `listDrop(take xs)`, `bytesLength(b)`, `stringConcat(a, b)`, `stringLength(s)`, `stdlib::text::formatInt64(n as Int64)`, `stdlib::text::parseInt64(s)`.
+
+---
+
+## 2. Complete Verified API Reference by Namespace
+
+### `spur.ui` (`use spur::ui`)
+
+Source files: `src/ui/types.spur`, `src/ui/style.spur`, `src/ui/style_ext.spur`, `src/ui/style_ext_helpers.spur`, `src/ui/style_ext_format.spur`, `src/ui/style_ext_codec.spur`, `src/ui/style_compose.spur`, `src/ui/a11y.spur`, `src/ui/svg_shapes.spur`, `src/ui/builders.spur`, `src/ui/builders_ext.spur`, `src/ui/codec.spur`
+
+#### `src/ui/types.spur`
+
+```spur
+choice NodeKind
+  Row
+  Col
+  Stack
+  Scroll
+  Grid
+  Box
+  Text
+  Heading
+  Button
+  Input
+  Toggle
+  Link
+  Code
+  Badge
+  Image
+  Island
+  Spacer
+  Textarea
+  Select
+  SelectOption
+  Dialog
+  Divider
+  Svg
+  Span
+  Strong
+  Em
+  InlineCode
+end
+choice InputType
+  Text
+  Password
+  Email
+  Number
+  Search
+  Url
+  Tel
+  Date
+  Time
+  Range
+  Color
+end
+choice TextDir
+  Unset
+  Ltr
+  Rtl
+  Auto
+end
+record UiNodeRec
+  kind: NodeKind
+  key: String
+  id: String
+  text: String
+  href: String
+  src: String
+  alt: String
+  placeholder: String
+  value: String
+  inputType: InputType
+  dir: TextDir
+  checked: Bool
+  disabled: Bool
+  readOnly: Bool
+  level: Int
+  island: String
+  chunk: String
+  ariaLabel: String
+  open: Bool
+  viewBox: String
+  svgPath: String
+  shapes: List<SvgShape>
+  style: UiStyle
+  hasSx: Bool
+  sx: ResponsiveStyle
+  hasA11y: Bool
+  a11y: UiA11y
+  eventMask: Int
+  parent: Int
+  firstChild: Int
+  lastChild: Int
+  nextSibling: Int
+  childCount: Int
+end
+record UiTree
+  nodes: List<UiNodeRec>
+end
+choice AppCmd
+  Navigate(path: String, replace: Bool)
+  Title(text: String)
+  KvGet(id: String, key: String)
+  KvSet(id: String, key: String, value: String)
+  KvDel(id: String, key: String)
+  DbGet(id: String, store: String, key: String)
+  DbPut(id: String, store: String, key: String, value: String)
+  DbDel(id: String, store: String, key: String)
+  DbList(id: String, store: String)
+  HttpFetch(id: String, method: String, url: String, body: String)
+  CookieGet(id: String, name: String)
+  CookieSet(id: String, name: String, value: String, maxAge: Int)
+  PrefetchChunk(chunk: String)
+  ClipboardCopy(id: String, text: String)
+  SetTheme(theme: String)
+  SetThemeTokens(value: String)
+  SetTimeout(id: String, ms: Int)
+  CancelTimer(id: String)
+  Focus(id: String)
+  ScrollTo(target: String, behavior: String)
+  SetMeta(key: String, value: String)
+  ShortcutAdd(id: String, combo: String)
+  ShortcutDel(id: String)
+  WsConnect(id: String, url: String)
+  WsSend(id: String, value: String)
+  WsClose(id: String)
+  SseConnect(id: String, url: String)
+  SseClose(id: String)
+  PickFile(id: String, accept: String)
+  DownloadBlob(id: String, filename: String, mime: String, content: String)
+end
+choice UiEventKind
+  Click
+  Input
+  Toggle
+  Submit
+  Route
+  Kv
+  Db
+  Http
+  Cookie
+  Clipboard
+  Timer
+  Key
+  Close
+  Ws
+  Sse
+  File
+  Viewport
+  Back
+  Scroll
+  Hover
+  Focus
+  Pointer
+end
+record UiEvent
+  kind: UiEventKind
+  id: String
+  value: String
+  checked: Bool
+  ok: Bool
+  status: Int
+end
+record UiFrame
+  title: String
+  state: String
+  hasState: Bool
+  tree: UiTree
+  root: Int
+  cmds: List<AppCmd>
+end
+function nodeKindName(k: NodeKind) returns String
+function inputTypeName(t: InputType) returns String
+function textDirName(d: TextDir) returns String
+function acceptsChildren(k: NodeKind) returns Bool
+function acceptsChild(parent: NodeKind, child: NodeKind) returns Bool
+function eventKindFromName(name: String) returns Option<UiEventKind>
+function eventMaskScroll() returns Int
+function eventMaskHover() returns Int
+function eventMaskFocus() returns Int
+function eventMaskPointer() returns Int
+function nodeCount(tree: UiTree) returns Int
+function isNodeId(tree: UiTree, id: Int) returns Bool
+function nodeAt(tree: UiTree, id: Int) returns Option<UiNodeRec>
+function childIds(tree: UiTree, id: Int) returns List<Int> effects [alloc]
+```
+
+#### `src/ui/style.spur`
+
+```spur
+choice Tone
+  Default
+  Muted
+  Accent
+  Teal
+  Ochre
+  Danger
+  Success
+end
+choice Surface
+  Unset
+  Bare
+  Card
+  Glass
+  Elevated
+  Code
+  Pill
+end
+choice Space
+  Unset
+  Zero
+  Xs
+  Sm
+  Md
+  Lg
+  Xl
+end
+choice Radius
+  Unset
+  Square
+  Sm
+  Md
+  Lg
+  Full
+end
+choice Align
+  Unset
+  Start
+  Center
+  End
+  Stretch
+end
+choice Justify
+  Unset
+  Start
+  Center
+  End
+  Between
+end
+choice TextSize
+  Unset
+  Xs
+  Sm
+  Md
+  Lg
+  Xl
+  Xl2
+  Xl3
+end
+choice FontWeight
+  Unset
+  Normal
+  Medium
+  Semibold
+  Bold
+end
+choice MaxWidth
+  Unset
+  Unbounded
+  Sm
+  Md
+  Lg
+  Xl
+  Full
+end
+record UiStyle
+  tone: Tone
+  surface: Surface
+  pad: Space
+  gap: Space
+  radius: Radius
+  align: Align
+  justify: Justify
+  size: TextSize
+  weight: FontWeight
+  cols: Int
+  grow: Bool
+  wrap: Bool
+  mono: Bool
+  maxW: MaxWidth
+end
+function defaultStyle() returns UiStyle
+function cardStyle() returns UiStyle
+function glassCardStyle() returns UiStyle
+function pillStyle() returns UiStyle
+function buttonPrimaryStyle() returns UiStyle
+function buttonGhostStyle() returns UiStyle
+function codeBlockStyle() returns UiStyle
+function pageContainerStyle() returns UiStyle
+function clampCols(cols: Int) returns Int
+function toneName(t: Tone) returns String
+function surfaceName(s: Surface) returns String
+function spaceName(s: Space) returns String
+function radiusName(r: Radius) returns String
+function alignName(a: Align) returns String
+function justifyName(j: Justify) returns String
+function textSizeName(s: TextSize) returns String
+function fontWeightName(w: FontWeight) returns String
+function maxWidthName(m: MaxWidth) returns String
+```
+
+#### `src/ui/style_ext.spur`
+
+```spur
+choice UiColor
+  Unset
+  Hex(value: String)
+  Rgba(r: Int, g: Int, b: Int, aPct: Int)
+  Token(name: String)
+end
+choice UiLength
+  Unset
+  Auto
+  FitContent
+  Px(value: Int)
+  Rem(value: Int)
+  RemTenths(tenths: Int)
+  Pct(value: Int)
+  Vw(value: Int)
+  Vh(value: Int)
+  Dvh(value: Int)
+end
+choice UiGradientKind
+  None
+  Linear
+  Linear3
+  Radial
+end
+record UiGradient
+  hasGradient: Bool
+  kind: UiGradientKind
+  angle: Int
+  from: UiColor
+  via: UiColor
+  to: UiColor
+end
+choice UiAnimation
+  Unset
+  FadeIn
+  SlideUp
+  SlideDown
+  ScaleIn
+  Float
+  Pulse
+end
+choice UiShadow
+  Unset
+  NoShadow
+  Xs
+  Sm
+  Md
+  Lg
+  Xl
+  Inner
+  Glow
+end
+choice UiBorderStyle
+  Unset
+  NoBorder
+  Solid
+  Dashed
+  Dotted
+end
+choice UiPosition
+  Unset
+  Static
+  Relative
+  Absolute
+  Fixed
+  Sticky
+end
+choice UiOverflow
+  Unset
+  Visible
+  Hidden
+  Auto
+  Scroll
+  Clip
+end
+choice UiTextAlign
+  Unset
+  Left
+  Center
+  Right
+  Justify
+end
+choice UiCursor
+  Unset
+  Default
+  Pointer
+  Text
+  Grab
+  Grabbing
+  Move
+  NotAllowed
+end
+choice UiTransition
+  Unset
+  NoTransition
+  Fast
+  Normal
+  Slow
+  Spring
+end
+choice UiDisplay
+  Unset
+  Hidden
+  Block
+  FlexRow
+  FlexCol
+  Grid
+end
+choice UiAspect
+  Unset
+  Square
+  Standard
+  Classic
+  Wide
+  Ultrawide
+end
+record StylePatch
+  bg: UiColor
+  fg: UiColor
+  borderColor: UiColor
+  gradient: UiGradient
+  textGradient: Bool
+  borderW: Int
+  borderStyle: UiBorderStyle
+  shadow: UiShadow
+  opacity: Int
+  blur: Int
+  backdropBlur: Int
+  radiusPx: Int
+  w: Int
+  h: Int
+  minW: Int
+  maxW: Int
+  minH: Int
+  maxH: Int
+  aspect: UiAspect
+  padX: Int
+  padY: Int
+  padT: Int
+  padR: Int
+  padB: Int
+  padL: Int
+  m: Int
+  mX: Int
+  mY: Int
+  mT: Int
+  mR: Int
+  mB: Int
+  mL: Int
+  gapPx: Int
+  display: UiDisplay
+  cols: Int
+  colSpan: Int
+  rowSpan: Int
+  pos: UiPosition
+  top: Int
+  right: Int
+  bottom: Int
+  left: Int
+  hasZ: Bool
+  z: Int
+  overflow: UiOverflow
+  shrink: Int
+  textAlign: UiTextAlign
+  fontPx: Int
+  lineH: Int
+  hasTrack: Bool
+  track: Int
+  lineClamp: Int
+  italic: Bool
+  underline: Bool
+  uppercase: Bool
+  truncate: Bool
+  cursor: UiCursor
+  transition: UiTransition
+  anim: UiAnimation
+  animDelayMs: Int
+  scale: Int
+  hasTx: Bool
+  tx: Int
+  hasTy: Bool
+  ty: Int
+  hasRot: Bool
+  rot: Int
+  container: Bool
+end
+choice MediaQuery
+  MinWidth(px: Int)
+  MaxWidth(px: Int)
+  WidthBetween(minPx: Int, maxPx: Int)
+  ContainerMin(px: Int)
+  ContainerMax(px: Int)
+  Touch
+  Mouse
+  Portrait
+  Landscape
+  PrefersDark
+  PrefersLight
+  ReducedMotion
+  HighContrast
+end
+record MediaRule
+  query: MediaQuery
+  patch: StylePatch
+end
+record ResponsiveStyle
+  base: StylePatch
+  hover: StylePatch
+  focus: StylePatch
+  active: StylePatch
+  sm: StylePatch
+  md: StylePatch
+  lg: StylePatch
+  xl: StylePatch
+  rules: List<MediaRule>
+end
+function clampRange(val: Int, lo: Int, hi: Int) returns Int
+function colorHex(hex: String) returns UiColor
+function colorRgb(r: Int, g: Int, b: Int) returns UiColor
+function colorRgba(r: Int, g: Int, b: Int, aPct: Int) returns UiColor
+function colorToken(name: String) returns UiColor
+function lenPx(n: Int) returns UiLength
+function lenRem(n: Int) returns UiLength
+function lenRemDec(whole: Int, tenths: Int) returns UiLength
+function lenPct(n: Int) returns UiLength
+function lenVw(n: Int) returns UiLength
+function lenVh(n: Int) returns UiLength
+function lenDvh(n: Int) returns UiLength
+function lenAuto() returns UiLength
+function lenFit() returns UiLength
+function noGradient() returns UiGradient
+function linearGradient(angle: Int, from: UiColor, to: UiColor) returns UiGradient
+function sxEmpty() returns StylePatch
+function rsEmpty() returns ResponsiveStyle effects [alloc]
+function isPatchEmpty(p: StylePatch) returns Bool
+function hasNonEmptyRule(rules: List<MediaRule>) returns Bool
+function isResponsiveEmpty(r: ResponsiveStyle) returns Bool
+```
+
+#### `src/ui/style_ext_helpers.spur`
+
+```spur
+function sxBg(p: StylePatch, color: UiColor) returns StylePatch
+function sxFg(p: StylePatch, color: UiColor) returns StylePatch
+function linearGradient3(angle: Int, from: UiColor, via: UiColor, to: UiColor) returns UiGradient
+function radialGradient(from: UiColor, to: UiColor) returns UiGradient
+function sxGradient(p: StylePatch, angle: Int, from: UiColor, to: UiColor) returns StylePatch
+function sxGradient3(p: StylePatch, angle: Int, from: UiColor, via: UiColor, to: UiColor) returns StylePatch
+function sxRadialGradient(p: StylePatch, from: UiColor, to: UiColor) returns StylePatch
+function sxTextGradient(p: StylePatch) returns StylePatch
+function sxBorder(p: StylePatch, width: Int, style: UiBorderStyle, color: UiColor) returns StylePatch
+function sxShadow(p: StylePatch, shadow: UiShadow) returns StylePatch
+function sxOpacity(p: StylePatch, pct: Int) returns StylePatch
+function sxBlur(p: StylePatch, px: Int) returns StylePatch
+function sxBackdropBlur(p: StylePatch, px: Int) returns StylePatch
+function sxRadiusPx(p: StylePatch, px: Int) returns StylePatch
+function sxWidth(p: StylePatch, w: UiLength) returns StylePatch
+function sxHeight(p: StylePatch, h: UiLength) returns StylePatch
+function sxSize(p: StylePatch, w: UiLength, h: UiLength) returns StylePatch
+function sxMinMax(p: StylePatch, minW: UiLength, maxW: UiLength, minH: UiLength, maxH: UiLength) returns StylePatch
+function sxAspect(p: StylePatch, aspect: UiAspect) returns StylePatch
+function sxPadXY(p: StylePatch, x: UiLength, y: UiLength) returns StylePatch
+function sxPadSides(p: StylePatch, t: UiLength, r: UiLength, b: UiLength, l: UiLength) returns StylePatch
+function sxMargin(p: StylePatch, all: UiLength) returns StylePatch
+function sxMarginXY(p: StylePatch, x: UiLength, y: UiLength) returns StylePatch
+function sxMarginSides(p: StylePatch, t: UiLength, r: UiLength, b: UiLength, l: UiLength) returns StylePatch
+function sxGapPx(p: StylePatch, px: Int) returns StylePatch
+function sxDisplay(p: StylePatch, display: UiDisplay) returns StylePatch
+function sxCols(p: StylePatch, cols: Int) returns StylePatch
+function sxColSpan(p: StylePatch, span: Int) returns StylePatch
+function sxRowSpan(p: StylePatch, span: Int) returns StylePatch
+function sxPosition( p: StylePatch, pos: UiPosition, top: UiLength, right: UiLength, bottom: UiLength, left: UiLength ) returns StylePatch
+function sxStickyTop(p: StylePatch, top: UiLength) returns StylePatch
+function sxZ(p: StylePatch, z: Int) returns StylePatch
+function sxOverflow(p: StylePatch, overflow: UiOverflow) returns StylePatch
+function sxShrink(p: StylePatch, shrink: Int) returns StylePatch
+function sxTextAlign(p: StylePatch, align: UiTextAlign) returns StylePatch
+function sxFontPx(p: StylePatch, px: Int) returns StylePatch
+function sxLineHeight(p: StylePatch, pct: Int) returns StylePatch
+function sxTrack(p: StylePatch, track: Int) returns StylePatch
+function sxLineClamp(p: StylePatch, lines: Int) returns StylePatch
+function sxTruncate(p: StylePatch) returns StylePatch
+function sxItalic(p: StylePatch) returns StylePatch
+function sxUnderline(p: StylePatch) returns StylePatch
+function sxUppercase(p: StylePatch) returns StylePatch
+function sxCursor(p: StylePatch, cursor: UiCursor) returns StylePatch
+function sxTransition(p: StylePatch, transition: UiTransition) returns StylePatch
+function sxAnimate(p: StylePatch, anim: UiAnimation) returns StylePatch
+function sxAnimDelay(p: StylePatch, ms: Int) returns StylePatch
+function sxStagger(p: StylePatch, index: Int, stepMs: Int) returns StylePatch
+function sxScale(p: StylePatch, pct: Int) returns StylePatch
+function sxTranslate(p: StylePatch, tx: Int, ty: Int) returns StylePatch
+function sxRotate(p: StylePatch, deg: Int) returns StylePatch
+function sxContainer(p: StylePatch) returns StylePatch
+function rsOf(base: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsHover(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsFocus(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsActive(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsSm(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsMd(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsLg(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsXl(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+function rsWhen(rs: ResponsiveStyle, query: MediaQuery, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsMinWidth(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsMaxWidth(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsWidthBetween(rs: ResponsiveStyle, minPx: Int, maxPx: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsContainerMin(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsContainerMax(rs: ResponsiveStyle, px: Int, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsTouch(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsMouse(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsPortrait(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsLandscape(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsPrefersDark(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsPrefersLight(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsReducedMotion(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsHighContrast(rs: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle effects [alloc]
+function sxHoverLift(base: StylePatch) returns ResponsiveStyle effects [alloc]
+```
+
+#### `src/ui/style_ext_format.spur`
+
+```spur
+function isValidHexColor(s: String) returns Bool
+function isValidTokenName(s: String) returns Bool
+function isValidVarColor(s: String) returns Bool
+function isValidRgbaColor(s: String) returns Bool
+function isValidColorStr(s: String) returns Bool
+function formatColor(c: UiColor) returns String effects [alloc]
+function isValidLengthStr(s: String) returns Bool
+function formatLength(len: UiLength) returns String effects [alloc]
+function packLength(len: UiLength) returns Int
+function unpackLength(packed: Int) returns UiLength
+```
+
+#### `src/ui/style_ext_codec.spur`
+
+```spur
+function shadowName(s: UiShadow) returns String
+function borderStyleName(b: UiBorderStyle) returns String
+function positionName(p: UiPosition) returns String
+function overflowName(o: UiOverflow) returns String
+function textAlignName(a: UiTextAlign) returns String
+function cursorName(c: UiCursor) returns String
+function transitionName(t: UiTransition) returns String
+function animationName(a: UiAnimation) returns String
+function displayName(d: UiDisplay) returns String
+function aspectName(a: UiAspect) returns String
+function encodeResponsiveStyle(edit doc: stdlib::json::JsonDoc, rs: ResponsiveStyle) returns Int effects [alloc]
+```
+
+#### `src/ui/style_compose.spur`
+
+```spur
+function mergePatch(base: StylePatch, over: StylePatch) returns StylePatch
+function composePatches(patches: List<StylePatch>) returns StylePatch
+function mergeStyle(base: ResponsiveStyle, over: ResponsiveStyle) returns ResponsiveStyle effects [alloc]
+function composeStyles(styles: List<ResponsiveStyle>) returns ResponsiveStyle effects [alloc]
+```
+
+#### `src/ui/a11y.spur`
+
+```spur
+choice AriaRole
+  Unset
+  Combobox
+  Listbox
+  Option
+  Menu
+  Menuitem
+  Tablist
+  Tab
+  Tabpanel
+  Switch
+  Alert
+  Status
+  Dialog
+  Tooltip
+  Region
+  Search
+  Navigation
+  Progressbar
+  Group
+  Table
+  Grid
+  Row
+  Columnheader
+  Gridcell
+end
+choice TriState
+  Unset
+  No
+  Yes
+end
+choice AriaLive
+  Unset
+  Polite
+  Assertive
+end
+choice AriaPopup
+  Unset
+  Listbox
+  Menu
+  Dialog
+  True
+end
+choice AriaSort
+  Unset
+  None
+  Ascending
+  Descending
+end
+record UiA11y
+  role: AriaRole
+  expanded: TriState
+  selected: TriState
+  pressed: TriState
+  checked: TriState
+  invalid: Bool
+  required: Bool
+  modal: Bool
+  busy: Bool
+  live: AriaLive
+  hasPopup: AriaPopup
+  sort: AriaSort
+  controls: String
+  describedBy: String
+  labelledBy: String
+  activeDescendant: String
+  hasTabIndex: Bool
+  tabIndex: Int
+  navKeys: Bool
+  dismissOutside: Bool
+end
+function a11yEmpty() returns UiA11y
+function isValidAriaId(s: String) returns Bool
+function isValidAriaIdList(s: String) returns Bool
+function isA11yEmpty(a: UiA11y) returns Bool
+function ariaRoleName(r: AriaRole) returns String
+function ariaLiveName(l: AriaLive) returns String
+function ariaPopupName(p: AriaPopup) returns String
+function ariaSortName(s: AriaSort) returns String
+function a11yRole(a: UiA11y, role: AriaRole) returns UiA11y
+function a11yExpanded(a: UiA11y, expanded: Bool) returns UiA11y
+function a11ySelected(a: UiA11y, selected: Bool) returns UiA11y
+function a11yPressed(a: UiA11y, pressed: Bool) returns UiA11y
+function a11yChecked(a: UiA11y, checked: Bool) returns UiA11y
+function a11yInvalid(a: UiA11y, invalid: Bool) returns UiA11y
+function a11yRequired(a: UiA11y, required: Bool) returns UiA11y
+function a11yModal(a: UiA11y, modal: Bool) returns UiA11y
+function a11yBusy(a: UiA11y, busy: Bool) returns UiA11y
+function a11yLive(a: UiA11y, live: AriaLive) returns UiA11y
+function a11yHasPopup(a: UiA11y, popup: AriaPopup) returns UiA11y
+function a11ySort(a: UiA11y, sort: AriaSort) returns UiA11y
+function a11yControls(a: UiA11y, id: String) returns UiA11y
+function a11yDescribedBy(a: UiA11y, ids: String) returns UiA11y
+function a11yLabelledBy(a: UiA11y, ids: String) returns UiA11y
+function a11yActiveDescendant(a: UiA11y, id: String) returns UiA11y
+function a11yTabIndex(a: UiA11y, idx: Int) returns UiA11y
+function a11yNavKeys(a: UiA11y, enabled: Bool) returns UiA11y
+function a11yDismissOutside(a: UiA11y, enabled: Bool) returns UiA11y
+function encodeA11y(edit doc: stdlib::json::JsonDoc, a: UiA11y) returns Int effects [alloc]
+function putA11y(edit doc: stdlib::json::JsonDoc, objId: Int, a: UiA11y) effects [alloc]
+```
+
+#### `src/ui/svg_shapes.spur`
+
+```spur
+choice SvgShapeKind
+  Path
+  Circle
+  Rect
+  Line
+end
+record SvgShape
+  kind: SvgShapeKind
+  d: String
+  x: Int
+  y: Int
+  w: Int
+  h: Int
+  r: Int
+  rx: Int
+  x2: Int
+  y2: Int
+  fill: UiColor
+  stroke: UiColor
+  strokeWidth: Int
+  opacity: Int
+end
+function svgPathShape(d: String, fill: UiColor, stroke: UiColor, strokeWidth: Int) returns SvgShape
+function svgCircleShape(cx: Int, cy: Int, r: Int, fill: UiColor, stroke: UiColor, strokeWidth: Int) returns SvgShape
+function svgRectShape( x: Int, y: Int, w: Int, h: Int, rx: Int, fill: UiColor, stroke: UiColor, strokeWidth: Int ) returns SvgShape
+function svgLineShape(x1: Int, y1: Int, x2: Int, y2: Int, stroke: UiColor, strokeWidth: Int) returns SvgShape
+function svgShapeOpacity(shape: SvgShape, opacity: Int) returns SvgShape
+function isValidSvgPath(d: String) returns Bool
+function encodeSvgShapes(edit doc: stdlib::json::JsonDoc, shapes: List<SvgShape>) returns Int effects [alloc]
+```
+
+#### `src/ui/builders.spur`
+
+```spur
+function uiTreeNew() returns UiTree effects [alloc]
+function uiTreeDrop(take tree: UiTree) effects [alloc]
+function blankNode(kind: NodeKind, style: UiStyle) returns UiNodeRec effects [alloc]
+function pushNode(edit tree: UiTree, node: UiNodeRec) returns Int effects [alloc]
+function isAncestorOrSelf(tree: UiTree, candidate: Int, start: Int) returns Bool
+function addChild(edit tree: UiTree, parent: Int, child: Int) returns Bool effects [alloc]
+function setKey(edit tree: UiTree, node: Int, key: String) returns Bool effects [alloc]
+function setId(edit tree: UiTree, node: Int, id: String) returns Bool effects [alloc]
+function setAriaLabel(edit tree: UiTree, node: Int, label: String) returns Bool effects [alloc]
+function setDisabled(edit tree: UiTree, node: Int, disabled: Bool) returns Bool effects [alloc]
+function setReadOnly(edit tree: UiTree, nodeId: Int, readOnly: Bool) returns Bool effects [alloc]
+function setInputType(edit tree: UiTree, nodeId: Int, kind: InputType) returns Bool effects [alloc]
+function setDir(edit tree: UiTree, nodeId: Int, dir: TextDir) returns Bool effects [alloc]
+function setCustomStyle(edit tree: UiTree, nodeId: Int, sx: ResponsiveStyle) returns Bool effects [alloc]
+function setPatch(edit tree: UiTree, nodeId: Int, patch: StylePatch) returns Bool effects [alloc]
+function setA11y(edit tree: UiTree, nodeId: Int, a11y: UiA11y) returns Bool effects [alloc]
+function onScroll(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+function onHover(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+function onFocus(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+function onPointer(edit tree: UiTree, nodeId: Int) returns Bool effects [alloc]
+function row(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]
+function col(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]
+function stack(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]
+function scroll(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]
+function grid(edit tree: UiTree, cols: Int, style: UiStyle) returns Int effects [alloc]
+function box(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]
+function text(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+function heading(edit tree: UiTree, level: Int, content: String, style: UiStyle) returns Int effects [alloc]
+function button(edit tree: UiTree, id: String, label: String, style: UiStyle) returns Int effects [alloc]
+function input(edit tree: UiTree, id: String, value: String, placeholder: String, style: UiStyle) returns Int effects [alloc]
+function toggle(edit tree: UiTree, id: String, label: String, checked: Bool, style: UiStyle) returns Int effects [alloc]
+function link(edit tree: UiTree, href: String, label: String, style: UiStyle) returns Int effects [alloc]
+function code(edit tree: UiTree, source: String, style: UiStyle) returns Int effects [alloc]
+function badge(edit tree: UiTree, label: String, style: UiStyle) returns Int effects [alloc]
+function image(edit tree: UiTree, src: String, alt: String, style: UiStyle) returns Int effects [alloc]
+function island(edit tree: UiTree, name: String, chunk: String, style: UiStyle) returns Int effects [alloc]
+function spacer(edit tree: UiTree) returns Int effects [alloc]
+function frameNew(title: String, tree: UiTree, root: Int) returns UiFrame effects [alloc]
+function setFrameState(edit frame: UiFrame, state: String)
+function pushCmd(edit frame: UiFrame, cmd: AppCmd) effects [alloc]
+function cmdNavigate(path: String, replace: Bool) returns AppCmd
+function cmdTitle(text: String) returns AppCmd
+function cmdKvGet(id: String, key: String) returns AppCmd
+function cmdKvSet(id: String, key: String, value: String) returns AppCmd
+function cmdKvDel(id: String, key: String) returns AppCmd
+function cmdDbGet(id: String, store: String, key: String) returns AppCmd
+function cmdDbPut(id: String, store: String, key: String, value: String) returns AppCmd
+function cmdDbDel(id: String, store: String, key: String) returns AppCmd
+function cmdDbList(id: String, store: String) returns AppCmd
+function cmdHttpFetch(id: String, method: String, url: String, body: String) returns AppCmd
+function cmdCookieGet(id: String, name: String) returns AppCmd
+function cmdCookieSet(id: String, name: String, value: String, maxAge: Int) returns AppCmd
+function cmdPrefetchChunk(chunk: String) returns AppCmd
+function cmdClipboardCopy(id: String, text: String) returns AppCmd
+```
+
+#### `src/ui/builders_ext.spur`
+
+```spur
+function inputOf(edit tree: UiTree, kind: InputType, placeholder: String, value: String, style: UiStyle) returns Int effects [alloc]
+function textarea(edit tree: UiTree, id: String, value: String, placeholder: String, style: UiStyle) returns Int effects [alloc]
+function select(edit tree: UiTree, id: String, value: String, style: UiStyle) returns Int effects [alloc]
+function selectOption(edit tree: UiTree, value: String, label: String) returns Int effects [alloc]
+function dialog(edit tree: UiTree, id: String, title: String, open: Bool, style: UiStyle) returns Int effects [alloc]
+function divider(edit tree: UiTree, style: UiStyle) returns Int effects [alloc]
+function svg(edit tree: UiTree, viewBox: String, svgPath: String, style: UiStyle) returns Int effects [alloc]
+function svgMulti(edit tree: UiTree, viewBox: String, shapes: List<SvgShape>, style: UiStyle) returns Int effects [alloc]
+function span(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+function strong(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+function em(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+function inlineCode(edit tree: UiTree, content: String, style: UiStyle) returns Int effects [alloc]
+function cmdSetTheme(theme: String) returns AppCmd
+function cmdSetThemeTokensRaw(value: String) returns AppCmd
+function cmdSetTimeout(id: String, ms: Int) returns AppCmd
+function cmdCancelTimer(id: String) returns AppCmd
+function cmdFocus(id: String) returns AppCmd
+function cmdScrollTo(target: String, behavior: String) returns AppCmd
+function cmdSetMeta(key: String, value: String) returns AppCmd
+function cmdShortcutAdd(id: String, combo: String) returns AppCmd
+function cmdShortcutDel(id: String) returns AppCmd
+function cmdWsConnect(id: String, url: String) returns AppCmd
+function cmdWsSend(id: String, value: String) returns AppCmd
+function cmdWsClose(id: String) returns AppCmd
+function cmdSseConnect(id: String, url: String) returns AppCmd
+function cmdSseClose(id: String) returns AppCmd
+function cmdPickFile(id: String, accept: String) returns AppCmd
+function cmdDownloadBlob(id: String, filename: String, mime: String, content: String) returns AppCmd
+```
+
+#### `src/ui/codec.spur`
+
+```spur
+function wireVersion() returns Int
+function maxEventKeys() returns Int
+function encodeFrame(frame: UiFrame) returns String effects [alloc]
+function decodeEvent(raw: String) returns Result<UiEvent, String> effects [alloc]
+```
+
+### `spur.ui.theme` (`use spur::ui::theme`)
+
+Source files: `src/ui/theme.spur`
+
+#### `src/ui/theme.spur`
+
+```spur
+record UiTheme
+  colorScheme: String
+  bg: String
+  fg: String
+  fgMuted: String
+  surface: String
+  surfaceRaised: String
+  surfaceSunken: String
+  border: String
+  borderStrong: String
+  primary: String
+  onPrimary: String
+  accent: String
+  info: String
+  success: String
+  warn: String
+  danger: String
+  focus: String
+  fontSans: String
+  fontMono: String
+  fontUrl: String
+  radiusScale: String
+  density: String
+end
+function themeEmpty() returns UiTheme
+function themeNeutralDark() returns UiTheme
+function themeNeutralLight() returns UiTheme
+function themeMidnight() returns UiTheme
+function themeForest() returns UiTheme
+function themeRose() returns UiTheme
+function themeHighContrast() returns UiTheme
+function themeApolloDark() returns UiTheme
+function themeApolloLight() returns UiTheme
+function isValidFontStack(s: String) returns Bool
+function isValidFontUrl(url: String) returns Bool
+function themeWithFont(theme: UiTheme, fontSans: String, fontUrl: String) returns UiTheme
+function encodeThemeJson(theme: UiTheme) returns String effects [alloc]
+function cmdSetThemeTokens(theme: UiTheme) returns spur::ui::AppCmd effects [alloc]
+```
+
+### `spur.ui.layout` (`use spur::ui::layout`)
+
+Source files: `src/ui/layout.spur`
+
+#### `src/ui/layout.spur`
+
+```spur
+choice Layer
+  Base
+  Sticky
+  Dropdown
+  Overlay
+  Modal
+  Toast
+end
+function layerZ(layer: Layer) returns Int
+function sxLayer(p: StylePatch, layer: Layer) returns StylePatch
+function sxFillWidth(p: StylePatch) returns StylePatch
+function sxFillHeight(p: StylePatch) returns StylePatch
+function sxFill(p: StylePatch) returns StylePatch
+function sxFullScreen(p: StylePatch) returns StylePatch
+function sxHug(p: StylePatch) returns StylePatch
+function sxFixed(p: StylePatch, wPx: Int, hPx: Int) returns StylePatch
+function sxSquare(p: StylePatch, px: Int) returns StylePatch
+function sxFrostedGlass(p: StylePatch) returns StylePatch
+function sxGlassSurface(p: StylePatch) returns StylePatch
+function sxInteractiveCard() returns ResponsiveStyle effects [alloc]
+function sxInteractiveButton() returns ResponsiveStyle effects [alloc]
+function rsHideOnMobile(base: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsShowOnMobileOnly(base: StylePatch) returns ResponsiveStyle effects [alloc]
+function rsStackToRow() returns ResponsiveStyle effects [alloc]
+function rsResponsiveCols(baseCols: Int, mdCols: Int, lgCols: Int) returns ResponsiveStyle effects [alloc]
+function responsiveGrid( edit tree: UiTree, baseCols: Int, mdCols: Int, lgCols: Int, gap: Space, children: List<Int> ) returns Int effects [alloc]
+function responsiveStack(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+function stickyHeader(edit tree: UiTree, child: Int) returns Int effects [alloc]
+function styledBox(edit tree: UiTree, rs: ResponsiveStyle, children: List<Int>) returns Int effects [alloc]
+function styledCard(edit tree: UiTree, rs: ResponsiveStyle, children: List<Int>) returns Int effects [alloc]
+function styledButton(edit tree: UiTree, id: String, label: String, rs: ResponsiveStyle) returns Int effects [alloc]
+function styledText(edit tree: UiTree, content: String, rs: ResponsiveStyle) returns Int effects [alloc]
+function toastBanner(edit tree: UiTree, title: String, message: String, tone: Tone, dismissId: String) returns Int effects [alloc]
+```
+
+### `spur.ui.icons` (`use spur::ui::icons`)
+
+Source files: `src/ui/icons.spur`
+
+#### `src/ui/icons.spur`
+
+```spur
+function icon(edit tree: UiTree, pathData: String, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconSearch(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconPlus(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconCheck(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconClose(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconSun(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconMoon(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconArrowRight(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconSparkles(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconPalette(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconSliders(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconLayers(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+function iconMenu(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+```
+
+### `spur.ui.kit` (`use spur::ui::kit`)
+
+Source files: `src/ui/kit.spur`
+
+#### `src/ui/kit.spur`
+
+```spur
+record SelectChoice
+  value: String
+  label: String
+end
+function stylePad(s: UiStyle, pad: Space) returns UiStyle
+function styleGap(s: UiStyle, gap: Space) returns UiStyle
+function styleTone(s: UiStyle, tone: Tone) returns UiStyle
+function styleSurface(s: UiStyle, surface: Surface) returns UiStyle
+function styleRadius(s: UiStyle, radius: Radius) returns UiStyle
+function styleAlign(s: UiStyle, align: Align) returns UiStyle
+function styleJustify(s: UiStyle, justify: Justify) returns UiStyle
+function styleText(s: UiStyle, size: TextSize, weight: FontWeight) returns UiStyle
+function styleMaxW(s: UiStyle, maxW: MaxWidth) returns UiStyle
+function styleCols(s: UiStyle, cols: Int) returns UiStyle
+function styleGrow(s: UiStyle) returns UiStyle
+function styleWrap(s: UiStyle) returns UiStyle
+function styleMono(s: UiStyle) returns UiStyle
+function addChildren(edit tree: UiTree, parent: Int, children: List<Int>) returns Bool effects [alloc]
+function vstack(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+function hstack(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+function hstackBetween(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+function center(edit tree: UiTree, child: Int) returns Int effects [alloc]
+function gridCols(edit tree: UiTree, cols: Int, gap: Space, children: List<Int>) returns Int effects [alloc]
+function pageShell(edit tree: UiTree, maxWidth: MaxWidth, children: List<Int>) returns Int effects [alloc]
+function card(edit tree: UiTree, title: String, children: List<Int>) returns Int effects [alloc]
+function glassCard(edit tree: UiTree, title: String, children: List<Int>) returns Int effects [alloc]
+function section(edit tree: UiTree, title: String, subtitle: String, children: List<Int>) returns Int effects [alloc]
+function primaryButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+function ghostButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+function dangerButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+function disabledButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+function mutedText(edit tree: UiTree, content: String) returns Int effects [alloc]
+function leadText(edit tree: UiTree, content: String) returns Int effects [alloc]
+function pillBadge(edit tree: UiTree, label: String, tone: Tone) returns Int effects [alloc]
+function codeSnippet(edit tree: UiTree, content: String) returns Int effects [alloc]
+function navLink(edit tree: UiTree, label: String, href: String, active: Bool) returns Int effects [alloc]
+function labeledInput(edit tree: UiTree, id: String, label: String, placeholder: String, value: String) returns Int effects [alloc]
+function labeledTextarea(edit tree: UiTree, id: String, label: String, placeholder: String, value: String) returns Int effects [alloc]
+function labeledToggle(edit tree: UiTree, id: String, label: String, checked: Bool) returns Int effects [alloc]
+function labeledSelect( edit tree: UiTree, id: String, label: String, selected: String, options: List<SelectChoice> ) returns Int effects [alloc]
+```
+
+### `spur.ui.components` (`use spur::ui::components`)
+
+Source files: `src/ui/components.spur`, `src/ui/components_ext.spur`
+
+#### `src/ui/components.spur`
+
+```spur
+record NavItem
+  label: String
+  href: String
+  active: Bool
+end
+record TabItem
+  id: String
+  label: String
+end
+record KeyValueItem
+  label: String
+  value: String
+end
+function navbar( edit tree: UiTree, brand: String, brandHref: String, links: List<NavItem>, actions: List<Int> ) returns Int effects [alloc]
+function heroBanner(edit tree: UiTree, eyebrow: String, title: String, subtitle: String, actions: List<Int>) returns Int effects [alloc]
+function statCard(edit tree: UiTree, label: String, value: String, delta: String, tone: Tone) returns Int effects [alloc]
+function alertBanner(edit tree: UiTree, title: String, message: String, tone: Tone, dismissId: String) returns Int effects [alloc]
+function emptyState( edit tree: UiTree, title: String, message: String, actionId: String, actionLabel: String ) returns Int effects [alloc]
+function tabBar(edit tree: UiTree, activeId: String, tabs: List<TabItem>) returns Int effects [alloc]
+function modalDialog( edit tree: UiTree, id: String, title: String, open: Bool, bodyChildren: List<Int>, footerChildren: List<Int> ) returns Int effects [alloc]
+function dataTable(edit tree: UiTree, headers: List<String>, rows: List<List<String>>) returns Int effects [alloc]
+function keyValueList(edit tree: UiTree, items: List<KeyValueItem>) returns Int effects [alloc]
+function searchBar(edit tree: UiTree, inputId: String, query: String, placeholder: String, resultCount: Int) returns Int effects [alloc]
+function progressSummary(edit tree: UiTree, label: String, current: Int, total: Int, tone: Tone) returns Int effects [alloc]
+```
+
+#### `src/ui/components_ext.spur`
+
+```spur
+record MenuItem
+  id: String
+  label: String
+  danger: Bool
+  disabled: Bool
+end
+record AccordionItem
+  id: String
+  title: String
+  body: String
+  open: Bool
+end
+function cardWith(edit tree: UiTree, title: String, rs: ResponsiveStyle, children: List<Int>) returns Int effects [alloc]
+function buttonWith(edit tree: UiTree, id: String, label: String, rs: ResponsiveStyle) returns Int effects [alloc]
+function modalWith( edit tree: UiTree, id: String, title: String, open: Bool, rs: ResponsiveStyle, bodyChildren: List<Int>, footerChildren: List<Int> ) returns Int effects [alloc]
+function navbarWith( edit tree: UiTree, brand: String, brandHref: String, links: List<NavItem>, actions: List<Int>, rs: ResponsiveStyle ) returns Int effects [alloc]
+function heroWith( edit tree: UiTree, eyebrow: String, title: String, subtitle: String, actions: List<Int>, rs: ResponsiveStyle ) returns Int effects [alloc]
+function statCardWith( edit tree: UiTree, label: String, value: String, delta: String, tone: Tone, rs: ResponsiveStyle ) returns Int effects [alloc]
+function alertWith( edit tree: UiTree, title: String, message: String, tone: Tone, dismissId: String, rs: ResponsiveStyle ) returns Int effects [alloc]
+function tabBarWith(edit tree: UiTree, activeId: String, tabs: List<TabItem>, rs: ResponsiveStyle) returns Int effects [alloc]
+function dataTableWith( edit tree: UiTree, headers: List<String>, rows: List<List<String>>, rs: ResponsiveStyle ) returns Int effects [alloc]
+function popoverBox( edit tree: UiTree, triggerId: String, triggerLabel: String, open: Bool, contentChildren: List<Int> ) returns Int effects [alloc]
+function dropdownMenu( edit tree: UiTree, triggerId: String, triggerLabel: String, open: Bool, items: List<MenuItem> ) returns Int effects [alloc]
+function tooltipBox(edit tree: UiTree, triggerChild: Int, tipText: String, visible: Bool) returns Int effects [alloc]
+function drawerPanel( edit tree: UiTree, id: String, title: String, open: Bool, side: String, bodyChildren: List<Int> ) returns Int effects [alloc]
+function accordion(edit tree: UiTree, items: List<AccordionItem>) returns Int effects [alloc]
+function splitPane(edit tree: UiTree, sidebarWidthPx: Int, sidebarChild: Int, mainChild: Int) returns Int effects [alloc]
+```
+
+### `spur.ui.app` (`use spur::ui::app`)
+
+Source files: `src/ui/app.spur`
+
+#### `src/ui/app.spur`
+
+```spur
+record Page
+  title: String
+  state: String
+  hasState: Bool
+  tree: UiTree
+  cmds: List<AppCmd>
+end
+function pageNew(title: String) returns Page effects [alloc]
+function pageWithState(edit page: Page, state: String)
+function pageEmit(edit page: Page, cmd: AppCmd) effects [alloc]
+function pageNavigate(edit page: Page, path: String, replace: Bool) effects [alloc]
+function pageTheme(edit page: Page, theme: String) effects [alloc]
+function pageApplyTheme(edit page: Page, theme: spur::ui::theme::UiTheme) effects [alloc]
+function pageFocus(edit page: Page, id: String) effects [alloc]
+function pageTimeout(edit page: Page, id: String, ms: Int) effects [alloc]
+function pageFinish(take page: Page, root: Int) returns UiFrame
+function pageEncode(take page: Page, root: Int) returns String effects [alloc]
+function isClick(ev: UiEvent, id: String) returns Bool
+function isInput(ev: UiEvent, id: String) returns Bool
+function isToggle(ev: UiEvent, id: String) returns Bool
+function isSubmit(ev: UiEvent, id: String) returns Bool
+function isRoute(ev: UiEvent) returns Bool
+function isKey(ev: UiEvent, id: String) returns Bool
+function isTimer(ev: UiEvent, id: String) returns Bool
+function isClose(ev: UiEvent, id: String) returns Bool
+function isHttp(ev: UiEvent, id: String) returns Bool
+function isKv(ev: UiEvent, id: String) returns Bool
+function isFile(ev: UiEvent, id: String) returns Bool
+function isViewport(ev: UiEvent) returns Bool
+function isBack(ev: UiEvent) returns Bool
+function isScroll(ev: UiEvent, id: String) returns Bool
+function isHover(ev: UiEvent, id: String) returns Bool
+function isFocus(ev: UiEvent, id: String) returns Bool
+function isPointer(ev: UiEvent, id: String) returns Bool
+```
+
+### `spur.ui.a11y` (`use spur::ui::a11y`)
+
+Source files: `src/ui/a11y_controls.spur`
+
+#### `src/ui/a11y_controls.spur`
+
+```spur
+record CustomOption
+  value: String
+  label: String
+  description: String
+  disabled: Bool
+end
+function selectNextIndex(current: Int, count: Int, keyName: String) returns Int
+function customSelect( edit tree: UiTree, id: String, label: String, selectedValue: String, open: Bool, activeIndex: Int, options: List<CustomOption>, triggerRs: ResponsiveStyle, menuRs: ResponsiveStyle ) returns Int effects [alloc]
+function combobox( edit tree: UiTree, id: String, label: String, query: String, selectedValue: String, open: Bool, activeIndex: Int, options: List<CustomOption>, inputRs: ResponsiveStyle, menuRs: ResponsiveStyle ) returns Int effects [alloc]
+function customSwitch(edit tree: UiTree, id: String, label: String, checked: Bool, trackRs: ResponsiveStyle) returns Int effects [alloc]
+function customField( edit tree: UiTree, id: String, label: String, value: String, placeholder: String, helperText: String, errorText: String, required: Bool, inputRs: ResponsiveStyle ) returns Int effects [alloc]
+```
+
+### `spur.ui.rich` (`use spur::ui::rich`)
+
+Source files: `src/ui/rich_text.spur`
+
+#### `src/ui/rich_text.spur`
+
+```spur
+choice InlineRun
+  Plain(text: String)
+  Bold(text: String)
+  Italic(text: String)
+  Code(text: String)
+  Link(text: String, href: String)
+  Toned(text: String, tone: Tone)
+end
+function richParagraph(edit tree: UiTree, runs: List<InlineRun>, style: UiStyle) returns Int effects [alloc]
+function highlightCode(edit tree: UiTree, lang: String, source: String) returns Int effects [alloc]
+```
+
+### `spur.ui.mask` (`use spur::ui::mask`)
+
+Source files: `src/ui/input_mask.spur`
+
+#### `src/ui/input_mask.spur`
+
+```spur
+function stripNonDigits(raw: String) returns String effects [alloc]
+function stripNonAlnum(raw: String) returns String effects [alloc]
+function applyMask(raw: String, pattern: String) returns String effects [alloc]
+function maskPhoneUs(raw: String) returns String effects [alloc]
+function maskDateIso(raw: String) returns String effects [alloc]
+function maskDateUs(raw: String) returns String effects [alloc]
+function maskCardNumber(raw: String) returns String effects [alloc]
+function maskCardExpiry(raw: String) returns String effects [alloc]
+function maskZipUs(raw: String) returns String effects [alloc]
+function maskCurrency(raw: String, symbol: String) returns String effects [alloc]
+```
+
+### `spur.ui.forms` (`use spur::ui::forms`)
+
+Source files: `src/ui/forms.spur`
+
+#### `src/ui/forms.spur`
+
+```spur
+choice FieldRule
+  Required
+  MinLen(n: Int)
+  MaxLen(n: Int)
+  Contains(needle: String)
+  IsEmail
+  IsInt
+  MatchesField(otherName: String)
+end
+record FormField
+  name: String
+  label: String
+  value: String
+  placeholder: String
+  helper: String
+  error: String
+  touched: Bool
+  required: Bool
+  rules: List<FieldRule>
+end
+record FormState
+  fields: List<FormField>
+  submitted: Bool
+end
+function formNew() returns FormState effects [alloc]
+function formValue(form: FormState, name: String) returns String
+function formError(form: FormState, name: String) returns String
+function formAddField( form: FormState, name: String, label: String, placeholder: String, helper: String, rules: List<FieldRule> ) returns FormState effects [alloc]
+function formSetValue(form: FormState, name: String, value: String) returns FormState effects [alloc]
+function formValidate(form: FormState) returns FormState effects [alloc]
+function formTouchAll(form: FormState) returns FormState effects [alloc]
+function formIsValid(form: FormState) returns Bool
+function formFieldView(edit tree: UiTree, form: FormState, name: String, inputRs: ResponsiveStyle) returns Int effects [alloc]
+```
+
+### `spur.ui.datagrid` (`use spur::ui::datagrid`)
+
+Source files: `src/ui/datagrid.spur`
+
+#### `src/ui/datagrid.spur`
+
+```spur
+choice SortDir
+  None
+  Asc
+  Desc
+end
+record GridColumn
+  key: String
+  label: String
+  sortable: Bool
+end
+record GridRow
+  id: String
+  cells: List<String>
+end
+record GridState
+  sortCol: Int
+  sortDir: SortDir
+  selectedIds: List<String>
+  pageOffset: Int
+  pageSize: Int
+  filterQuery: String
+end
+function gridStateNew(pageSize: Int) returns GridState effects [alloc]
+function gridToggleSort(state: GridState, colIndex: Int) returns GridState
+function gridIsSelected(state: GridState, rowId: String) returns Bool
+function gridSelectedCount(state: GridState) returns Int
+function gridToggleSelect(state: GridState, rowId: String) returns GridState effects [alloc]
+function gridSetPage(state: GridState, offset: Int) returns GridState
+function gridFilterAndSort(state: GridState, rows: List<GridRow>) returns List<GridRow> effects [alloc]
+function gridWindow(rows: List<GridRow>, offset: Int, pageSize: Int) returns List<GridRow> effects [alloc]
+function dataGridView( edit tree: UiTree, idPrefix: String, state: GridState, cols: List<GridColumn>, rows: List<GridRow> ) returns Int effects [alloc]
+```
+
+### `spur.ui.table` (`use spur::ui::table`)
+
+Source files: `src/ui/table.spur`
+
+#### `src/ui/table.spur`
+
+```spur
+record TableColumn
+  key: String
+  label: String
+  sortable: Bool
+  align: UiTextAlign
+  widthPx: Int
+end
+record TableState
+  sortCol: Int
+  sortDir: spur::ui::datagrid::SortDir
+  selectedIds: List<String>
+  activeRowIndex: Int
+  scrollTop: Int
+  filterQuery: String
+end
+record TableRowView
+  id: String
+  cells: List<Int>
+end
+function tableStateNew() returns TableState effects [alloc]
+function tableToggleSort(state: TableState, colIndex: Int) returns TableState
+function tableIsSelected(state: TableState, rowId: String) returns Bool
+function tableToggleRow(state: TableState, rowId: String) returns TableState effects [alloc]
+function tableSelectAll(state: TableState, allIds: List<String>) returns TableState effects [alloc]
+function tableClearSelection(state: TableState) returns TableState effects [alloc]
+function tableAllSelected(state: TableState, allIds: List<String>) returns Bool
+function tableMoveActiveRow(state: TableState, rowCount: Int, keyName: String) returns TableState
+function tableSetScroll(state: TableState, scrollTop: Int) returns TableState
+function tableRootA11y(label: String) returns UiA11y
+function tableHeaderCellA11y(col: TableColumn, colIndex: Int, state: TableState) returns UiA11y
+function tableRowA11y(selected: Bool, active: Bool) returns UiA11y
+function tableCellA11y() returns UiA11y
+function tableStickyHeaderRow( edit tree: UiTree, idPrefix: String, cols: List<TableColumn>, state: TableState, headerRs: ResponsiveStyle ) returns Int effects [alloc]
+function tableNodeRow( edit tree: UiTree, idPrefix: String, row: TableRowView, cols: List<TableColumn>, selected: Bool, active: Bool, rowRs: ResponsiveStyle ) returns Int effects [alloc]
+function tableScrollable( edit tree: UiTree, id: String, label: String, heightPx: Int, headerNode: Int, visibleRowNodes: List<Int>, topSpacerPx: Int, bottomSpacerPx: Int, tableRs: ResponsiveStyle ) returns Int effects [alloc]
+```
+
+### `spur.ui.palette` (`use spur::ui::palette`)
+
+Source files: `src/ui/command_palette.spur`
+
+#### `src/ui/command_palette.spur`
+
+```spur
+record PaletteCommand
+  id: String
+  title: String
+  category: String
+  shortcut: String
+  keywords: String
+end
+record PaletteState
+  open: Bool
+  query: String
+  activeIndex: Int
+end
+record ToastEntry
+  id: String
+  title: String
+  message: String
+  tone: Tone
+end
+record ToastQueue
+  items: List<ToastEntry>
+  maxVisible: Int
+end
+function paletteStateNew() returns PaletteState
+function paletteOpen(s: PaletteState) returns PaletteState
+function paletteClose(s: PaletteState) returns PaletteState
+function paletteSetQuery(s: PaletteState, q: String) returns PaletteState
+function paletteFilter(query: String, commands: List<PaletteCommand>) returns List<PaletteCommand> effects [alloc]
+function paletteView(edit tree: UiTree, id: String, state: PaletteState, commands: List<PaletteCommand>) returns Int effects [alloc]
+function toastQueueNew(maxVisible: Int) returns ToastQueue effects [alloc]
+function toastPush(q: ToastQueue, entry: ToastEntry) returns ToastQueue effects [alloc]
+function toastDismiss(q: ToastQueue, id: String) returns ToastQueue effects [alloc]
+function toastQueueView(edit tree: UiTree, q: ToastQueue) returns Int effects [alloc]
+```
+
+### `spur.ui.virtual` (`use spur::ui::virtual`)
+
+Source files: `src/ui/virtual_list.spur`
+
+#### `src/ui/virtual_list.spur`
+
+```spur
+record ScrollPos
+  scrollTop: Int
+  scrollHeight: Int
+  clientHeight: Int
+end
+record PointerPos
+  phase: String
+  x: Int
+  y: Int
+end
+record VirtualRange
+  startIndex: Int
+  endIndex: Int
+  topSpacerPx: Int
+  bottomSpacerPx: Int
+  totalHeightPx: Int
+end
+function parseScrollEvent(ev: UiEvent) returns Result<ScrollPos, String> effects [alloc]
+function parsePointerEvent(ev: UiEvent) returns Result<PointerPos, String> effects [alloc]
+function computeVirtualRange( totalCount: Int, rowHeightPx: Int, viewportHeightPx: Int, scrollTopPx: Int, overscan: Int ) returns VirtualRange
+function virtualList( edit tree: UiTree, id: String, heightPx: Int, range: VirtualRange, visibleRowNodes: List<Int> ) returns Int effects [alloc]
+```
+
+### `spur.ui.dnd` (`use spur::ui::dnd`)
+
+Source files: `src/ui/dnd.spur`
+
+#### `src/ui/dnd.spur`
+
+```spur
+record DragState
+  active: Bool
+  itemId: String
+  sourceGroup: String
+  startIndex: Int
+  startX: Int
+  startY: Int
+  currentX: Int
+  currentY: Int
+  overIndex: Int
+  overGroup: String
+end
+function dragIdle() returns DragState
+function dragStart(itemId: String, group: String, index: Int, x: Int, y: Int) returns DragState
+function dragMove(state: DragState, x: Int, y: Int, overIndex: Int, overGroup: String) returns DragState
+function dragEnd(state: DragState) returns DragState
+function dragDeltaX(state: DragState) returns Int
+function dragDeltaY(state: DragState) returns Int
+function dragIsDragging(state: DragState, itemId: String) returns Bool
+function dragOffsetStyle(state: DragState) returns StylePatch
+function computeDropIndex(pointerY: Int, listTopY: Int, itemHeightPx: Int, itemCount: Int) returns Int
+function reorderList<t>(items: List<t>, fromIndex: Int, toIndex: Int) returns List<t> effects [alloc]
+function reorderStrings(items: List<String>, fromIndex: Int, toIndex: Int) returns List<String> effects [alloc]
+function dragHandlePointer( state: DragState, itemId: String, group: String, index: Int, pos: spur::ui::virtual::PointerPos, listTopY: Int, itemHeightPx: Int, itemCount: Int ) returns DragState
+```
+
+### `spur.ui.route` (`use spur::ui::route`)
+
+Source files: `src/ui/href.spur`, `src/ui/route.spur`
+
+#### `src/ui/href.spur`
+
+```spur
+function isSafeHref(raw: String) returns Bool
+```
+
+#### `src/ui/route.spur`
+
+```spur
+record ParsedUrl
+  path: String
+  segments: List<String>
+  query: String
+end
+record QueryParam
+  key: String
+  value: String
+end
+record PatternMatch
+  matched: Bool
+  params: List<QueryParam>
+end
+function pathPart(raw: String) returns String effects [alloc]
+function queryPart(raw: String) returns String effects [alloc]
+function percentDecode(s: String) returns String effects [alloc]
+function percentDecodePath(s: String) returns String effects [alloc]
+function splitSegments(path: String) returns List<String> effects [alloc]
+function hasTraversal(raw: String) returns Bool
+function isNormalizedPath(p: String) returns Bool
+function normalizePath(raw: String) returns String effects [alloc]
+function parseUrl(raw: String) returns ParsedUrl effects [alloc]
+function parseQuery(query: String) returns List<QueryParam> effects [alloc]
+function queryGet(params: List<QueryParam>, key: String) returns Option<String>
+function noMatch() returns PatternMatch effects [alloc]
+function isSafeParam(v: String) returns Bool
+function matchPattern(pattern: String, path: String) returns PatternMatch effects [alloc]
+function paramGet(m: PatternMatch, name: String) returns Option<String>
+```
+
+### `spur.ui.router` (`use spur::ui::router`)
+
+Source files: `src/ui/router.spur`, `src/ui/router_href.spur`, `src/ui/router_table.spur`
+
+#### `src/ui/router.spur`
+
+```spur
+choice RouteError
+  EmptyPattern
+  InvalidPath
+  DuplicateRoute
+  NotFound
+  EmptyHistory
+  CannotGoBack
+  CannotGoForward
+end
+record RouteParam
+  key: String
+  value: String
+end
+record RouteDefinition
+  name: String
+  pattern: String
+end
+record RouteMatch
+  name: String
+  path: String
+  params: List<RouteParam>
+  query: List<RouteParam>
+end
+record Router
+  routes: List<RouteDefinition>
+end
+record UiState
+  history: List<RouteMatch>
+  cursor: Int
+  revision: Int
+  title: String
+end
+function newRouter() returns Router effects [alloc]
+function registerRoute(router: Router, definition: RouteDefinition) returns Result<Router, RouteError> effects [alloc]
+function matchRoute(router: Router, rawUrl: String) returns Result<RouteMatch, RouteError> effects [alloc]
+function lookupParam(items: List<RouteParam>, key: String) returns Option<String>
+function newUiState(initialTitle: String) returns UiState effects [alloc]
+function navigate(state: UiState, matched: RouteMatch) returns UiState effects [alloc]
+function replaceRoute(state: UiState, matched: RouteMatch) returns UiState effects [alloc]
+function goBack(state: UiState) returns Result<UiState, RouteError> effects [alloc]
+function goForward(state: UiState) returns Result<UiState, RouteError> effects [alloc]
+function withTitle(state: UiState, title: String) returns UiState effects [alloc]
+function currentEntry(state: UiState) returns Result<RouteMatch, RouteError>
+function canGoBack(state: UiState) returns Bool
+function canGoForward(state: UiState) returns Bool
+```
+
+#### `src/ui/router_href.spur`
+
+```spur
+function encodeComponent(s: String) returns String effects [alloc]
+function encodeQuery(query: List<spur::ui::route::QueryParam>) returns String effects [alloc]
+function buildHref( pattern: String, params: List<spur::ui::route::QueryParam>, query: List<spur::ui::route::QueryParam>, hash: String ) returns Result<String, String> effects [alloc]
+function hrefFor( table: RouteTable, name: String, params: List<spur::ui::route::QueryParam>, query: List<spur::ui::route::QueryParam>, hash: String ) returns Result<String, String> effects [alloc]
+function withQueryParam(rawUrl: String, key: String, value: String) returns String effects [alloc]
+function withoutQueryParam(rawUrl: String, key: String) returns String effects [alloc]
+function syncQueryCmd(rawUrl: String, key: String, value: String) returns spur::ui::AppCmd effects [alloc]
+```
+
+#### `src/ui/router_table.spur`
+
+```spur
+record RouteEntry
+  name: String
+  pattern: String
+  layout: String
+  chunk: String
+end
+record RedirectRule
+  fromPattern: String
+  toPath: String
+  replace: Bool
+end
+record RouteTable
+  routes: List<RouteEntry>
+  redirects: List<RedirectRule>
+  notFoundLayout: String
+end
+choice RouteOutcome
+  Matched(name: String, layout: String, chunk: String)
+  Redirect(toPath: String, replace: Bool)
+  NotFound(layout: String)
+end
+record ResolvedRoute
+  outcome: RouteOutcome
+  path: String
+  params: List<spur::ui::route::QueryParam>
+  query: List<spur::ui::route::QueryParam>
+  hash: String
+end
+function routeTableNew(notFoundLayout: String) returns RouteTable effects [alloc]
+function isValidPattern(pattern: String) returns Bool effects [alloc]
+function addRoute(edit table: RouteTable, name: String, pattern: String, layout: String, chunk: String) returns Bool effects [alloc]
+function addRedirect(edit table: RouteTable, fromPattern: String, toPath: String, replace: Bool) returns Bool effects [alloc]
+function hashPart(rawUrl: String) returns String effects [alloc]
+function resolveRoute(table: RouteTable, rawUrl: String) returns ResolvedRoute effects [alloc]
+function routeParam(res: ResolvedRoute, name: String) returns Option<String>
+function routeQuery(res: ResolvedRoute, name: String) returns Option<String>
+function chunkForPath(table: RouteTable, rawUrl: String) returns String effects [alloc]
+```
+
+### `spur.ui.nav` (`use spur::ui::nav`)
+
+Source files: `src/ui/nav_stack.spur`
+
+#### `src/ui/nav_stack.spur`
+
+```spur
+record NavStack
+  entries: List<String>
+end
+record TabEntry
+  name: String
+  stack: NavStack
+end
+record TabNav
+  tabs: List<TabEntry>
+  activeIndex: Int
+  homeIndex: Int
+end
+choice BackAction
+  ClosedOverlay
+  PoppedStack
+  SwitchedToHomeTab
+  Unhandled
+end
+record BackResult
+  nav: TabNav
+  action: BackAction
+end
+function navStackNew(rootPath: String) returns NavStack effects [alloc]
+function navCurrent(stack: NavStack) returns String
+function navDepth(stack: NavStack) returns Int
+function navCanPop(stack: NavStack) returns Bool
+function navPush(stack: NavStack, path: String) returns NavStack effects [alloc]
+function navReplace(stack: NavStack, path: String) returns NavStack effects [alloc]
+function navPop(stack: NavStack) returns Result<NavStack, String> effects [alloc]
+function navPopToRoot(stack: NavStack) returns NavStack effects [alloc]
+function navReset(rootPath: String) returns NavStack effects [alloc]
+function tabNavNew(homeName: String, homeRootPath: String) returns TabNav effects [alloc]
+function tabNavAdd(nav: TabNav, name: String, rootPath: String) returns TabNav effects [alloc]
+function tabNavSwitch(nav: TabNav, index: Int) returns TabNav effects [alloc]
+function tabNavPush(nav: TabNav, path: String) returns TabNav effects [alloc]
+function tabNavPop(nav: TabNav) returns Result<TabNav, String> effects [alloc]
+function tabNavCurrentPath(nav: TabNav) returns String
+function tabNavActiveName(nav: TabNav) returns String
+function handleBack(nav: TabNav, hasOpenOverlay: Bool) returns BackResult effects [alloc]
+```
+
+### `spur.ui.viewport` (`use spur::ui::viewport`)
+
+Source files: `src/ui/viewport.spur`
+
+#### `src/ui/viewport.spur`
+
+```spur
+choice SizeClass
+  Compact
+  Medium
+  Expanded
+end
+choice PointerKind
+  Mouse
+  Touch
+  Hybrid
+end
+record Viewport
+  width: Int
+  height: Int
+  sizeClass: SizeClass
+  pointer: PointerKind
+  safeTop: Int
+  safeBottom: Int
+  safeLeft: Int
+  safeRight: Int
+  prefersDark: Bool
+  reducedMotion: Bool
+  highContrast: Bool
+end
+function sizeClassOf(width: Int) returns SizeClass
+function isPortrait(vp: Viewport) returns Bool
+function isLandscape(vp: Viewport) returns Bool
+function isTouch(vp: Viewport) returns Bool
+function isCompact(vp: Viewport) returns Bool
+function isExpanded(vp: Viewport) returns Bool
+function viewportDefault() returns Viewport
+function viewportNew(width: Int, height: Int, pointer: PointerKind) returns Viewport
+function parseViewportJson(raw: String) returns Result<Viewport, String> effects [alloc]
+function encodeViewportJson(vp: Viewport) returns String effects [alloc]
+```
+
+### `spur.ui.search` (`use spur::ui::search`)
+
+Source files: `src/ui/search.spur`
+
+#### `src/ui/search.spur`
+
+```spur
+record SearchItem
+  id: String
+  title: String
+  category: String
+  keywords: String
+end
+record SearchHit
+  index: Int
+  score: Int
+end
+function foldByte(c: Int) returns Int
+function isTokenByte(c: Int) returns Bool
+function tokenize(query: String) returns List<String> effects [alloc]
+function foldEquals(a: String, b: String) returns Bool
+function fieldScore(hay: String, token: String) returns Int
+function tokenScore(token: String, item: SearchItem) returns Int
+function scoreTokens(tokens: List<String>, item: SearchItem) returns Int
+function phraseOf(tokens: List<String>) returns String effects [alloc]
+function scoreWith(tokens: List<String>, phrase: String, item: SearchItem) returns Int
+function scoreItem(query: String, item: SearchItem) returns Int effects [alloc]
+function categoryAllowed(item: SearchItem, categoryFilter: String) returns Bool
+function hitBefore(a: SearchHit, b: SearchHit) returns Bool
+function rankHits(items: List<SearchItem>, query: String, categoryFilter: String) returns List<SearchHit> effects [alloc]
+function searchAndRank(items: List<SearchItem>, query: String, categoryFilter: String) returns List<Int> effects [alloc]
+```
+
+### `spur.ui.rpc` (`use spur::ui::rpc`)
+
+Source files: `src/ui/rpc.spur`
+
+#### `src/ui/rpc.spur`
+
+```spur
+record RpcError
+  code: String
+  message: String
+  status: Int
+end
+record RpcResponse
+  requestId: String
+  ok: Bool
+  status: Int
+  dataJson: String
+  error: RpcError
+end
+record RpcClient
+  baseUrl: String
+  nextSeq: Int
+  prefix: String
+end
+record RpcCall
+  requestId: String
+  cmd: AppCmd
+end
+function rpcNoError() returns RpcError
+function rpcClientNew(baseUrl: String) returns RpcClient
+function rpcNextId(edit client: RpcClient, procedure: String) returns String effects [alloc]
+function rpcEnvelopeJson(requestId: String, procedure: String, payloadJson: String) returns String effects [alloc]
+function rpcPost(requestId: String, url: String, procedure: String, payloadJson: String) returns AppCmd effects [alloc]
+function rpcCallCmd(edit client: RpcClient, procedure: String, payloadJson: String) returns RpcCall effects [alloc]
+function rpcGetCmd(edit client: RpcClient, procedure: String, query: String) returns RpcCall effects [alloc]
+function rpcWsSendCmd(connId: String, requestId: String, procedure: String, payloadJson: String) returns AppCmd effects [alloc]
+function rpcMatches(ev: UiEvent, requestId: String) returns Bool
+function rpcDecodeEvent(ev: UiEvent) returns Result<RpcResponse, RpcError> effects [alloc]
+```
+
+### `spur.ui.devtools` (`use spur::ui::devtools`)
+
+Source files: `src/ui/devtools.spur`
+
+#### `src/ui/devtools.spur`
+
+```spur
+record DevEntry
+  seq: Int
+  eventKind: String
+  eventId: String
+  eventJson: String
+  stateBefore: String
+  stateAfter: String
+  cmdCount: Int
+end
+record DevTimeline
+  entries: List<DevEntry>
+  cursor: Int
+  maxEntries: Int
+  initialState: String
+end
+function timelineNew(initialState: String, maxEntries: Int) returns DevTimeline effects [alloc]
+function timelineCurrentState(tl: DevTimeline) returns String
+function timelineLen(tl: DevTimeline) returns Int
+function timelineCanStepBack(tl: DevTimeline) returns Bool
+function timelineCanStepForward(tl: DevTimeline) returns Bool
+function timelineRecord(tl: DevTimeline, eventJson: String, stateAfter: String, cmdCount: Int) returns DevTimeline effects [alloc]
+function timelineJump(tl: DevTimeline, index: Int) returns Result<DevTimeline, String> effects [alloc]
+function timelineStepBack(tl: DevTimeline) returns Result<DevTimeline, String> effects [alloc]
+function timelineStepForward(tl: DevTimeline) returns Result<DevTimeline, String> effects [alloc]
+function timelineExportJson(tl: DevTimeline) returns String effects [alloc]
+function timelineImportJson(raw: String) returns Result<DevTimeline, String> effects [alloc]
+```
+
+### `spur.ui.diff` (`use spur::ui::diff`)
+
+Source files: `src/ui/diff.spur`
+
+#### `src/ui/diff.spur`
+
+```spur
+choice PatchOp
+  CreateNode(nodeId: Int, kind: NodeKind, key: String, id: String, text: String, href: String, src: String, alt: String, placeholder: String, value: String, flags: Int, level: Int, aria: String, styleJson: String)
+  SetText(nodeId: Int, text: String)
+  SetValue(nodeId: Int, value: String)
+  SetFlags(nodeId: Int, flags: Int)
+  SetAttr(nodeId: Int, attrId: Int, val: String)
+  SetStyle(nodeId: Int, styleJson: String)
+  AppendChild(parentId: Int, childId: Int)
+  InsertBefore(parentId: Int, childId: Int, beforeId: Int)
+  RemoveNode(nodeId: Int)
+  SetRoot(rootId: Int)
+end
+record PatchBatch
+  ops: List<PatchOp>
+end
+function diffTrees(prevTree: UiTree, prevRoot: Int, nextTree: UiTree, nextRoot: Int) returns PatchBatch effects [alloc]
+function encodePatchBinary(batch: PatchBatch) returns Bytes effects [alloc]
+function decodePatchBinary(data: Bytes) returns Result<PatchBatch, String> effects [alloc]
+```
+
+### `spur.ui.prerender` (`use spur::ui::prerender`)
+
+Source files: `src/ui/prerender.spur`
+
+#### `src/ui/prerender.spur`
+
+```spur
+function escapeHtml(text: String) returns String effects [alloc]
+function computeClassList(node: UiNodeRec) returns String effects [alloc]
+function renderNodeHtml(tree: UiTree, nodeId: Int) returns String effects [alloc]
+function prerenderFrameHtml(frame: UiFrame) returns String effects [alloc]
+function prerenderDocumentHtml(frame: UiFrame, baseHref: String, description: String) returns String effects [alloc]
+```
+
+### `spur.ui.testing` (`use spur::ui::testing`)
+
+Source files: `src/ui/testing.spur`
+
+#### `src/ui/testing.spur`
+
+```spur
+function findById(tree: UiTree, id: String) returns Option<Int>
+function findByKey(tree: UiTree, key: String) returns Option<Int>
+function findAllByKind(tree: UiTree, kind: NodeKind) returns List<Int> effects [alloc]
+function findByText(tree: UiTree, needle: String) returns Option<Int>
+function hasText(tree: UiTree, needle: String) returns Bool
+function nodeText(tree: UiTree, nodeId: Int) returns String
+function nodeValue(tree: UiTree, nodeId: Int) returns String
+function countKind(tree: UiTree, kind: NodeKind) returns Int
+function cmdCount(frame: UiFrame) returns Int
+function hasNavigateCmd(frame: UiFrame, path: String) returns Bool
+function hasCmdKind(frame: UiFrame, kindName: String) returns Bool
+function clickEventJson(id: String) returns String effects [alloc]
+function inputEventJson(id: String, value: String) returns String effects [alloc]
+function toggleEventJson(id: String, checked: Bool) returns String effects [alloc]
+function submitEventJson(id: String) returns String effects [alloc]
+function routeEventJson(path: String) returns String effects [alloc]
+function keyEventJson(id: String) returns String effects [alloc]
+function timerEventJson(id: String) returns String effects [alloc]
+function closeEventJson(id: String) returns String effects [alloc]
+function fileEventJson(id: String, ok: Bool, value: String) returns String effects [alloc]
+function httpEventJson(id: String, ok: Bool, status: Int, value: String) returns String effects [alloc]
+function kvEventJson(id: String, ok: Bool, value: String) returns String effects [alloc]
+function viewportEventJson( width: Int, height: Int, pointer: String, prefersDark: Bool, reducedMotion: Bool ) returns String effects [alloc]
+function backEventJson() returns String effects [alloc]
+function scrollEventJson(id: String, scrollTop: Int, scrollHeight: Int, clientHeight: Int) returns String effects [alloc]
+function hoverEventJson(id: String, entered: Bool) returns String effects [alloc]
+function focusEventJson(id: String, focused: Bool) returns String effects [alloc]
+function pointerEventJson(id: String, phase: String, x: Int, y: Int) returns String effects [alloc]
+```
+
+### `spur.ui.engine` (`use spur::ui::engine`)
+
+Source files: `src/ui/engine/layout_engine.spur`, `src/ui/engine/hit_test.spur`, `src/ui/engine/draw_list.spur`
+
+#### `src/ui/engine/layout_engine.spur`
+
+```spur
+record LayoutRect
+  x: Int
+  y: Int
+  width: Int
+  height: Int
+end
+record LayoutBox
+  nodeId: Int
+  rect: LayoutRect
+  clip: LayoutRect
+  zIndex: Int
+  visible: Bool
+  resolvedPatch: StylePatch
+end
+record LayoutTree
+  boxes: List<LayoutBox>
+  viewportWidth: Int
+  viewportHeight: Int
+end
+function pickInt(cond: Bool, a: Int, b: Int) returns Int
+function rectEquals(a: LayoutRect, b: LayoutRect) returns Bool
+function rectIntersect(a: LayoutRect, b: LayoutRect) returns LayoutRect
+function isClippingBox(node: UiNodeRec, patch: StylePatch) returns Bool
+function evaluateMediaQuery(q: MediaQuery, vp: Viewport, parentWidth: Int) returns Bool
+function resolveNodePatch(rs: ResponsiveStyle, vp: Viewport, parentWidth: Int) returns StylePatch effects [alloc]
+function spacePx(s: Space) returns Int
+function resolveLengthPx(packed: Int, parentSize: Int, viewportW: Int, viewportH: Int, fallback: Int) returns Int
+function nodeFontPx(node: UiNodeRec, patch: StylePatch) returns Int
+function computeLayout(tree: UiTree, rootId: Int, vp: Viewport) returns LayoutTree effects [alloc]
+function layoutBoxFor(layout: LayoutTree, nodeId: Int) returns Option<LayoutBox>
+```
+
+#### `src/ui/engine/hit_test.spur`
+
+```spur
+function rectContains(r: LayoutRect, x: Int, y: Int) returns Bool
+function hitTest(tree: UiTree, layout: LayoutTree, x: Int, y: Int) returns Option<Int>
+function hitTestInteractive(tree: UiTree, layout: LayoutTree, x: Int, y: Int) returns Option<Int>
+```
+
+#### `src/ui/engine/draw_list.spur`
+
+```spur
+choice DrawOp
+  PushClip(rect: LayoutRect)
+  PopClip
+  FillRect(rect: LayoutRect, radiusPx: Int, color: String, opacity: Int)
+  FillGradientRect(rect: LayoutRect, radiusPx: Int, angle: Int, fromColor: String, toColor: String, opacity: Int)
+  StrokeRect(rect: LayoutRect, radiusPx: Int, widthPx: Int, color: String)
+  DrawText(rect: LayoutRect, text: String, fontSizePx: Int, weight: Int, color: String, align: String)
+  DrawSvgPath(rect: LayoutRect, viewBox: String, pathData: String, strokeColor: String)
+end
+function buildDrawList(tree: UiTree, layout: LayoutTree, theme: spur::ui::theme::UiTheme) returns List<DrawOp> effects [alloc]
+```
+
+### `spur.ui.web` (`use spur::ui::web`)
+
+Source files: `packages/spur-ui-web/types.spur`
+
+#### `packages/spur-ui-web/types.spur`
+
+```spur
+record WebInput
+  pointerX: Int32
+  pointerY: Int32
+  pointerDown: Int32
+  keysMask: Int32
+  action: Int32
+end
+record WebAudioTrigger
+  patch: Int32
+  freqHz: Int32
+  gainQ10: Int32
+  durationMs: Int32
+end
+function keyBitLeft() returns Int32
+function keyBitRight() returns Int32
+function keyBitUp() returns Int32
+function keyBitDown() returns Int32
+function keyBitAction() returns Int32
+function keyLeftPressed(keysMask: Int32) returns Bool
+function keyRightPressed(keysMask: Int32) returns Bool
+function keyUpPressed(keysMask: Int32) returns Bool
+function keyDownPressed(keysMask: Int32) returns Bool
+function keyActionPressed(keysMask: Int32) returns Bool
+function emptyInput() returns WebInput
+function pointerIsDown(input: WebInput) returns Bool
+function silentAudioTrigger() returns WebAudioTrigger
+function audioTriggerActive(trigger: WebAudioTrigger) returns Bool
+```
+
+### `packages.spur_ui_web.manifest` (`use packages::spur_ui_web::manifest`)
+
+Source files: `packages/spur-ui-web/manifest.spur`
+
+#### `packages/spur-ui-web/manifest.spur`
+
+```spur
+record WebChunkSpec
+  name: String
+  wasmBytes: List<UInt8>
+  loaderSource: String
+  entries: List<String>
+end
+record WebShaderSpec
+  name: String
+  stage: String
+  wgslSource: String
+  glslSource: String
+end
+record WebAssetFile
+  path: String
+  content: String
+  binaryOctets: List<UInt8>
+  isBinary: Bool
+end
+record WebAppConfig
+  title: String
+  base: String
+  description: String
+  favicon: String
+  fullscreen: Bool
+  appWasmBytes: List<UInt8>
+  appLoaderSource: String
+  appEntries: List<String>
+  runtimeSource: String
+  runtimeFiles: List<String>
+  stylesheets: List<String>
+  chunks: List<WebChunkSpec>
+  shaders: List<WebShaderSpec>
+  assets: List<WebAssetFile>
+end
+record WebBundleFile
+  path: String
+  content: String
+  binaryOctets: List<UInt8>
+  isBinary: Bool
+end
+record WebBundleError
+  message: String
+end
+function webTextFile(path: String, content: String) returns WebBundleFile effects [alloc]
+function webBinaryFile(path: String, binaryOctets: List<UInt8>) returns WebBundleFile effects [alloc]
+function defaultWebAppConfig(title: String) returns WebAppConfig effects [alloc]
+function escapeHtmlText(raw: String) returns String effects [alloc]
+function isReservedOutputName(name: String) returns Bool effects [alloc]
+function normalizeRelativeAssetPath(raw: String) returns String effects [alloc]
+function validateBasePath(raw: String) returns Result<String, WebBundleError> effects [alloc]
+function validateChunkName(name: String) returns Result<String, WebBundleError> effects [alloc]
+function validateShaderName(name: String) returns Result<String, WebBundleError> effects [alloc]
+function validateRelativeAssetPath(raw: String) returns Result<String, WebBundleError> effects [alloc]
+function validateLinkPath(raw: String, allowedExtensions: List<String>) returns Result<String, WebBundleError> effects [alloc]
+function validateWebAppConfig(config: WebAppConfig) returns Result<WebAppConfig, WebBundleError> effects [alloc]
+function findWebBundleFile(files: List<WebBundleFile>, targetPath: String) returns Option<WebBundleFile>
+```
+
+### `packages.spur_ui_web.bundler` (`use packages::spur_ui_web::bundler`)
+
+Source files: `packages/spur-ui-web/bundler.spur`
+
+#### `packages/spur-ui-web/bundler.spur`
+
+```spur
+function renderIndexHtmlWithPrerender(config: WebAppConfig, prerenderInnerHtml: String) returns String effects [alloc]
+function renderIndexHtml(config: WebAppConfig) returns String effects [alloc]
+function renderRedirects(config: WebAppConfig) returns String effects [alloc]
+function renderWebManifestJson(config: WebAppConfig, runtimeFiles: List<String>) returns String effects [alloc]
+function renderWebBuildScript(config: WebAppConfig) returns String effects [alloc]
+function buildWebBundle(config: WebAppConfig) returns Result<List<WebBundleFile>, WebBundleError> effects [alloc]
+```
+
+### `packages.spur_mobile.manifest` (`use packages::spur_mobile::manifest`)
+
+Source files: `packages/spur-mobile/manifest.spur`
+
+#### `packages/spur-mobile/manifest.spur`
+
+```spur
+choice MobileOrientation
+  OrientationPortrait
+  OrientationLandscape
+  OrientationAll
+end
+record MobileMslShader
+  name: String
+  sourceText: String
+end
+record MobileSpirvShader
+  name: String
+  binaryOctets: List<UInt8>
+end
+record MobileAppConfig
+  appName: String
+  bundleId: String
+  version: String
+  minimumIosVersion: String
+  minimumAndroidSdk: Int
+  orientation: MobileOrientation
+  usesGpu: Bool
+  mslShaders: List<MobileMslShader>
+  spirvShaders: List<MobileSpirvShader>
+end
+record MobileBundleFile
+  path: String
+  content: String
+  binaryOctets: List<UInt8>
+  isBinary: Bool
+end
+record MobileBundleError
+  message: String
+end
+function mobileTextFile(path: String, content: String) returns MobileBundleFile effects [alloc]
+function mobileBinaryFile(path: String, binaryOctets: List<UInt8>) returns MobileBundleFile effects [alloc]
+function defaultMobileAppConfig(appName: String, bundleId: String) returns MobileAppConfig effects [alloc]
+function escapeXmlText(raw: String) returns String effects [alloc]
+function escapeQuotedText(raw: String) returns String effects [alloc]
+function sanitizeModuleIdentifier(appName: String) returns String effects [alloc]
+function validateRelativePath(raw: String) returns Result<String, MobileBundleError> effects [alloc]
+function validateAppName(appName: String) returns Result<String, MobileBundleError> effects [alloc]
+function validateBundleId(bundleId: String) returns Result<String, MobileBundleError> effects [alloc]
+function validateDottedVersion(raw: String, minimumMajor: Int) returns Result<String, MobileBundleError> effects [alloc]
+function validateShaderName(name: String) returns Result<String, MobileBundleError> effects [alloc]
+function hasValidSpirvMagic(octets: List<UInt8>) returns Bool
+function validateMobileAppConfig(config: MobileAppConfig) returns Result<MobileAppConfig, MobileBundleError> effects [alloc]
+function findMobileBundleFile(files: List<MobileBundleFile>, targetPath: String) returns Option<MobileBundleFile>
+```
+
+### `packages.spur_mobile.bundler` (`use packages::spur_mobile::bundler`)
+
+Source files: `packages/spur-mobile/bundler.spur`
+
+#### `packages/spur-mobile/bundler.spur`
+
+```spur
+function renderIosPropertyList(config: MobileAppConfig) returns String effects [alloc]
+function renderIosBridgeHeader(config: MobileAppConfig) returns String effects [alloc]
+function renderIosBridgeSource() returns String
+function renderIosMetalViewSwift(config: MobileAppConfig) returns String effects [alloc]
+function renderIosBuildScript(config: MobileAppConfig) returns String effects [alloc]
+function buildIosBundle(config: MobileAppConfig) returns Result<List<MobileBundleFile>, MobileBundleError> effects [alloc]
+function renderAndroidManifestXml(config: MobileAppConfig) returns String effects [alloc]
+function renderAndroidSettingsGradle(config: MobileAppConfig) returns String effects [alloc]
+function renderAndroidRootGradle() returns String
+function renderAndroidAppGradle(config: MobileAppConfig) returns String effects [alloc]
+function renderAndroidCmakeLists(config: MobileAppConfig) returns String effects [alloc]
+function renderAndroidBridgeHeader() returns String
+function renderAndroidBridgeSource() returns String
+function renderAndroidMainSource(config: MobileAppConfig) returns String effects [alloc]
+function renderAndroidBuildScript(config: MobileAppConfig) returns String effects [alloc]
+function buildAndroidBundle(config: MobileAppConfig) returns Result<List<MobileBundleFile>, MobileBundleError> effects [alloc]
+```
+
+---
+
+## 3. Web Host JS API (`packages/spur-ui-web/`)
+
+Zero-dependency ES2022 browser & Node 22 runtime. Strictly zero `innerHTML`, allowlisted URLs/classes/ARIA roles/CSS tokens, and automatic leak-free JS string ↔ Spur WASM heap marshaling.
+
+### Core Runtime Entrypoints
+
+#### `packages/spur-ui-web/app.mjs`
+- `export async function mountSpurApp(options = {})`
+  - Drives a Spur WASM app over the `spur-ui/v1` wire contract. Exports resolved from WASM/bridge: `spurAppInit(path)` and `spurAppEvent(state, eventJson)` (or 1-arg `spurAppEvent(eventJson)`), supporting bare or `<ns>::spurApp*` names.
+  - **Options**: `root` (Element or CSS selector; receives class `spur-root`), `spur` | `wasmUrl` (+ `bridgeUrl`, default `<wasmUrl>.mjs`), `initialPath`, `islands` (registry or handler map), `router` (custom `{ navigate, currentPath?, destroy? }` or default `createSpaRouter`), `chunks` (loader or `{ name: { wasm, bridge } }`), `manifestUrl`, `cmdOptions`, `win`, `doc`, `dom`, `createRouter`, `fetchImpl`, `importImpl`, `onPrefetch`, `onError`.
+  - **Returns**: `{ dispatch, navigate, destroy, islands, chunks, spur, sal, tree, trapped, appState }`.
+- Re-exports: `normalizeEvent`, `parseFrame` (from `app_loop.mjs`), `createViewportWatcher`, `readViewport` (from `viewport.mjs`).
+
+#### `packages/spur-ui-web/dom.mjs` (+ `dom_custom_style.mjs`, `dom_a11y.mjs`, `dom_events.mjs`, `dom_style.mjs`)
+- `export function patchTree(container, prevNode, nextNode, ctx = {})`
+  - Keyed, zero-`innerHTML` DOM patcher for `spur-ui/v1` trees. Fires `ctx.onIslandMount(el, node)`, `ctx.onIslandUpdate(el, node)`, `ctx.onIslandUnmount(el, prevNode)`, syncs `<dialog>` open state, and reconciles referenced ARIA IDs (`syncReferencedA11yIds`). Returns root `Element | null`.
+- `export function nodeOf(el)` — returns the last rendered `UiNode` associated with a patched element.
+- `export function applyCustomStyle(doc, el, sx)` (`dom_custom_style.mjs`)
+  - Compiles a validated `ResponsiveStyle` (`sx`) payload into a deduplicated scoped `.spur-x-<hash>` rule inside a managed `<style>` / `CSSStyleSheet` and attaches the class to `el`. Supports `:hover`, `:focus`, `:active`, `@media`, `@container`, gradients, shadows, blur/backdrop-blur, transforms, and keyframes (`UiAnimation`).
+  - Related exports: `compileCustomStyleRules(className, sx)`, `ensureCustomStyleClass(doc, sx)`, `isSafeColor(v)`.
+- `export function applyA11y(el, node)` (`dom_a11y.mjs`)
+  - Applies validated WAI-ARIA attributes from `node.a11y` against `ALLOWED_ARIA_ROLES` (23 roles), allowlisted `aria-live`, `aria-haspopup`, `aria-sort`, safe ID/IDREF lists, `tabindex` (`0` or `-1`), `data-spur-nav-keys`, and `data-spur-dismiss-outside`.
+  - Related exports: `ALLOWED_ARIA_ROLES`, `syncReferencedA11yIds(rootEl)`.
+- `export function attachDelegatedEvents(container, dispatchEvent, opts = {})` (`dom_events.mjs`)
+  - Delegated click, input, change, submit, keydown (including widget `navKeys` & modal Escape/focus trap), outside-click dismissal, and opt-in `scroll`/`hover`/`focus`/`pointer` (`eventMask`) dispatch.
+- `dom_style.mjs` exports: `UI_KINDS`, `CONTAINERS`, `isSafeUrl(url)`, `normalizeKind(k)`, `headingLevel(node)`, `computeClassName(node)`.
+
+#### `packages/spur-ui-web/binary_patch.mjs`
+- `export const OP = Object.freeze({ CREATE_NODE: 1, SET_TEXT: 2, SET_VALUE: 3, SET_FLAGS: 4, SET_ATTR: 5, SET_STYLE: 6, APPEND_CHILD: 7, INSERT_BEFORE: 8, REMOVE_NODE: 9, SET_ROOT: 10 })`
+- `export const ATTR = Object.freeze({ ID: 1, HREF: 2, SRC: 3, ALT: 4, PLACEHOLDER: 5, ARIA: 6 })`
+- `export const KIND_BY_ID` — ordered `UI_KINDS` table matching `diff.spur`.
+- `export function decodeBinaryPatch(bytesOrBuffer)` — zero-copy `DataView` decoder for `SPURBP01` (`"SPBP"` magic, u16 LE version=1, u16 LE flags=0, u32 LE opCount). Fails closed on bad magic, invalid opcodes/kinds/attrs, invalid UTF-8, truncated buffers, or trailing bytes.
+- `export function createBinaryPatcher(rootEl, opts = {})`
+  - O(1) `Map<nodeId, Element>` DOM patcher enforcing `isSafeUrl`, allowlisted `computeClassName`, `<dialog>` sync, and zero `innerHTML`.
+  - **Returns**: `{ applyBinaryPatch(bytesOrBuffer), getNode(id), nodeCount }`.
+
+#### `packages/spur-ui-web/viewport.mjs`
+- `export function readViewport(win = globalThis.window)`
+  - Returns `{ w, h, pointer, safeTop, safeBottom, safeLeft, safeRight, dark, reducedMotion, highContrast }`.
+- `export function createViewportWatcher({ win, onViewport, debounceMs = 50, setTimeoutImpl, clearTimeoutImpl } = {})`
+  - Watches `resize` and `matchMedia` queries (`pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`), emitting deduplicated `{ kind: "viewport", id: "", value: JSON.stringify(vp), checked: false, ok: true, status: 0 }` events.
+  - **Returns**: `{ current(), emitNow(), detach() }`.
+
+#### `packages/spur-ui-web/gpu.mjs` & `packages/spur-ui-web/island_gfx.mjs`
+- `export async function mountSpurGpu(el, ctx = {})` (`gpu.mjs`, built-in `"spur-gpu"` island)
+  - Full-bleed WebGPU-first (`.wgsl`) with automatic WebGL2/WebGL1 (`.glsl`) fallback driven by a Spur WASM sim (`simInit`, `simStep`, `simPointer`, `simAction`).
+  - `ctx`: `{ chunk | value, exports | loader | spur, env, shaderBase }`.
+  - **Returns**: `{ update(node), unmount(), backend, sim, canvas, uniforms, tick }`.
+  - Related exports: `ACT`, `GPU_DEFAULTS`, `readGpuProps`.
+- `export function createSpurGfxIsland(options = {})` & `export const mountSpurGfx = createSpurGfxIsland()` (`island_gfx.mjs`, built-in `"spur-gfx"` island)
+  - Connects `spur-gfx/packages/spur-web`'s `bootSpurWebApp(wasm, { canvas, ... })` or custom `chunk.mount`/`chunk.default` entrypoints while preserving the canvas/GPU context across prop updates.
+  - `options`: `{ bootApp?, mount?, wasm?, bootOptions?, env?, doc?, dpr?, maxDpr?, autoRun? }`.
+
+#### `packages/spur-ui-web/cmds.mjs`, `router.mjs`, `islands.mjs`, `chunks.mjs`, `spur_web.mjs`
+- `createCommandRunner(options = {})` & `runFrameCmds(cmds, { runner, dispatch, isLive, onError })` (`cmds.mjs`) — executes all 30 `AppCmd`s (caps: `MAX_CMDS_PER_FRAME = 64`, `MAX_TIMERS = 64`, `MAX_SHORTCUTS = 64`, `MAX_CONNECTIONS = 8`, `MAX_FILE_BYTES = 4 MiB`, fail-closed origin/URL checks).
+- `createSpaRouter({ win, doc, onRoute, onPrefetch, scrollToTop = true })` (`router.mjs`) — History API SPA router with link interception, prefetch hooks, and scroll memory (`SCROLL_SLOTS = 64`).
+- `createIslandRegistry(initialHandlers = {}, options = {})` (`islands.mjs`) — race-safe async island mount/update/unmount lifecycle with built-ins (`spur-gpu`, `spur-gfx`).
+- `createChunkLoader(options = {})` (`chunks.mjs`) — same-origin validated WASM/ESM lazy chunk loader and prefetcher.
+- `mountSpurCanvas(options = {})` (`spur_web.mjs`) — fixed-timestep 2D `<canvas>` + keyboard/pointer + WebAudio host.
+
+#### `packages/spur-ui-web/dev_server.mjs` & `packages/spur-ui-web/cli.mjs`
+- `export async function createDevServer({ rootDir, port = 4173, host = "127.0.0.1", liveReload = true } = {})` (`dev_server.mjs`)
+  - Zero-dependency static SPA dev server with path-traversal protection, extensionless `index.html` fallback, and `/__spur_reload` (`RELOAD_ENDPOINT`) SSE live-reload injection.
+  - **Returns**: `{ server, url, host, port, notifyReload(reason), close() }`.
+- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml } = {})` (`cli.mjs`)
+  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional `prerenderHtml` SSR body). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
+  - **Returns**: `{ outDir, runtimeFiles, assets, manifest }`.
+- `export function scaffoldApp(targetDir, { title = "Spur Starter App" } = {})` (`cli.mjs`) — creates a clean starter `app.spur` in `targetDir`.
+- Supporting `cli.mjs` exports: `RESERVED_OUTPUTS`, `escapeHtmlText`, `isReservedOutputName`, `validateBasePath`, `validateRelativeAssetPath`, `renderIndexHtml`, `renderRedirects`, `renderWebManifestJson`, `parseArgs`.
+
+---
+
+## 4. 5 Copy-Paste Compiler-Verified Spur3 Recipes
+
+All 5 recipes below were typechecked cleanly (`OK`) with `spur3 check --no-hints` against `src/ui/*.spur` and `src/ui/engine/*.spur`.
+
+### Recipe 1: Minimal Interactive App (`Page` + `kit` + `spurAppInit` / `spurAppEvent`)
+
+```spur
+
+namespace recipes.minimal_app
+  use spur::ui
+  use spur::ui::app
+  use spur::ui::kit
+  use spur::ui::components
+
+  private function render(count: Int) returns String effects [alloc]
+  do
+    let label = stdlib::text::formatInt64(count as Int64)
+    var page = pageNew("Spur Counter")
+    pageWithState(edit page, label)
+
+    var btns: List<Int> = listNew()
+    listPush(edit btns, ghostButton(edit page.tree, "dec", "-1"))
+    listPush(edit btns, primaryButton(edit page.tree, "inc", "+1"))
+    listPush(edit btns, dangerButton(edit page.tree, "reset", "Reset"))
+
+    var items: List<Int> = listNew()
+    listPush(edit items, statCard(edit page.tree, "Count", label, "", Tone::Accent))
+    listPush(edit items, hstack(edit page.tree, Space::Sm, btns))
+
+    var shell: List<Int> = listNew()
+    listPush(edit shell, card(edit page.tree, "Counter", items))
+    let root = pageShell(edit page.tree, MaxWidth::Sm, shell)
+    return pageEncode(take page, root)
+  end
+
+  function spurAppInit(path: String) returns String effects [alloc]
+  do
+    let _ = path
+    return render(0)
+  end
+
+  function spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]
+  do
+    var n = match stdlib::text::parseInt64(state)
+      case Ok(v) v as Int
+      case Err(_) 0
+    end
+    match decodeEvent(rawEvent)
+      case Ok(ev)
+        if isClick(ev, "inc")
+          n = n + 1
+        else if isClick(ev, "dec")
+          n = n - 1
+        else if isClick(ev, "reset")
+          n = 0
+        end
+      case Err(_)
+        let _ = 0
+    end
+    return render(n)
+  end
+end
+
+```
+
+### Recipe 2: Custom Theme + `mergeStyle` + Custom `MediaQuery` / `@container` Breakpoints + Animations
+
+```spur
+
+namespace recipes.theming_styles
+  use spur::ui
+  use spur::ui::app
+  use spur::ui::theme
+  use spur::ui::layout
+
+  function buildThemedHero() returns String effects [alloc]
+  do
+    var page = pageNew("Custom Theme Studio")
+    var brand = themeWithFont(themeMidnight(), "'Inter', sans-serif", "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap")
+    brand.primary = "#7c3aed"
+    brand.accent = "#06b6d4"
+    pageApplyTheme(edit page, brand)
+
+    let basePatch = sxContainer(sxAnimate(sxShadow(sxRadiusPx(sxPadXY(sxBg(sxEmpty(), colorToken("surface")), lenPx(20), lenPx(16)), 16), UiShadow::Md), UiAnimation::SlideUp))
+    var baseRs = rsOf(sxAnimDelay(basePatch, 80))
+    baseRs = rsHover(baseRs, sxTranslate(sxShadow(sxEmpty(), UiShadow::Lg), 0, -2))
+    baseRs = rsMinWidth(baseRs, 768, sxPadXY(sxEmpty(), lenPx(32), lenPx(24)))
+    baseRs = rsContainerMin(baseRs, 480, sxCols(sxDisplay(sxEmpty(), UiDisplay::Grid), 2))
+    baseRs = rsWhen(baseRs, MediaQuery::ReducedMotion, sxTransition(sxEmpty(), UiTransition::NoTransition))
+
+    let accentRs = rsOf(sxBorder(sxEmpty(), 1, UiBorderStyle::Solid, colorHex("#7c3aed")))
+    let composed = mergeStyle(baseRs, accentRs)
+
+    var kids: List<Int> = listNew()
+    listPush(edit kids, heading(edit page.tree, 1, "Adaptive Surface", defaultStyle()))
+    listPush(edit kids, text(edit page.tree, "Uses @media, @container, mergeStyle, and UiAnimation.", defaultStyle()))
+    let root = styledCard(edit page.tree, composed, kids)
+    return pageEncode(take page, root)
+  end
+end
+
+```
+
+### Recipe 3: Headless Accessible Table + `virtualList` + `customSelect` + `FormState` + `maskPhoneUs`
+
+```spur
+
+namespace recipes.headless_controls
+  use spur::ui
+  use spur::ui::app
+  use spur::ui::table
+  use spur::ui::virtual
+  use spur::ui::a11y
+  use spur::ui::forms
+  use spur::ui::mask
+
+  function buildWorkspace(rawPhone: String, roleVal: String, scrollTop: Int) returns String effects [alloc]
+  do
+    var page = pageNew("Headless Workspace")
+
+    -- 1. FormState + input mask
+    var emailRules: List<FieldRule> = listNew()
+    listPush(edit emailRules, FieldRule::Required)
+    listPush(edit emailRules, FieldRule::IsEmail)
+
+    var phoneRules: List<FieldRule> = listNew()
+    listPush(edit phoneRules, FieldRule::Required)
+
+    var form = formNew()
+    form = formAddField(form, "email", "Work Email", "ada@spur.dev", "Required for invites", emailRules)
+    form = formAddField(form, "phone", "US Phone", "(555) 123-4567", "Formatted automatically", phoneRules)
+    form = formSetValue(form, "email", "ada@spur.dev")
+    form = formSetValue(form, "phone", maskPhoneUs(rawPhone))
+    form = formValidate(formTouchAll(form))
+    let emailNode = formFieldView(edit page.tree, form, "email", rsEmpty())
+    let phoneNode = formFieldView(edit page.tree, form, "phone", rsEmpty())
+    var statusText = formError(form, "email")
+    if formIsValid(form)
+      statusText = "Form valid"
+    end
+
+    -- 2. Accessible customSelect
+    var opts: List<CustomOption> = listNew()
+    listPush(edit opts, CustomOption(value: "eng", label: "Engineering", description: "Core platform", disabled: false))
+    listPush(edit opts, CustomOption(value: "des", label: "Design", description: "Product systems", disabled: false))
+    let nextIdx = selectNextIndex(0, listLength(opts), "ArrowDown")
+    let selectNode = customSelect(edit page.tree, "role", "Team", roleVal, false, nextIdx, opts, rsEmpty(), rsEmpty())
+
+    -- 3. Headless ARIA Table + VirtualRange
+    var cols: List<TableColumn> = listNew()
+    listPush(edit cols, TableColumn(key: "name", label: "Member", sortable: true, align: UiTextAlign::Left, widthPx: 220))
+    listPush(edit cols, TableColumn(key: "role", label: "Role", sortable: false, align: UiTextAlign::Left, widthPx: 160))
+
+    let tState = tableToggleSort(tableStateNew(), 0)
+    let range = computeVirtualRange(1000, 44, 320, scrollTop, 2)
+    let headerNode = tableStickyHeaderRow(edit page.tree, "members", cols, tState, rsEmpty())
+
+    var rowNodes: List<Int> = listNew()
+    for i in range.startIndex..range.endIndex
+      let rowId = stringConcat("r-", stdlib::text::formatInt64(i as Int64))
+      var cells: List<Int> = listNew()
+      listPush(edit cells, text(edit page.tree, stringConcat("User #", stdlib::text::formatInt64(i as Int64)), defaultStyle()))
+      listPush(edit cells, text(edit page.tree, "Engineering", defaultStyle()))
+      let rv = TableRowView(id: rowId, cells: cells)
+      let rowNode = tableNodeRow(edit page.tree, "members", rv, cols, tableIsSelected(tState, rowId), i == tState.activeRowIndex, rsEmpty())
+      listPush(edit rowNodes, rowNode)
+    end
+    let tbl = tableScrollable(edit page.tree, "members-grid", "Team Directory", 320, headerNode, rowNodes, range.topSpacerPx, range.bottomSpacerPx, rsEmpty())
+
+    -- 4. Standalone virtualList example
+    var vItems: List<Int> = listNew()
+    for i in range.startIndex..range.endIndex
+      listPush(edit vItems, text(edit page.tree, stringConcat("Log #", stdlib::text::formatInt64(i as Int64)), defaultStyle()))
+    end
+    let vList = virtualList(edit page.tree, "audit-log", 200, range, vItems)
+
+    let root = col(edit page.tree, defaultStyle())
+    let statusNode = text(edit page.tree, statusText, defaultStyle())
+    let _ = addChild(edit page.tree, root, statusNode)
+    let _ = addChild(edit page.tree, root, emailNode)
+    let _ = addChild(edit page.tree, root, phoneNode)
+    let _ = addChild(edit page.tree, root, selectNode)
+    let _ = addChild(edit page.tree, root, tbl)
+    let _ = addChild(edit page.tree, root, vList)
+    return pageEncode(take page, root)
+  end
+end
+
+```
+
+### Recipe 4: SSR Pre-Rendering (`prerenderFrameHtml`) + Binary Patch (`diffTrees` + `encodePatchBinary`)
+
+```spur
+
+namespace recipes.ssr_and_patch
+  use spur::ui
+  use spur::ui::app
+  use spur::ui::prerender
+  use spur::ui::diff
+
+  record SsrAndPatchResult
+    ssrHtml: String
+    patchBytesLen: Int
+    opCount: Int
+  end
+
+  private function buildFrame(countText: String) returns UiFrame effects [alloc]
+  do
+    var page = pageNew("SSR Counter")
+    let root = col(edit page.tree, defaultStyle())
+    let lbl = text(edit page.tree, countText, defaultStyle())
+    let _ = setKey(edit page.tree, lbl, "count")
+    let _ = addChild(edit page.tree, root, lbl)
+    return pageFinish(take page, root)
+  end
+
+  function demoSsrAndBinaryPatch() returns SsrAndPatchResult effects [alloc]
+  do
+    let prev = buildFrame("Count: 0")
+    let next = buildFrame("Count: 1")
+
+    -- Server-side pre-render HTML (fragment or full document)
+    let html = prerenderFrameHtml(prev)
+
+    -- Compute minimal tree diff and encode to SPURBP01 binary wire format
+    let batch = diffTrees(prev.tree, prev.root, next.tree, next.root)
+    let opCount = listLength(batch.ops)
+    let wire = encodePatchBinary(batch)
+    let nBytes = bytesLength(wire)
+    return SsrAndPatchResult(ssrHtml: html, patchBytesLen: nBytes, opCount: opCount)
+  end
+end
+
+```
+
+### Recipe 5: Cross-Platform `computeLayout` + `hitTestInteractive` + `buildDrawList` (`src/ui/engine/`)
+
+```spur
+
+namespace recipes.engine_pipeline
+  use spur::ui
+  use spur::ui::viewport
+  use spur::ui::theme
+  use spur::ui::engine
+
+  record EngineSummary
+    boxCount: Int
+    drawOpCount: Int
+    hitNodeId: Int
+  end
+
+  function runCrossPlatformEngine() returns EngineSummary effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = col(edit tree, defaultStyle())
+    let _ = setCustomStyle(edit tree, root, rsOf(sxPadXY(sxGapPx(sxEmpty(), 12), lenPx(24), lenPx(24))))
+    let titleId = heading(edit tree, 1, "Native Engine Demo", defaultStyle())
+    let btnId = button(edit tree, "launch", "Launch", defaultStyle())
+    let _ = addChild(edit tree, root, titleId)
+    let _ = addChild(edit tree, root, btnId)
+
+    let vp = viewportNew(1280, 800, PointerKind::Mouse)
+    let layout = computeLayout(tree, root, vp)
+    let hit = match hitTestInteractive(tree, layout, 40, 80)
+      case Some(nid) nid
+      case None -1
+    end
+    let drawList = buildDrawList(tree, layout, themeNeutralDark())
+    return EngineSummary(boxCount: listLength(layout.boxes), drawOpCount: listLength(drawList), hitNodeId: hit)
+  end
+end
+
+```
+

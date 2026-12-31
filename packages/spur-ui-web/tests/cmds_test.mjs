@@ -10,6 +10,7 @@ import { cases as cmdAudit } from "./cmds_cases_audit.mjs";
 import { cases as chunkAudit } from "./chunks_cases_audit.mjs";
 import { cases as appAudit } from "./app_cases_audit.mjs";
 import { cases as appState } from "./app_cases_state.mjs";
+import { cases as appViewport } from "./app_cases_viewport.mjs";
 import { cases as uxCases } from "./cmds_cases_ux.mjs";
 import { cases as keyCases } from "./cmds_cases_keys.mjs";
 import { cases as rtCases } from "./cmds_cases_rt.mjs";
@@ -17,7 +18,7 @@ import { cases as lowCases } from "./cmds_cases_low.mjs";
 import { cases as themeCases } from "./cmds_cases_theme.mjs";
 
 const all = [...cmdCases, ...cmdCases2, ...fileCases, ...islandCases, ...appCases, ...appDomCases, ...cmdAudit, ...chunkAudit, ...appAudit,
-  ...appState, ...uxCases, ...keyCases, ...rtCases, ...lowCases, ...themeCases];
+  ...appState, ...appViewport, ...uxCases, ...keyCases, ...rtCases, ...lowCases, ...themeCases];
 let failed = 0;
 for (const { name, fn } of all) {
   try {

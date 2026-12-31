@@ -9,6 +9,8 @@ namespace spur.ui.a11y_tests
 
   use spur::ui::testing
 
+  use spur::ui::prerender
+
   private function parseJsonOk(raw: String) returns Bool effects [alloc]
   do
     return match stdlib::json::parse(raw)
@@ -330,5 +332,69 @@ namespace spur.ui.a11y_tests
     assert(stdlib::text::contains(wire, "\"id\":\"faq-1-panel\""))
     assert(stdlib::text::contains(wire, "\"role\":\"region\""))
     assert(stdlib::text::contains(wire, "\"expanded\":false,\"controls\":\"faq-2-panel\""))
+  end
+
+  test "setReadOnly and a11yBusy omit false on wire JSON and emit readonly and aria-busy in SSR HTML" effects [alloc]
+  do
+    assertEq(isA11yEmpty(a11yBusy(a11yEmpty(), false)), true)
+    assertEq(isA11yEmpty(a11yBusy(a11yEmpty(), true)), false)
+
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let inpRo = input(edit t, "ro-in", "locked", "RO", defaultStyle())
+    let inpPlain = input(edit t, "plain-in", "edit", "RW", defaultStyle())
+    let taRo = textarea(edit t, "ro-ta", "notes", "Notes", defaultStyle())
+    let taPlain = textarea(edit t, "plain-ta", "draft", "Draft", defaultStyle())
+    let busyBox = box(edit t, defaultStyle())
+    let idleBox = box(edit t, defaultStyle())
+
+    assertEq(setReadOnly(edit t, -1, true), false)
+    assertEq(setReadOnly(edit t, 99, true), false)
+    assertEq(setReadOnly(edit t, inpRo, true), true)
+    assertEq(setReadOnly(edit t, inpPlain, false), true)
+    assertEq(setReadOnly(edit t, taRo, true), true)
+    assertEq(setReadOnly(edit t, taPlain, false), true)
+    assertEq(setId(edit t, busyBox, "loader"), true)
+    assertEq(setA11y(edit t, busyBox, a11yBusy(a11yEmpty(), true)), true)
+    assertEq(setId(edit t, idleBox, "idle"), true)
+    assertEq(setA11y(edit t, idleBox, a11yBusy(a11yEmpty(), false)), true)
+    assertEq(listGet(t.nodes, busyBox).hasA11y, true)
+    assertEq(listGet(t.nodes, idleBox).hasA11y, false)
+
+    let _ = addChild(edit t, root, inpRo)
+    let _ = addChild(edit t, root, inpPlain)
+    let _ = addChild(edit t, root, taRo)
+    let _ = addChild(edit t, root, taPlain)
+    let _ = addChild(edit t, root, busyBox)
+    let _ = addChild(edit t, root, idleBox)
+
+    let frame = frameNew("ro-busy", t, root)
+    let wire = encodeFrame(frame)
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"id\":\"ro-in\",\"placeholder\":\"RO\",\"value\":\"locked\",\"readOnly\":true"))
+    assert(stdlib::text::contains(wire, "\"id\":\"plain-in\",\"placeholder\":\"RW\",\"value\":\"edit\"}"))
+    assert(stdlib::text::contains(wire, "\"id\":\"ro-ta\",\"placeholder\":\"Notes\",\"value\":\"notes\",\"readOnly\":true"))
+    assert(stdlib::text::contains(wire, "\"id\":\"plain-ta\",\"placeholder\":\"Draft\",\"value\":\"draft\"}"))
+    assert(stdlib::text::contains(wire, "\"id\":\"loader\",\"a11y\":{\"busy\":true}"))
+    assert(stdlib::text::contains(wire, "\"id\":\"idle\"}"))
+
+    let html = prerenderFrameHtml(frame)
+    assert(stdlib::text::contains(html, "data-spur-id=\"ro-in\" aria-label=\"RO\" value=\"locked\" placeholder=\"RO\" readonly>"))
+    assert(stdlib::text::contains(html, "data-spur-id=\"plain-in\" aria-label=\"RW\" value=\"edit\" placeholder=\"RW\">"))
+    assert(stdlib::text::contains(html, "data-spur-id=\"ro-ta\" aria-label=\"Notes\" placeholder=\"Notes\" readonly>notes</textarea>"))
+    assert(stdlib::text::contains(html, "data-spur-id=\"plain-ta\" aria-label=\"Draft\" placeholder=\"Draft\">draft</textarea>"))
+    assert(stdlib::text::contains(html, "data-spur-id=\"loader\" aria-busy=\"true\" id=\"loader\"></div>"))
+    assert(stdlib::text::contains(html, "data-spur-id=\"idle\"></div>"))
+
+    var tFalse = uiTreeNew()
+    let plainRoot = input(edit tFalse, "only", "v", "p", defaultStyle())
+    let _ = setReadOnly(edit tFalse, plainRoot, false)
+    let _ = setA11y(edit tFalse, plainRoot, a11yBusy(a11yEmpty(), false))
+    let wireFalse = encodeFrame(frameNew("omit", tFalse, plainRoot))
+    assert(not stdlib::text::contains(wireFalse, "readOnly"))
+    assert(not stdlib::text::contains(wireFalse, "busy"))
+    let htmlFalse = prerenderFrameHtml(frameNew("omit", tFalse, plainRoot))
+    assert(not stdlib::text::contains(htmlFalse, "readonly"))
+    assert(not stdlib::text::contains(htmlFalse, "aria-busy"))
   end
 end

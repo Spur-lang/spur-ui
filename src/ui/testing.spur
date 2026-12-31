@@ -303,4 +303,89 @@ namespace spur.ui.testing
     evPutStr(edit doc, obj, "value", value)
     return finishEventDoc(take doc, obj)
   end
+
+  function viewportEventJson(
+    width: Int,
+    height: Int,
+    pointer: String,
+    prefersDark: Bool,
+    reducedMotion: Bool
+  ) returns String
+    effects [alloc]
+  do
+    var inner = stdlib::json::docNew()
+    let vp = stdlib::json::addObject(edit inner)
+    evPutInt(edit inner, vp, "w", width)
+    evPutInt(edit inner, vp, "h", height)
+    evPutStr(edit inner, vp, "pointer", pointer)
+    evPutInt(edit inner, vp, "safeTop", 0)
+    evPutInt(edit inner, vp, "safeBottom", 0)
+    evPutInt(edit inner, vp, "safeLeft", 0)
+    evPutInt(edit inner, vp, "safeRight", 0)
+    evPutBool(edit inner, vp, "dark", prefersDark)
+    evPutBool(edit inner, vp, "reducedMotion", reducedMotion)
+    evPutBool(edit inner, vp, "highContrast", false)
+    let payload = finishEventDoc(take inner, vp)
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "viewport")
+    evPutStr(edit doc, obj, "value", payload)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function backEventJson() returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "back")
+    return finishEventDoc(take doc, obj)
+  end
+
+  function scrollEventJson(id: String, scrollTop: Int, scrollHeight: Int, clientHeight: Int) returns String
+    effects [alloc]
+  do
+    let topStr = stdlib::text::formatInt64(scrollTop as Int64)
+    let heightStr = stdlib::text::formatInt64(scrollHeight as Int64)
+    let clientStr = stdlib::text::formatInt64(clientHeight as Int64)
+    let payload = stringConcat(stringConcat(stringConcat(stringConcat(topStr, ","), heightStr), ","), clientStr)
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "scroll")
+    evPutStr(edit doc, obj, "id", id)
+    evPutStr(edit doc, obj, "value", payload)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function hoverEventJson(id: String, entered: Bool) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "hover")
+    evPutStr(edit doc, obj, "id", id)
+    evPutBool(edit doc, obj, "checked", entered)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function focusEventJson(id: String, focused: Bool) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "focus")
+    evPutStr(edit doc, obj, "id", id)
+    evPutBool(edit doc, obj, "checked", focused)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function pointerEventJson(id: String, phase: String, x: Int, y: Int) returns String effects [alloc]
+  do
+    let xStr = stdlib::text::formatInt64(x as Int64)
+    let yStr = stdlib::text::formatInt64(y as Int64)
+    let payload = stringConcat(stringConcat(stringConcat(stringConcat(phase, ","), xStr), ","), yStr)
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "pointer")
+    evPutStr(edit doc, obj, "id", id)
+    evPutStr(edit doc, obj, "value", payload)
+    return finishEventDoc(take doc, obj)
+  end
 end

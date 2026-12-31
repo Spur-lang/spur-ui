@@ -1,0 +1,294 @@
+namespace spur.ui.viewport_nav_tests
+  use spur::ui
+
+  use spur::ui::app
+
+  use spur::ui::testing
+
+  use spur::ui::viewport
+
+  use spur::ui::nav
+
+  test "sizeClassOf classifies compact, medium, and expanded boundaries" effects none
+  do
+    assert(sizeClassOf(-10) == SizeClass::Compact)
+    assert(sizeClassOf(0) == SizeClass::Compact)
+    assert(sizeClassOf(390) == SizeClass::Compact)
+    assert(sizeClassOf(639) == SizeClass::Compact)
+    assert(sizeClassOf(640) == SizeClass::Medium)
+    assert(sizeClassOf(768) == SizeClass::Medium)
+    assert(sizeClassOf(1023) == SizeClass::Medium)
+    assert(sizeClassOf(1024) == SizeClass::Expanded)
+    assert(sizeClassOf(1440) == SizeClass::Expanded)
+  end
+
+  test "viewportDefault, viewportNew, and viewport predicates" effects none
+  do
+    let def = viewportDefault()
+    assertEq(def.width, 1280)
+    assertEq(def.height, 800)
+    assert(def.sizeClass == SizeClass::Expanded)
+    assert(def.pointer == PointerKind::Mouse)
+    assertEq(def.safeTop, 0)
+    assertEq(def.safeBottom, 0)
+    assertEq(def.safeLeft, 0)
+    assertEq(def.safeRight, 0)
+    assertEq(def.prefersDark, true)
+    assertEq(def.reducedMotion, false)
+    assertEq(def.highContrast, false)
+    assertEq(isLandscape(def), true)
+    assertEq(isPortrait(def), false)
+    assertEq(isTouch(def), false)
+    assertEq(isCompact(def), false)
+    assertEq(isExpanded(def), true)
+
+    let phone = viewportNew(390, 844, PointerKind::Touch)
+    assert(phone.sizeClass == SizeClass::Compact)
+    assertEq(isPortrait(phone), true)
+    assertEq(isLandscape(phone), false)
+    assertEq(isTouch(phone), true)
+    assertEq(isCompact(phone), true)
+    assertEq(isExpanded(phone), false)
+
+    let hybrid = viewportNew(820, 1180, PointerKind::Hybrid)
+    assert(hybrid.sizeClass == SizeClass::Medium)
+    assertEq(isTouch(hybrid), true)
+    assertEq(isCompact(hybrid), false)
+    assertEq(isExpanded(hybrid), false)
+
+    let clamped = viewportNew(-50, -20, PointerKind::Mouse)
+    assertEq(clamped.width, 0)
+    assertEq(clamped.height, 0)
+    assert(clamped.sizeClass == SizeClass::Compact)
+  end
+
+  test "parseViewportJson and encodeViewportJson round-trip and default optional fields" effects [alloc]
+  do
+    let original = spur::ui::viewport::Viewport(
+      width: 390,
+      height: 844,
+      sizeClass: SizeClass::Compact,
+      pointer: PointerKind::Touch,
+      safeTop: 59,
+      safeBottom: 34,
+      safeLeft: 0,
+      safeRight: 0,
+      prefersDark: false,
+      reducedMotion: true,
+      highContrast: true,
+    )
+    let wire = encodeViewportJson(original)
+    let expected = "{\"w\":390,\"h\":844,\"pointer\":\"touch\",\"safeTop\":59,\"safeBottom\":34,\"safeLeft\":0,\"safeRight\":0,\"dark\":false,\"reducedMotion\":true,\"highContrast\":true}"
+    assertEq(wire, expected)
+    match parseViewportJson(wire)
+      case Ok(parsed)
+        assertEq(parsed.width, 390)
+        assertEq(parsed.height, 844)
+        assert(parsed.sizeClass == SizeClass::Compact)
+        assert(parsed.pointer == PointerKind::Touch)
+        assertEq(parsed.safeTop, 59)
+        assertEq(parsed.safeBottom, 34)
+        assertEq(parsed.safeLeft, 0)
+        assertEq(parsed.safeRight, 0)
+        assertEq(parsed.prefersDark, false)
+        assertEq(parsed.reducedMotion, true)
+        assertEq(parsed.highContrast, true)
+      case Err(_)
+        assert(false)
+    end
+
+    -- Minimal payload uses clean defaults and clamps negative safe areas / dimensions
+    match parseViewportJson("{\"w\":-12,\"h\":700,\"safeTop\":-8}")
+      case Ok(vp)
+        assertEq(vp.width, 0)
+        assertEq(vp.height, 700)
+        assert(vp.sizeClass == SizeClass::Compact)
+        assert(vp.pointer == PointerKind::Mouse)
+        assertEq(vp.safeTop, 0)
+        assertEq(vp.safeBottom, 0)
+        assertEq(vp.prefersDark, true)
+        assertEq(vp.reducedMotion, false)
+        assertEq(vp.highContrast, false)
+      case Err(_)
+        assert(false)
+    end
+
+    -- Hybrid pointer parses and re-encodes
+    match parseViewportJson("{\"w\":1024,\"h\":768,\"pointer\":\"hybrid\"}")
+      case Ok(vp)
+        assert(vp.pointer == PointerKind::Hybrid)
+        assert(vp.sizeClass == SizeClass::Expanded)
+        assert(isTouch(vp))
+        assert(isExpanded(vp))
+      case Err(_)
+        assert(false)
+    end
+  end
+
+  test "parseViewportJson fails closed on malformed or invalid payloads" effects [alloc]
+  do
+    assert(isErr(parseViewportJson("")))
+    assert(isErr(parseViewportJson("{")))
+    assert(isErr(parseViewportJson("[]")))
+    assert(isErr(parseViewportJson("{}")))
+    assert(isErr(parseViewportJson("{\"w\":800}")))
+    assert(isErr(parseViewportJson("{\"h\":600}")))
+    assert(isErr(parseViewportJson("{\"w\":\"800\",\"h\":600}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600.5}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600,\"pointer\":\"stylus\"}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600,\"pointer\":1}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600,\"safeTop\":\"10\"}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600,\"dark\":1}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600,\"reducedMotion\":\"yes\"}")))
+    assert(isErr(parseViewportJson("{\"w\":800,\"h\":600,\"highContrast\":null}")))
+  end
+
+  test "viewport and back events decode via decodeEvent, isViewport, isBack, and testing helpers" effects [alloc]
+  do
+    let vpRaw = viewportEventJson(390, 844, "touch", false, true)
+    match decodeEvent(vpRaw)
+      case Ok(ev)
+        assert(ev.kind == UiEventKind::Viewport)
+        assertEq(isViewport(ev), true)
+        assertEq(isBack(ev), false)
+        match parseViewportJson(ev.value)
+          case Ok(vp)
+            assertEq(vp.width, 390)
+            assertEq(vp.height, 844)
+            assert(vp.sizeClass == SizeClass::Compact)
+            assert(vp.pointer == PointerKind::Touch)
+            assertEq(vp.prefersDark, false)
+            assertEq(vp.reducedMotion, true)
+          case Err(_)
+            assert(false)
+        end
+      case Err(_)
+        assert(false)
+    end
+
+    let backRaw = backEventJson()
+    match decodeEvent(backRaw)
+      case Ok(ev)
+        assert(ev.kind == UiEventKind::Back)
+        assertEq(isBack(ev), true)
+        assertEq(isViewport(ev), false)
+        assertEq(ev.id, "")
+      case Err(_)
+        assert(false)
+    end
+  end
+
+  test "NavStack push, replace, pop, popToRoot, reset, and root pop error" effects [alloc]
+  do
+    let s0 = navStackNew("/home")
+    assertEq(navCurrent(s0), "/home")
+    assertEq(navDepth(s0), 1)
+    assertEq(navCanPop(s0), false)
+    assert(isErr(navPop(s0)))
+
+    let s1 = navPush(s0, "/feed")
+    let s2 = navPush(s1, "/post/42")
+    assertEq(navCurrent(s2), "/post/42")
+    assertEq(navDepth(s2), 3)
+    assertEq(navCanPop(s2), true)
+    -- Original stack stays untouched (CoW)
+    assertEq(navDepth(s0), 1)
+
+    let s2r = navReplace(s2, "/post/99")
+    assertEq(navCurrent(s2r), "/post/99")
+    assertEq(navDepth(s2r), 3)
+
+    match navPop(s2r)
+      case Ok(sPop)
+        assertEq(navCurrent(sPop), "/feed")
+        assertEq(navDepth(sPop), 2)
+      case Err(_)
+        assert(false)
+    end
+
+    let sRoot = navPopToRoot(s2r)
+    assertEq(navCurrent(sRoot), "/home")
+    assertEq(navDepth(sRoot), 1)
+    assertEq(navCanPop(sRoot), false)
+
+    let sReset = navReset("/onboarding")
+    assertEq(navCurrent(sReset), "/onboarding")
+    assertEq(navDepth(sReset), 1)
+    assert(isErr(navPop(sReset)))
+  end
+
+  test "TabNav keeps independent per-tab stacks and tapping active tab pops to root" effects [alloc]
+  do
+    let t0 = tabNavNew("home", "/home")
+    let t1 = tabNavAdd(t0, "search", "/search")
+    let t2 = tabNavAdd(t1, "profile", "/profile")
+    assertEq(tabNavActiveName(t2), "home")
+    assertEq(tabNavCurrentPath(t2), "/home")
+
+    -- Push deep on home tab
+    let t3 = tabNavPush(tabNavPush(t2, "/home/trending"), "/home/item/7")
+    assertEq(tabNavCurrentPath(t3), "/home/item/7")
+
+    -- Switch to search tab and push
+    let t4 = tabNavSwitch(t3, 1)
+    assertEq(tabNavActiveName(t4), "search")
+    assertEq(tabNavCurrentPath(t4), "/search")
+    let t5 = tabNavPush(t4, "/search/results?q=spur")
+    assertEq(tabNavCurrentPath(t5), "/search/results?q=spur")
+
+    -- Switch back to home: preserves home's deep stack!
+    let t6 = tabNavSwitch(t5, 0)
+    assertEq(tabNavActiveName(t6), "home")
+    assertEq(tabNavCurrentPath(t6), "/home/item/7")
+
+    -- Tapping already-active home tab pops it to root (iOS UX)
+    let t7 = tabNavSwitch(t6, 0)
+    assertEq(tabNavActiveName(t7), "home")
+    assertEq(tabNavCurrentPath(t7), "/home")
+
+    -- Search tab still kept its stack intact
+    let t8 = tabNavSwitch(t7, 1)
+    assertEq(tabNavCurrentPath(t8), "/search/results?q=spur")
+
+    -- Pop search tab back to root, then popping again errors cleanly
+    match tabNavPop(t8)
+      case Ok(t9)
+        assertEq(tabNavCurrentPath(t9), "/search")
+        assert(isErr(tabNavPop(t9)))
+      case Err(_)
+        assert(false)
+    end
+  end
+
+  test "handleBack follows 4-tier priority: ClosedOverlay -> PoppedStack -> SwitchedToHomeTab -> Unhandled" effects [alloc]
+  do
+    let nav0 = tabNavAdd(tabNavNew("home", "/home"), "explore", "/explore")
+    let nav1 = tabNavPush(tabNavSwitch(nav0, 1), "/explore/detail")
+    assertEq(tabNavActiveName(nav1), "explore")
+    assertEq(tabNavCurrentPath(nav1), "/explore/detail")
+
+    -- Priority 1: Open overlay closes first without popping stack
+    let r1 = handleBack(nav1, true)
+    assert(r1.action == BackAction::ClosedOverlay)
+    assertEq(tabNavActiveName(r1.nav), "explore")
+    assertEq(tabNavCurrentPath(r1.nav), "/explore/detail")
+
+    -- Priority 2: Pop active tab stack
+    let r2 = handleBack(r1.nav, false)
+    assert(r2.action == BackAction::PoppedStack)
+    assertEq(tabNavActiveName(r2.nav), "explore")
+    assertEq(tabNavCurrentPath(r2.nav), "/explore")
+
+    -- Priority 3: Active tab at root & not home -> switch to home tab
+    let r3 = handleBack(r2.nav, false)
+    assert(r3.action == BackAction::SwitchedToHomeTab)
+    assertEq(tabNavActiveName(r3.nav), "home")
+    assertEq(tabNavCurrentPath(r3.nav), "/home")
+
+    -- Priority 4: On home tab at root with no overlay -> Unhandled (OS exits)
+    let r4 = handleBack(r3.nav, false)
+    assert(r4.action == BackAction::Unhandled)
+    assertEq(tabNavActiveName(r4.nav), "home")
+    assertEq(tabNavCurrentPath(r4.nav), "/home")
+  end
+end

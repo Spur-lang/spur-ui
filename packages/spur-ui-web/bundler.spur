@@ -38,7 +38,7 @@ namespace packages.spur_ui_web.bundler
     return out
   end
 
-  function renderIndexHtml(config: WebAppConfig) returns String effects [alloc]
+  function renderIndexHtmlWithPrerender(config: WebAppConfig, prerenderInnerHtml: String) returns String effects [alloc]
   do
     let base = escapeHtmlText(config.base)
     let title = escapeHtmlText(config.title)
@@ -68,9 +68,19 @@ namespace packages.spur_ui_web.bundler
     else
       "<body>"
     end
+    let appMount = if stringLength(prerenderInnerHtml) > 0
+      "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">" + prerenderInnerHtml + "</div>"
+    else
+      "<div id=\"app\" class=\"spur-root\"></div>"
+    end
     let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + base + "\">\n<meta name=\"viewport\" content=\"" + viewport + "\">\n" + descLine + "<title>" + title + "</title>\n" + iconLine + "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + extraSheets + "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">\n<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">\n</head>\n"
-    let body = bodyTag + "\n<div id=\"app\" class=\"spur-root\"></div>\n<script type=\"module\">\nimport { mountSpurApp } from \"./spur-ui-web/app.mjs\";\nmountSpurApp({\n  root: \"#app\",\n  wasmUrl: new URL(\"./app.wasm\", document.baseURI).href,\n  bridgeUrl: new URL(\"./app.wasm.mjs\", document.baseURI).href,\n  manifestUrl: new URL(\"./web-manifest.json\", document.baseURI).href,\n}).catch((err) => console.error(\"[spur-ui-web]\", err));\n</script>\n</body>\n</html>\n"
+    let body = bodyTag + "\n" + appMount + "\n<script type=\"module\">\nimport { mountSpurApp } from \"./spur-ui-web/app.mjs\";\nmountSpurApp({\n  root: \"#app\",\n  wasmUrl: new URL(\"./app.wasm\", document.baseURI).href,\n  bridgeUrl: new URL(\"./app.wasm.mjs\", document.baseURI).href,\n  manifestUrl: new URL(\"./web-manifest.json\", document.baseURI).href,\n}).catch((err) => console.error(\"[spur-ui-web]\", err));\n</script>\n</body>\n</html>\n"
     return head + body
+  end
+
+  function renderIndexHtml(config: WebAppConfig) returns String effects [alloc]
+  do
+    return renderIndexHtmlWithPrerender(config, "")
   end
 
   function renderRedirects(config: WebAppConfig) returns String effects [alloc]

@@ -61,6 +61,16 @@
 .spur-toggle > input:disabled { opacity: 0.45; cursor: not-allowed; }
 .spur-link { color: var(--spur-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 .spur-link:hover { color: var(--spur-primary); }
+.spur-strong { font-weight: 600; }
+.spur-em { font-style: italic; }
+.spur-inline-code {
+  font-family: var(--spur-mono);
+  font-size: 0.875em;
+  padding: 0.12em 0.38em;
+  border-radius: var(--spur-radius-sm);
+  background: var(--spur-surface-sunken);
+  border: 1px solid var(--spur-border);
+}
 .spur-svg { display: inline-block; width: 1.25rem; height: 1.25rem; vertical-align: middle; flex-shrink: 0; }
 
 /* keyboard focus rings */

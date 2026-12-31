@@ -1,0 +1,355 @@
+namespace spur.ui.datagrid
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::layout
+
+  use spur::ui::components
+
+  choice SortDir
+    None
+    Asc
+    Desc
+  end
+
+  record GridColumn
+    key: String
+    label: String
+    sortable: Bool
+  end
+
+  record GridRow
+    id: String
+    cells: List<String>
+  end
+
+  record GridState
+    sortCol: Int
+    sortDir: SortDir
+    selectedIds: List<String>
+    pageOffset: Int
+    pageSize: Int
+    filterQuery: String
+  end
+
+  function gridStateNew(pageSize: Int) returns GridState effects [alloc]
+  do
+    return GridState(
+      sortCol: -1,
+      sortDir: SortDir::None,
+      selectedIds: listNew(),
+      pageOffset: 0,
+      pageSize: max(1, pageSize),
+      filterQuery: "",
+    )
+  end
+
+  function gridToggleSort(state: GridState, colIndex: Int) returns GridState
+  do
+    var out = state
+    if colIndex < 0
+      out.sortCol = -1
+      out.sortDir = SortDir::None
+      return out
+    end
+    if state.sortCol != colIndex
+      out.sortCol = colIndex
+      out.sortDir = SortDir::Asc
+      return out
+    end
+    match state.sortDir
+      case SortDir::None
+        out.sortCol = colIndex
+        out.sortDir = SortDir::Asc
+      case SortDir::Asc
+        out.sortCol = colIndex
+        out.sortDir = SortDir::Desc
+      case SortDir::Desc
+        out.sortCol = -1
+        out.sortDir = SortDir::None
+    end
+    return out
+  end
+
+  function gridIsSelected(state: GridState, rowId: String) returns Bool
+  do
+    for i in 0..listLength(state.selectedIds)
+      if listGet(state.selectedIds, i) == rowId
+        return true
+      end
+    end
+    return false
+  end
+
+  function gridSelectedCount(state: GridState) returns Int
+  do
+    return listLength(state.selectedIds)
+  end
+
+  function gridToggleSelect(state: GridState, rowId: String) returns GridState effects [alloc]
+  do
+    var nextIds: List<String> = listNew()
+    var found = false
+    for i in 0..listLength(state.selectedIds)
+      let cur = listGet(state.selectedIds, i)
+      if cur == rowId
+        found = true
+      else
+        listPush(edit nextIds, cur)
+      end
+    end
+    if not found
+      listPush(edit nextIds, rowId)
+    end
+    var out = state
+    out.selectedIds = nextIds
+    return out
+  end
+
+  function gridSetPage(state: GridState, offset: Int) returns GridState
+  do
+    var out = state
+    out.pageOffset = max(0, offset)
+    return out
+  end
+
+  private function compareFold(a: String, b: String) returns Int
+  do
+    let la = stringLength(a)
+    let lb = stringLength(b)
+    for i in 0..min(la, lb)
+      let ra = stringByteAt(a, i)
+      let rb = stringByteAt(b, i)
+      let ca = if ra >= 65 and ra <= 90
+        ra + 32
+      else
+        ra
+      end
+      let cb = if rb >= 65 and rb <= 90
+        rb + 32
+      else
+        rb
+      end
+      if ca != cb
+        return if ca < cb
+          -1
+        else
+          1
+        end
+      end
+    end
+    return if la == lb
+      0
+    else if la < lb
+      -1
+    else
+      1
+    end
+  end
+
+  private function cellAt(row: GridRow, colIdx: Int) returns String
+  do
+    if colIdx < 0 or colIdx >= listLength(row.cells)
+      return ""
+    end
+    return listGet(row.cells, colIdx)
+  end
+
+  private function rowMatchesQuery(row: GridRow, lowerNeedle: String) returns Bool effects [alloc]
+  do
+    for i in 0..listLength(row.cells)
+      if stdlib::text::contains(stdlib::text::toAsciiLower(listGet(row.cells, i)), lowerNeedle)
+        return true
+      end
+    end
+    return false
+  end
+
+  private function shouldMoveBefore(prevCell: String, keyCell: String, dir: SortDir) returns Bool
+  do
+    let cmp = compareFold(prevCell, keyCell)
+    return match dir
+      case SortDir::Asc
+        cmp > 0
+      case SortDir::Desc
+        cmp < 0
+      case SortDir::None
+        false
+    end
+  end
+
+  function gridFilterAndSort(state: GridState, rows: List<GridRow>) returns List<GridRow> effects [alloc]
+  do
+    var out: List<GridRow> = listNew()
+    let hasQuery = stringLength(state.filterQuery) > 0
+    let lowerNeedle = if hasQuery
+      stdlib::text::toAsciiLower(state.filterQuery)
+    else
+      ""
+    end
+    for i in 0..listLength(rows)
+      let row = listGet(rows, i)
+      if not hasQuery or rowMatchesQuery(row, lowerNeedle)
+        listPush(edit out, row)
+      end
+    end
+    let n = listLength(out)
+    if state.sortDir == SortDir::None or state.sortCol < 0 or n <= 1
+      return out
+    end
+    for i in 1..n
+      let keyRow = listGet(out, i)
+      let keyVal = cellAt(keyRow, state.sortCol)
+      var j = i - 1
+      while j >= 0 and shouldMoveBefore(cellAt(listGet(out, j), state.sortCol), keyVal, state.sortDir)
+        decreases j + 1
+        let prev = listGet(out, j)
+        listSet(edit out, j + 1, prev)
+        j = j - 1
+      end
+      listSet(edit out, j + 1, keyRow)
+    end
+    return out
+  end
+
+  function gridWindow(rows: List<GridRow>, offset: Int, pageSize: Int) returns List<GridRow> effects [alloc]
+  do
+    var out: List<GridRow> = listNew()
+    let total = listLength(rows)
+    let start = max(0, offset)
+    if start >= total or pageSize <= 0
+      return out
+    end
+    for i in start..min(total, start + pageSize)
+      listPush(edit out, listGet(rows, i))
+    end
+    return out
+  end
+
+  private function headerLabel(colDef: GridColumn, colIdx: Int, state: GridState) returns String effects [alloc]
+  do
+    if state.sortCol != colIdx
+      return colDef.label
+    end
+    return match state.sortDir
+      case SortDir::Asc
+        stringConcat(colDef.label, " ▲")
+      case SortDir::Desc
+        stringConcat(colDef.label, " ▼")
+      case SortDir::None
+        colDef.label
+    end
+  end
+
+  private function pageSummaryText(offset: Int, visibleCount: Int, total: Int) returns String effects [alloc]
+  do
+    if total == 0 or visibleCount == 0
+      return "0 of 0"
+    end
+    let startNum = stdlib::text::formatInt64((offset + 1) as Int64)
+    let endNum = stdlib::text::formatInt64((offset + visibleCount) as Int64)
+    let totalNum = stdlib::text::formatInt64(total as Int64)
+    return stringConcat(stringConcat(stringConcat(stringConcat("Showing ", startNum), "-"), endNum), stringConcat(" of ", totalNum))
+  end
+
+  function dataGridView(
+    edit tree: UiTree,
+    idPrefix: String,
+    state: GridState,
+    cols: List<GridColumn>,
+    rows: List<GridRow>
+  ) returns Int
+    effects [alloc]
+  do
+    let filtered = gridFilterAndSort(state, rows)
+    let total = listLength(filtered)
+    let visible = gridWindow(filtered, state.pageOffset, state.pageSize)
+    let colCount = listLength(cols)
+    let gridColsCount = clampCols(colCount + 1)
+
+    let rootStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Md), Space::Xs), Radius::Lg)
+    let root = col(edit tree, rootStyle)
+    let _ = setId(edit tree, root, stringConcat(idPrefix, "-grid"))
+    let _ = setA11y(edit tree, root, a11yRole(a11yEmpty(), AriaRole::Region))
+
+    let rowGridStyle = styleAlign(stylePad(styleGap(defaultStyle(), Space::Sm), Space::Xs), Align::Center)
+    let headerRow = grid(edit tree, gridColsCount, rowGridStyle)
+    let selHeader = mutedText(edit tree, "Select")
+    let _ = addChild(edit tree, headerRow, selHeader)
+    let hdrTextStyle = styleText(styleTone(defaultStyle(), Tone::Muted), TextSize::Xs, FontWeight::Semibold)
+    for i in 0..colCount
+      let colDef = listGet(cols, i)
+      let lbl = headerLabel(colDef, i, state)
+      if colDef.sortable
+        let sortId = stringConcat(stringConcat(idPrefix, "-sort-"), stdlib::text::formatInt64(i as Int64))
+        let isSorted = state.sortCol == i and state.sortDir != SortDir::None
+        let btnSt = if isSorted
+          styleTone(buttonGhostStyle(), Tone::Accent)
+        else
+          buttonGhostStyle()
+        end
+        let btn = button(edit tree, sortId, lbl, btnSt)
+        let _ = setA11y(edit tree, btn, a11yPressed(a11yEmpty(), isSorted))
+        let _ = setPatch(edit tree, btn, sxCursor(sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left), UiCursor::Pointer))
+        let _ = addChild(edit tree, headerRow, btn)
+      else
+        let txt = text(edit tree, lbl, hdrTextStyle)
+        let _ = addChild(edit tree, headerRow, txt)
+      end
+    end
+    let _ = addChild(edit tree, root, headerRow)
+    let sepTop = divider(edit tree, defaultStyle())
+    let _ = addChild(edit tree, root, sepTop)
+
+    if total == 0
+      let empty = emptyState(edit tree, "No matching rows", "Try adjusting your search query.", "", "")
+      let _ = addChild(edit tree, root, empty)
+    else
+      let cellStyle = styleText(defaultStyle(), TextSize::Sm, FontWeight::Normal)
+      for r in 0..listLength(visible)
+        let item = listGet(visible, r)
+        let selected = gridIsSelected(state, item.id)
+        let rowNode = grid(edit tree, gridColsCount, rowGridStyle)
+        let _ = setKey(edit tree, rowNode, item.id)
+        if selected
+          let rp = sxBorder(sxBg(sxRadiusPx(sxEmpty(), 8), colorToken("surface-raised")), 1, UiBorderStyle::Solid, colorToken("primary"))
+          let _ = setPatch(edit tree, rowNode, rp)
+          let _ = setA11y(edit tree, rowNode, a11ySelected(a11yEmpty(), true))
+        end
+        let selToggle = toggle(edit tree, stringConcat(stringConcat(idPrefix, "-sel-"), item.id), "", selected, defaultStyle())
+        let _ = setAriaLabel(edit tree, selToggle, stringConcat("Select row ", item.id))
+        let _ = setA11y(edit tree, selToggle, a11yChecked(a11yEmpty(), selected))
+        let _ = addChild(edit tree, rowNode, selToggle)
+        for c in 0..colCount
+          let cellNode = text(edit tree, cellAt(item, c), cellStyle)
+          let _ = addChild(edit tree, rowNode, cellNode)
+        end
+        let _ = addChild(edit tree, root, rowNode)
+      end
+    end
+
+    let sepBot = divider(edit tree, defaultStyle())
+    let _ = addChild(edit tree, root, sepBot)
+    let statusRow = row(edit tree, styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center))
+    let summary = mutedText(edit tree, pageSummaryText(state.pageOffset, listLength(visible), total))
+    let _ = addChild(edit tree, statusRow, summary)
+    if gridSelectedCount(state) > 0
+      let selBadge = pillBadge(edit tree, stringConcat(stdlib::text::formatInt64(gridSelectedCount(state) as Int64), " selected"), Tone::Accent)
+      let _ = addChild(edit tree, statusRow, selBadge)
+    end
+
+    let prevBtn = ghostButton(edit tree, stringConcat(idPrefix, "-prev"), "Previous")
+    let _ = setDisabled(edit tree, prevBtn, state.pageOffset <= 0)
+    let nextBtn = ghostButton(edit tree, stringConcat(idPrefix, "-next"), "Next")
+    let _ = setDisabled(edit tree, nextBtn, state.pageOffset + state.pageSize >= total)
+    let navRow = row(edit tree, styleAlign(styleGap(defaultStyle(), Space::Xs), Align::Center))
+    let _ = addChild(edit tree, navRow, prevBtn)
+    let _ = addChild(edit tree, navRow, nextBtn)
+    let footer = row(edit tree, styleJustify(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center), Justify::Between))
+    let _ = addChild(edit tree, footer, statusRow)
+    let _ = addChild(edit tree, footer, navRow)
+    let _ = addChild(edit tree, root, footer)
+    return root
+  end
+end

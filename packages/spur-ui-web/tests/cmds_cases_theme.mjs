@@ -143,3 +143,54 @@ test("set_theme_tokens: fails closed on bad JSON and rejects all adversarial inj
   const bare = createCommandRunner({ win: {}, doc: {} });
   assert.equal(await bare.run({ k: "set_theme_tokens", value: JSON.stringify({ bg: "#000", colorScheme: "dark" }) }), null);
 });
+
+test("set_theme_tokens: fontUrl injects deduplicated safe stylesheet links and rejects hostile URLs", async () => {
+  const { r, doc } = setup();
+  const fontLinks = () => doc.head.children.filter((n) => n.tagName === "LINK" && n.getAttribute("data-spur-font") === "1");
+
+  const googleUrl = "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&display=swap";
+  const bunnyUrl = "https://fonts.bunny.net/css?family=inter:400,600";
+  const relDot = "./fonts/brand.css";
+  const relRoot = "/assets/fonts/display.css";
+
+  await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontSans: '"Space Grotesk", sans-serif', fontUrl: googleUrl }) });
+  assert.equal(fontLinks().length, 1);
+  assert.equal(fontLinks()[0].getAttribute("rel"), "stylesheet");
+  assert.equal(fontLinks()[0].getAttribute("href"), googleUrl);
+
+  // Deduplication: re-sending same fontUrl does not append a duplicate <link>
+  await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontUrl: googleUrl }) });
+  assert.equal(fontLinks().length, 1);
+
+  // Bunny Fonts and safe relative .css paths also load cleanly and deduplicate
+  await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontUrl: bunnyUrl }) });
+  await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontUrl: relDot }) });
+  await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontUrl: relRoot }) });
+  await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontUrl: relDot }) });
+  assert.equal(fontLinks().length, 4);
+  assert.deepEqual(fontLinks().map((n) => n.getAttribute("href")), [googleUrl, bunnyUrl, relDot, relRoot]);
+
+  // Hostile / untrusted URLs are strictly rejected
+  for (const badUrl of [
+    "javascript:alert(1)",
+    "data:text/css,body{background:red}",
+    "http://fonts.googleapis.com/css2?family=Inter",
+    "https://evil.test/font.css",
+    "https://fonts.googleapis.com.evil.test/css",
+    "https://fonts.googleapis.com/",
+    "https://fonts.googleapis.com/?family=Inter",
+    "https://fonts.googleapis.com/../evil.css",
+    "//evil.test/font.css",
+    "./../secret.css",
+    "/fonts/../secret.css",
+    "/fonts/a\\b.css",
+    "/fonts/my font.css",
+    "/fonts/evil.js",
+    "./.css",
+    "/.css",
+    "https://fonts.googleapis.com/css2?family=Inter\"onload=alert(1)",
+  ]) {
+    await r.run({ k: "set_theme_tokens", value: JSON.stringify({ fontUrl: badUrl }) });
+  }
+  assert.equal(fontLinks().length, 4, "no hostile fontUrl may append a <link> element");
+});

@@ -8,12 +8,12 @@ const test = (name, fn) => cases.push([name, fn]);
 
 const ev = (kind, id, value = "", checked = false) => ({ kind, id, value, checked, ok: true, status: 0 });
 
-test("a11y: all 18 roles, tri-state/boolean flags, live/hasPopup, IDREFs, tabindex, DOM id syncing", () => {
-  assert.equal(ALLOWED_ARIA_ROLES.size, 18);
+test("a11y: all 23 roles, tri-state/boolean flags, live/hasPopup, IDREFs, tabindex, DOM id syncing", () => {
+  assert.equal(ALLOWED_ARIA_ROLES.size, 23);
   const expectedRoles = [
     "combobox", "listbox", "option", "menu", "menuitem", "tablist", "tab", "tabpanel",
     "switch", "alert", "status", "dialog", "tooltip", "region", "search", "navigation",
-    "progressbar", "group",
+    "progressbar", "group", "table", "grid", "row", "columnheader", "gridcell",
   ];
   for (const r of expectedRoles) assert.equal(ALLOWED_ARIA_ROLES.has(r), true, r);
 
@@ -479,4 +479,144 @@ test("a11y: syncReferencedA11yIds syncs and cleans up DOM id for plain targets o
     ],
   });
   assert.equal(doc.getElementById("email-help"), null);
+});
+
+test("a11y: table/grid roles and aria-sort allowlist, invalid rejection, and stale cleanup", () => {
+  const { root } = mount();
+  const grid = patchTree(root, null, {
+    k: "scroll",
+    id: "users-table",
+    a11y: { role: "grid", navKeys: true },
+    c: [
+      {
+        k: "row",
+        id: "users-header",
+        a11y: { role: "row" },
+        c: [
+          { k: "row", id: "col-0", a11y: { role: "columnheader", sort: "ascending" } },
+          { k: "row", id: "col-1", a11y: { role: "columnheader", sort: "descending" } },
+          { k: "row", id: "col-2", a11y: { role: "columnheader", sort: "none" } },
+          { k: "row", id: "col-3", a11y: { role: "columnheader" } },
+        ],
+      },
+      {
+        k: "row",
+        id: "row-1",
+        a11y: { role: "row", selected: true, tabIndex: 0 },
+        c: [
+          { k: "row", id: "cell-1", a11y: { role: "gridcell" } },
+        ],
+      },
+      { k: "box", id: "plain-table", a11y: { role: "table" } },
+    ],
+  });
+
+  assert.equal(grid.getAttribute("role"), "grid");
+  assert.equal(grid.getAttribute("data-spur-nav-keys"), "1");
+  const [header, row1, plainTable] = grid.childNodes;
+  assert.equal(header.getAttribute("role"), "row");
+  assert.equal(header.childNodes[0].getAttribute("role"), "columnheader");
+  assert.equal(header.childNodes[0].getAttribute("aria-sort"), "ascending");
+  assert.equal(header.childNodes[1].getAttribute("aria-sort"), "descending");
+  assert.equal(header.childNodes[2].getAttribute("aria-sort"), "none");
+  assert.equal(header.childNodes[3].hasAttribute("aria-sort"), false);
+  assert.equal(row1.getAttribute("role"), "row");
+  assert.equal(row1.getAttribute("aria-selected"), "true");
+  assert.equal(row1.getAttribute("tabindex"), "0");
+  assert.equal(row1.childNodes[0].getAttribute("role"), "gridcell");
+  assert.equal(plainTable.getAttribute("role"), "table");
+
+  // Reject invalid sort values and prototype-inherited sort.
+  const col0 = header.childNodes[0];
+  for (const badSort of ["asc", "desc", "other", "ASCENDING", "", 1, true, null]) {
+    applyA11y(col0, { id: "col-0", a11y: { role: "columnheader", sort: badSort } });
+    assert.equal(col0.hasAttribute("aria-sort"), false, `rejects sort=${String(badSort)}`);
+  }
+  const protoSort = Object.create({ sort: "ascending" });
+  protoSort.role = "columnheader";
+  applyA11y(col0, { id: "col-0", a11y: protoSort });
+  assert.equal(col0.getAttribute("role"), "columnheader");
+  assert.equal(col0.hasAttribute("aria-sort"), false);
+
+  // Stale aria-sort cleanup on update and full a11y clear.
+  applyA11y(col0, { id: "col-0", a11y: { role: "columnheader", sort: "descending" } });
+  assert.equal(col0.getAttribute("aria-sort"), "descending");
+  applyA11y(col0, { id: "col-0", a11y: { role: "columnheader" } });
+  assert.equal(col0.hasAttribute("aria-sort"), false);
+  applyA11y(col0, { id: "col-0", a11y: { role: "columnheader", sort: "ascending" } });
+  assert.equal(col0.getAttribute("aria-sort"), "ascending");
+  applyA11y(col0, { id: "col-0" });
+  assert.equal(col0.hasAttribute("aria-sort"), false);
+  assert.equal(col0.hasAttribute("role"), false);
+});
+
+test("readOnly on input/textarea and a11y.busy (aria-busy) set, validate, and clear", () => {
+  const { root } = mount();
+  const tree = patchTree(root, null, {
+    k: "col",
+    c: [
+      { k: "input", id: "ro-in", value: "locked", readOnly: true },
+      { k: "textarea", id: "ro-ta", value: "notes", readOnly: true },
+      { k: "box", id: "busy-box", a11y: { role: "status", busy: true } },
+    ],
+  });
+
+  const [inp, ta, busyBox] = tree.childNodes;
+  assert.equal(inp.readOnly, true);
+  assert.equal(inp.hasAttribute("readonly"), true);
+  assert.equal(inp.getAttribute("readonly"), "");
+  assert.equal(ta.readOnly, true);
+  assert.equal(ta.hasAttribute("readonly"), true);
+  assert.equal(ta.getAttribute("readonly"), "");
+  assert.equal(busyBox.getAttribute("aria-busy"), "true");
+
+  // Re-patch with readOnly: false / omitted and busy: false -> cleared.
+  patchTree(root, null, {
+    k: "col",
+    c: [
+      { k: "input", id: "ro-in", value: "editable", readOnly: false },
+      { k: "textarea", id: "ro-ta", value: "editable" },
+      { k: "box", id: "busy-box", a11y: { role: "status", busy: false } },
+    ],
+  });
+  assert.equal(inp.readOnly, false);
+  assert.equal(inp.hasAttribute("readonly"), false);
+  assert.equal(ta.readOnly, false);
+  assert.equal(ta.hasAttribute("readonly"), false);
+  assert.equal(busyBox.hasAttribute("aria-busy"), false);
+  assert.equal(busyBox.getAttribute("role"), "status");
+
+  // Reject non-boolean / prototype-inherited busy and clean up when a11y is removed entirely.
+  for (const badBusy of ["true", 1, "1", null, {}]) {
+    applyA11y(busyBox, { id: "busy-box", a11y: { busy: badBusy } });
+    assert.equal(busyBox.hasAttribute("aria-busy"), false, `rejects busy=${String(badBusy)}`);
+  }
+  const protoBusy = Object.create({ busy: true });
+  protoBusy.role = "status";
+  applyA11y(busyBox, { id: "busy-box", a11y: protoBusy });
+  assert.equal(busyBox.hasAttribute("aria-busy"), false);
+
+  patchTree(root, null, {
+    k: "col",
+    c: [
+      { k: "input", id: "ro-in", value: "editable", readOnly: "true" },
+      { k: "textarea", id: "ro-ta", value: "editable", readOnly: 1 },
+      { k: "box", id: "busy-box", a11y: { busy: true } },
+    ],
+  });
+  assert.equal(inp.readOnly, false);
+  assert.equal(inp.hasAttribute("readonly"), false);
+  assert.equal(ta.readOnly, false);
+  assert.equal(ta.hasAttribute("readonly"), false);
+  assert.equal(busyBox.getAttribute("aria-busy"), "true");
+
+  patchTree(root, null, {
+    k: "col",
+    c: [
+      { k: "input", id: "ro-in", value: "editable" },
+      { k: "textarea", id: "ro-ta", value: "editable" },
+      { k: "box", id: "busy-box" },
+    ],
+  });
+  assert.equal(busyBox.hasAttribute("aria-busy"), false);
 });

@@ -19,11 +19,30 @@ namespace spur.ui
     Dvh(value: Int)
   end
 
+  choice UiGradientKind
+    None
+    Linear
+    Linear3
+    Radial
+  end
+
   record UiGradient
     hasGradient: Bool
+    kind: UiGradientKind
     angle: Int
     from: UiColor
+    via: UiColor
     to: UiColor
+  end
+
+  choice UiAnimation
+    Unset
+    FadeIn
+    SlideUp
+    SlideDown
+    ScaleIn
+    Float
+    Pulse
   end
 
   choice UiShadow
@@ -115,6 +134,7 @@ namespace spur.ui
     fg: UiColor
     borderColor: UiColor
     gradient: UiGradient
+    textGradient: Bool
     borderW: Int
     borderStyle: UiBorderStyle
     shadow: UiShadow
@@ -168,6 +188,8 @@ namespace spur.ui
     truncate: Bool
     cursor: UiCursor
     transition: UiTransition
+    anim: UiAnimation
+    animDelayMs: Int
     scale: Int
     hasTx: Bool
     tx: Int
@@ -175,6 +197,28 @@ namespace spur.ui
     ty: Int
     hasRot: Bool
     rot: Int
+    container: Bool
+  end
+
+  choice MediaQuery
+    MinWidth(px: Int)
+    MaxWidth(px: Int)
+    WidthBetween(minPx: Int, maxPx: Int)
+    ContainerMin(px: Int)
+    ContainerMax(px: Int)
+    Touch
+    Mouse
+    Portrait
+    Landscape
+    PrefersDark
+    PrefersLight
+    ReducedMotion
+    HighContrast
+  end
+
+  record MediaRule
+    query: MediaQuery
+    patch: StylePatch
   end
 
   record ResponsiveStyle
@@ -186,6 +230,7 @@ namespace spur.ui
     md: StylePatch
     lg: StylePatch
     xl: StylePatch
+    rules: List<MediaRule>
   end
 
   function clampRange(val: Int, lo: Int, hi: Int) returns Int
@@ -282,12 +327,26 @@ namespace spur.ui
 
   function noGradient() returns UiGradient
   do
-    return UiGradient(hasGradient: false, angle: 0, from: UiColor::Unset, to: UiColor::Unset)
+    return UiGradient(
+      hasGradient: false,
+      kind: UiGradientKind::None,
+      angle: 0,
+      from: UiColor::Unset,
+      via: UiColor::Unset,
+      to: UiColor::Unset,
+    )
   end
 
   function linearGradient(angle: Int, from: UiColor, to: UiColor) returns UiGradient
   do
-    return UiGradient(hasGradient: true, angle: clampRange(angle, -360, 360), from: from, to: to)
+    return UiGradient(
+      hasGradient: true,
+      kind: UiGradientKind::Linear,
+      angle: clampRange(angle, -360, 360),
+      from: from,
+      via: UiColor::Unset,
+      to: to,
+    )
   end
 
   function sxEmpty() returns StylePatch
@@ -297,6 +356,7 @@ namespace spur.ui
       fg: UiColor::Unset,
       borderColor: UiColor::Unset,
       gradient: noGradient(),
+      textGradient: false,
       borderW: -1,
       borderStyle: UiBorderStyle::Unset,
       shadow: UiShadow::Unset,
@@ -350,6 +410,8 @@ namespace spur.ui
       truncate: false,
       cursor: UiCursor::Unset,
       transition: UiTransition::Unset,
+      anim: UiAnimation::Unset,
+      animDelayMs: -1,
       scale: 0,
       hasTx: false,
       tx: 0,
@@ -357,13 +419,24 @@ namespace spur.ui
       ty: 0,
       hasRot: false,
       rot: 0,
+      container: false,
     )
   end
 
-  function rsEmpty() returns ResponsiveStyle
+  function rsEmpty() returns ResponsiveStyle effects [alloc]
   do
     let empty = sxEmpty()
-    return ResponsiveStyle(base: empty, hover: empty, focus: empty, active: empty, sm: empty, md: empty, lg: empty, xl: empty)
+    return ResponsiveStyle(
+      base: empty,
+      hover: empty,
+      focus: empty,
+      active: empty,
+      sm: empty,
+      md: empty,
+      lg: empty,
+      xl: empty,
+      rules: listNew(),
+    )
   end
 
   private function isSetColor(c: UiColor) returns Bool
@@ -382,12 +455,24 @@ namespace spur.ui
 
   private function isSetGradient(g: UiGradient) returns Bool
   do
-    return g.hasGradient and isSetColor(g.from) and isSetColor(g.to)
+    if not g.hasGradient
+      return false
+    end
+    return match g.kind
+      case UiGradientKind::None
+        false
+      case UiGradientKind::Linear
+        isSetColor(g.from) and isSetColor(g.to)
+      case UiGradientKind::Linear3
+        isSetColor(g.from) and isSetColor(g.via) and isSetColor(g.to)
+      case UiGradientKind::Radial
+        isSetColor(g.from) and isSetColor(g.to)
+    end
   end
 
   private function isPatchVisualSet(p: StylePatch) returns Bool
   do
-    return isSetColor(p.bg) or isSetColor(p.fg) or isSetColor(p.borderColor) or isSetGradient(p.gradient) or p.borderW >= 0 or p.borderStyle != UiBorderStyle::Unset or p.shadow != UiShadow::Unset or p.opacity >= 0 or p.blur >= 0 or p.backdropBlur >= 0 or p.radiusPx >= 0
+    return isSetColor(p.bg) or isSetColor(p.fg) or isSetColor(p.borderColor) or isSetGradient(p.gradient) or p.textGradient or p.borderW >= 0 or p.borderStyle != UiBorderStyle::Unset or p.shadow != UiShadow::Unset or p.opacity >= 0 or p.blur >= 0 or p.backdropBlur >= 0 or p.radiusPx >= 0
   end
 
   private function isPatchBoxSet(p: StylePatch) returns Bool
@@ -397,7 +482,7 @@ namespace spur.ui
 
   private function isPatchLayoutTypeMotionSet(p: StylePatch) returns Bool
   do
-    return p.display != UiDisplay::Unset or p.cols > 0 or p.colSpan > 0 or p.rowSpan > 0 or p.pos != UiPosition::Unset or p.top != 0 or p.right != 0 or p.bottom != 0 or p.left != 0 or p.hasZ or p.overflow != UiOverflow::Unset or p.shrink >= 0 or p.textAlign != UiTextAlign::Unset or p.fontPx > 0 or p.lineH > 0 or p.hasTrack or p.lineClamp > 0 or p.italic or p.underline or p.uppercase or p.truncate or p.cursor != UiCursor::Unset or p.transition != UiTransition::Unset or p.scale > 0 or p.hasTx or p.hasTy or p.hasRot
+    return p.display != UiDisplay::Unset or p.cols > 0 or p.colSpan > 0 or p.rowSpan > 0 or p.pos != UiPosition::Unset or p.top != 0 or p.right != 0 or p.bottom != 0 or p.left != 0 or p.hasZ or p.overflow != UiOverflow::Unset or p.shrink >= 0 or p.textAlign != UiTextAlign::Unset or p.fontPx > 0 or p.lineH > 0 or p.hasTrack or p.lineClamp > 0 or p.italic or p.underline or p.uppercase or p.truncate or p.cursor != UiCursor::Unset or p.transition != UiTransition::Unset or p.anim != UiAnimation::Unset or p.animDelayMs >= 0 or p.scale > 0 or p.hasTx or p.hasTy or p.hasRot or p.container
   end
 
   function isPatchEmpty(p: StylePatch) returns Bool
@@ -405,8 +490,18 @@ namespace spur.ui
     return not isPatchVisualSet(p) and not isPatchBoxSet(p) and not isPatchLayoutTypeMotionSet(p)
   end
 
+  function hasNonEmptyRule(rules: List<MediaRule>) returns Bool
+  do
+    for i in 0..listLength(rules)
+      if not isPatchEmpty(listGet(rules, i).patch)
+        return true
+      end
+    end
+    return false
+  end
+
   function isResponsiveEmpty(r: ResponsiveStyle) returns Bool
   do
-    return isPatchEmpty(r.base) and isPatchEmpty(r.hover) and isPatchEmpty(r.focus) and isPatchEmpty(r.active) and isPatchEmpty(r.sm) and isPatchEmpty(r.md) and isPatchEmpty(r.lg) and isPatchEmpty(r.xl)
+    return isPatchEmpty(r.base) and isPatchEmpty(r.hover) and isPatchEmpty(r.focus) and isPatchEmpty(r.active) and isPatchEmpty(r.sm) and isPatchEmpty(r.md) and isPatchEmpty(r.lg) and isPatchEmpty(r.xl) and not hasNonEmptyRule(r.rules)
   end
 end

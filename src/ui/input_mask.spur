@@ -1,0 +1,169 @@
+namespace spur.ui.mask
+  private function isDigitByte(c: Int) returns Bool
+  do
+    return c >= 48 and c <= 57
+  end
+
+  private function isAlphaByte(c: Int) returns Bool
+  do
+    return c >= 65 and c <= 90 or c >= 97 and c <= 122
+  end
+
+  private function isAlnumByte(c: Int) returns Bool
+  do
+    return isDigitByte(c) or isAlphaByte(c)
+  end
+
+  private function isMaskToken(pc: Int) returns Bool
+  do
+    return pc == 35 or pc == 65 or pc == 42
+  end
+
+  private function matchesToken(c: Int, pc: Int) returns Bool
+  do
+    if pc == 35
+      return isDigitByte(c)
+    end
+    if pc == 65
+      return isAlphaByte(c)
+    end
+    if pc == 42
+      return isAlnumByte(c)
+    end
+    return false
+  end
+
+  function stripNonDigits(raw: String) returns String effects [alloc]
+  do
+    var out = bytesNew()
+    for i in 0..stringLength(raw)
+      let c = stringByteAt(raw, i)
+      if isDigitByte(c)
+        bytesPush(edit out, c as UInt8)
+      end
+    end
+    let text = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return text
+  end
+
+  function stripNonAlnum(raw: String) returns String effects [alloc]
+  do
+    var out = bytesNew()
+    for i in 0..stringLength(raw)
+      let c = stringByteAt(raw, i)
+      if isAlnumByte(c)
+        bytesPush(edit out, c as UInt8)
+      end
+    end
+    let text = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return text
+  end
+
+  function applyMask(raw: String, pattern: String) returns String effects [alloc]
+  do
+    let rn = stringLength(raw)
+    let pn = stringLength(pattern)
+    var out = bytesNew()
+    var ri = 0
+    var pi = 0
+    var litStart = 0
+    var done = false
+    while pi < pn and not done
+      let pc = stringByteAt(pattern, pi)
+      if isMaskToken(pc)
+        while ri < rn and not matchesToken(stringByteAt(raw, ri), pc)
+          ri = ri + 1
+        end
+        if ri < rn
+          for k in litStart..pi
+            bytesPush(edit out, stringByteAt(pattern, k) as UInt8)
+          end
+          bytesPush(edit out, stringByteAt(raw, ri) as UInt8)
+          ri = ri + 1
+          litStart = pi + 1
+        else
+          done = true
+        end
+      end
+      pi = pi + 1
+    end
+    let text = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return text
+  end
+
+  function maskPhoneUs(raw: String) returns String effects [alloc]
+  do
+    return applyMask(raw, "(###) ###-####")
+  end
+
+  function maskDateIso(raw: String) returns String effects [alloc]
+  do
+    return applyMask(raw, "####-##-##")
+  end
+
+  function maskDateUs(raw: String) returns String effects [alloc]
+  do
+    return applyMask(raw, "##/##/####")
+  end
+
+  function maskCardNumber(raw: String) returns String effects [alloc]
+  do
+    return applyMask(raw, "#### #### #### ####")
+  end
+
+  function maskCardExpiry(raw: String) returns String effects [alloc]
+  do
+    return applyMask(raw, "##/##")
+  end
+
+  function maskZipUs(raw: String) returns String effects [alloc]
+  do
+    return applyMask(raw, "#####")
+  end
+
+  function maskCurrency(raw: String, symbol: String) returns String effects [alloc]
+  do
+    let digits = stripNonDigits(raw)
+    let n = stringLength(digits)
+    if n == 0
+      return ""
+    end
+    var first = 0
+    while first < n and stringByteAt(digits, first) == 48
+      first = first + 1
+    end
+    var out = bytesNew()
+    if stringLength(symbol) > 0
+      bytesAppend(edit out, bytesFromString(symbol))
+    end
+    let sigLen = n - first
+    if sigLen == 0
+      bytesAppend(edit out, bytesFromString("0.00"))
+    else if sigLen == 1
+      bytesAppend(edit out, bytesFromString("0.0"))
+      bytesPush(edit out, stringByteAt(digits, first) as UInt8)
+    else if sigLen == 2
+      bytesAppend(edit out, bytesFromString("0."))
+      bytesPush(edit out, stringByteAt(digits, first) as UInt8)
+      bytesPush(edit out, stringByteAt(digits, first + 1) as UInt8)
+    else
+      let wholeLen = sigLen - 2
+      for i in 0..wholeLen
+        if i > 0 and (wholeLen - i) % 3 == 0
+          bytesPush(edit out, 44)
+        end
+        bytesPush(edit out, stringByteAt(digits, first + i) as UInt8)
+      end
+      bytesPush(edit out, 46)
+      bytesPush(edit out, stringByteAt(digits, n - 2) as UInt8)
+      bytesPush(edit out, stringByteAt(digits, n - 1) as UInt8)
+    end
+
+    let text = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return text
+  end
+end

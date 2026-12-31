@@ -1,0 +1,260 @@
+namespace spur.ui
+  private function mergePatchVisuals(base: StylePatch, over: StylePatch) returns StylePatch
+  do
+    var out = base
+    if isSetColor(over.bg)
+      out.bg = over.bg
+    end
+    if isSetColor(over.fg)
+      out.fg = over.fg
+    end
+    if isSetColor(over.borderColor)
+      out.borderColor = over.borderColor
+    end
+    if isSetGradient(over.gradient)
+      out.gradient = over.gradient
+    end
+    if over.textGradient
+      out.textGradient = true
+    end
+    if over.borderW >= 0
+      out.borderW = over.borderW
+    end
+    if over.borderStyle != UiBorderStyle::Unset
+      out.borderStyle = over.borderStyle
+    end
+    if over.shadow != UiShadow::Unset
+      out.shadow = over.shadow
+    end
+    if over.opacity >= 0
+      out.opacity = over.opacity
+    end
+    if over.blur >= 0
+      out.blur = over.blur
+    end
+    if over.backdropBlur >= 0
+      out.backdropBlur = over.backdropBlur
+    end
+    if over.radiusPx >= 0
+      out.radiusPx = over.radiusPx
+    end
+    return out
+  end
+
+  private function mergePatchBox(base: StylePatch, over: StylePatch) returns StylePatch
+  do
+    var out = base
+    if over.w != 0
+      out.w = over.w
+    end
+    if over.h != 0
+      out.h = over.h
+    end
+    if over.minW != 0
+      out.minW = over.minW
+    end
+    if over.maxW != 0
+      out.maxW = over.maxW
+    end
+    if over.minH != 0
+      out.minH = over.minH
+    end
+    if over.maxH != 0
+      out.maxH = over.maxH
+    end
+    if over.aspect != UiAspect::Unset
+      out.aspect = over.aspect
+    end
+    if over.padX != 0
+      out.padX = over.padX
+    end
+    if over.padY != 0
+      out.padY = over.padY
+    end
+    if over.padT != 0
+      out.padT = over.padT
+    end
+    if over.padR != 0
+      out.padR = over.padR
+    end
+    if over.padB != 0
+      out.padB = over.padB
+    end
+    if over.padL != 0
+      out.padL = over.padL
+    end
+    if over.m != 0
+      out.m = over.m
+    end
+    if over.mX != 0
+      out.mX = over.mX
+    end
+    if over.mY != 0
+      out.mY = over.mY
+    end
+    if over.mT != 0
+      out.mT = over.mT
+    end
+    if over.mR != 0
+      out.mR = over.mR
+    end
+    if over.mB != 0
+      out.mB = over.mB
+    end
+    if over.mL != 0
+      out.mL = over.mL
+    end
+    if over.gapPx >= 0
+      out.gapPx = over.gapPx
+    end
+    return out
+  end
+
+  private function mergePatchLayoutTypeMotion(base: StylePatch, over: StylePatch) returns StylePatch
+  do
+    var out = base
+    if over.display != UiDisplay::Unset
+      out.display = over.display
+    end
+    if over.cols > 0
+      out.cols = over.cols
+    end
+    if over.colSpan > 0
+      out.colSpan = over.colSpan
+    end
+    if over.rowSpan > 0
+      out.rowSpan = over.rowSpan
+    end
+    if over.pos != UiPosition::Unset
+      out.pos = over.pos
+    end
+    if over.top != 0
+      out.top = over.top
+    end
+    if over.right != 0
+      out.right = over.right
+    end
+    if over.bottom != 0
+      out.bottom = over.bottom
+    end
+    if over.left != 0
+      out.left = over.left
+    end
+    if over.hasZ
+      out.hasZ = true
+      out.z = over.z
+    end
+    if over.overflow != UiOverflow::Unset
+      out.overflow = over.overflow
+    end
+    if over.shrink >= 0
+      out.shrink = over.shrink
+    end
+    if over.textAlign != UiTextAlign::Unset
+      out.textAlign = over.textAlign
+    end
+    if over.fontPx > 0
+      out.fontPx = over.fontPx
+    end
+    if over.lineH > 0
+      out.lineH = over.lineH
+    end
+    if over.hasTrack
+      out.hasTrack = true
+      out.track = over.track
+    end
+    if over.lineClamp > 0
+      out.lineClamp = over.lineClamp
+    end
+    if over.italic
+      out.italic = true
+    end
+    if over.underline
+      out.underline = true
+    end
+    if over.uppercase
+      out.uppercase = true
+    end
+    if over.truncate
+      out.truncate = true
+    end
+    if over.cursor != UiCursor::Unset
+      out.cursor = over.cursor
+    end
+    if over.transition != UiTransition::Unset
+      out.transition = over.transition
+    end
+    if over.anim != UiAnimation::Unset
+      out.anim = over.anim
+    end
+    if over.animDelayMs >= 0
+      out.animDelayMs = over.animDelayMs
+    end
+    if over.scale > 0
+      out.scale = over.scale
+    end
+    if over.hasTx
+      out.hasTx = true
+      out.tx = over.tx
+    end
+    if over.hasTy
+      out.hasTy = true
+      out.ty = over.ty
+    end
+    if over.hasRot
+      out.hasRot = true
+      out.rot = over.rot
+    end
+    if over.container
+      out.container = true
+    end
+    return out
+  end
+
+  function mergePatch(base: StylePatch, over: StylePatch) returns StylePatch
+  do
+    var out = mergePatchVisuals(base, over)
+    out = mergePatchBox(out, over)
+    return mergePatchLayoutTypeMotion(out, over)
+  end
+
+  function composePatches(patches: List<StylePatch>) returns StylePatch
+  do
+    var out = sxEmpty()
+    for i in 0..listLength(patches)
+      out = mergePatch(out, listGet(patches, i))
+    end
+    return out
+  end
+
+  function mergeStyle(base: ResponsiveStyle, over: ResponsiveStyle) returns ResponsiveStyle effects [alloc]
+  do
+    var combined: List<MediaRule> = listNew()
+    for i in 0..listLength(base.rules)
+      listPush(edit combined, listGet(base.rules, i))
+    end
+    for i in 0..listLength(over.rules)
+      listPush(edit combined, listGet(over.rules, i))
+    end
+    return ResponsiveStyle(
+      base: mergePatch(base.base, over.base),
+      hover: mergePatch(base.hover, over.hover),
+      focus: mergePatch(base.focus, over.focus),
+      active: mergePatch(base.active, over.active),
+      sm: mergePatch(base.sm, over.sm),
+      md: mergePatch(base.md, over.md),
+      lg: mergePatch(base.lg, over.lg),
+      xl: mergePatch(base.xl, over.xl),
+      rules: combined,
+    )
+  end
+
+  function composeStyles(styles: List<ResponsiveStyle>) returns ResponsiveStyle effects [alloc]
+  do
+    var out = rsEmpty()
+    for i in 0..listLength(styles)
+      out = mergeStyle(out, listGet(styles, i))
+    end
+    return out
+  end
+end
