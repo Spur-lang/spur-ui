@@ -23,6 +23,7 @@ package spur_ui "0.1.0"
     "src/ui/kit.spur",
     "src/ui/components.spur",
     "src/ui/layout.spur",
+    "src/ui/components_ext.spur",
     "src/ui/icons.spur",
     "src/ui/app.spur",
     "src/ui/testing.spur",

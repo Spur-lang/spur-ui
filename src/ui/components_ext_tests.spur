@@ -1,0 +1,329 @@
+namespace spur.ui.components_ext_tests
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::layout
+
+  use spur::ui::testing
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  private function assertHasSx(tree: UiTree, nodeId: Int)
+  do
+    match nodeAt(tree, nodeId)
+      case Some(rec)
+        assertEq(rec.hasSx, true)
+      case None
+        assert(false)
+    end
+  end
+
+  test "cardWith, buttonWith, and modalWith apply custom ResponsiveStyle onto component roots" effects [alloc]
+  do
+    var t = uiTreeNew()
+
+    var cardKids: List<Int> = listNew()
+    listPush(edit cardKids, text(edit t, "Card body", defaultStyle()))
+    let cRs = rsOf(sxBg(sxRadiusPx(sxEmpty(), 20), colorHex("#112233")))
+    let cNode = cardWith(edit t, "Custom Card", cRs, cardKids)
+    assertHasSx(t, cNode)
+
+    let bRs = sxInteractiveButton()
+    let bNode = buttonWith(edit t, "btn-custom", "Launch", bRs)
+    assertHasSx(t, bNode)
+
+    var mBody: List<Int> = listNew()
+    listPush(edit mBody, text(edit t, "Confirm deploy?", defaultStyle()))
+    var mFoot: List<Int> = listNew()
+    listPush(edit mFoot, primaryButton(edit t, "modal-ok", "Deploy"))
+    let mRs = rsOf(sxBorder(sxShadow(sxEmpty(), UiShadow::Xl), 2, UiBorderStyle::Solid, colorToken("primary")))
+    let mNode = modalWith(edit t, "deploy-modal", "Deploy", true, mRs, mBody, mFoot)
+    assertHasSx(t, mNode)
+
+    var all: List<Int> = listNew()
+    listPush(edit all, cNode)
+    listPush(edit all, bNode)
+    listPush(edit all, mNode)
+    let root = vstack(edit t, Space::Md, all)
+
+    assert(hasText(t, "Custom Card"))
+    assert(hasText(t, "Launch"))
+    assert(hasText(t, "Confirm deploy?"))
+    assert(isSome(findById(t, "btn-custom")))
+    assert(isSome(findById(t, "deploy-modal")))
+
+    let wire = encodeFrame(frameNew("with-core", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"bg\":\"#112233\",\"radiusPx\":20"))
+    assert(stdlib::text::contains(wire, "\"hover\":{\"scale\":102},\"active\":{\"scale\":97}"))
+    assert(stdlib::text::contains(wire, "\"borderColor\":\"var(--spur-primary)\",\"borderW\":2,\"borderStyle\":\"solid\",\"shadow\":\"xl\""))
+  end
+
+  test "navbarWith, heroWith, and statCardWith encode custom styles cleanly" effects [alloc]
+  do
+    var t = uiTreeNew()
+
+    var links: List<NavItem> = listNew()
+    listPush(edit links, NavItem(label: "Home", href: "/", active: true))
+    listPush(edit links, NavItem(label: "Docs", href: "/docs", active: false))
+    var navActs: List<Int> = listNew()
+    listPush(edit navActs, ghostButton(edit t, "nav-login", "Sign in"))
+    let navRs = rsOf(sxBackdropBlur(sxLayer(sxEmpty(), Layer::Sticky), 12))
+    let navNode = navbarWith(edit t, "Spur", "/", links, navActs, navRs)
+    assertHasSx(t, navNode)
+
+    var heroActs: List<Int> = listNew()
+    listPush(edit heroActs, primaryButton(edit t, "hero-cta", "Get Started"))
+    let heroRs = rsOf(sxGradient(sxEmpty(), 135, colorHex("#0f172a"), colorHex("#1e293b")))
+    let heroNode = heroWith(edit t, "v0.1", "Build Fast", "Pure Spur UI", heroActs, heroRs)
+    assertHasSx(t, heroNode)
+
+    let statRs = sxInteractiveCard()
+    let statNode = statCardWith(edit t, "Latency", "12ms", "-4ms", Tone::Success, statRs)
+    assertHasSx(t, statNode)
+
+    var all: List<Int> = listNew()
+    listPush(edit all, navNode)
+    listPush(edit all, heroNode)
+    listPush(edit all, statNode)
+    let root = vstack(edit t, Space::Md, all)
+
+    let wire = encodeFrame(frameNew("with-hero", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"backdropBlur\":12,\"z\":20"))
+    assert(stdlib::text::contains(wire, "\"gradient\":{\"angle\":135,\"from\":\"#0f172a\",\"to\":\"#1e293b\"}"))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"pointer\",\"transition\":\"spring\""))
+  end
+
+  test "alertWith, tabBarWith, and dataTableWith encode custom styles cleanly" effects [alloc]
+  do
+    var t = uiTreeNew()
+
+    let alertRs = rsOf(sxOpacity(sxShadow(sxEmpty(), UiShadow::Md), 95))
+    let alertNode = alertWith(edit t, "Notice", "Maintenance soon", Tone::Ochre, "alert-x", alertRs)
+    assertHasSx(t, alertNode)
+
+    var tabs: List<TabItem> = listNew()
+    listPush(edit tabs, TabItem(id: "tab-a", label: "Overview"))
+    listPush(edit tabs, TabItem(id: "tab-b", label: "Metrics"))
+    let tabRs = rsOf(sxPadXY(sxEmpty(), lenPx(12), lenPx(8)))
+    let tabNode = tabBarWith(edit t, "tab-a", tabs, tabRs)
+    assertHasSx(t, tabNode)
+
+    var headers: List<String> = listNew()
+    listPush(edit headers, "Name")
+    listPush(edit headers, "Status")
+    var row1: List<String> = listNew()
+    listPush(edit row1, "API")
+    listPush(edit row1, "Healthy")
+    var rows: List<List<String>> = listNew()
+    listPush(edit rows, row1)
+    let tblRs = rsOf(sxOverflow(sxRadiusPx(sxEmpty(), 18), UiOverflow::Auto))
+    let tblNode = dataTableWith(edit t, headers, rows, tblRs)
+    assertHasSx(t, tblNode)
+
+    var all: List<Int> = listNew()
+    listPush(edit all, alertNode)
+    listPush(edit all, tabNode)
+    listPush(edit all, tblNode)
+    let root = vstack(edit t, Space::Md, all)
+
+    let wire = encodeFrame(frameNew("with-data", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"shadow\":\"md\",\"opacity\":95"))
+    assert(stdlib::text::contains(wire, "\"padX\":\"12px\",\"padY\":\"8px\""))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":18,\"overflow\":\"auto\""))
+  end
+
+  test "popoverBox renders relative wrapper, trigger, and conditional Layer::Dropdown floating panel" effects [alloc]
+  do
+    var tClosed = uiTreeNew()
+    var closedKids: List<Int> = listNew()
+    listPush(edit closedKids, text(edit tClosed, "Hidden popover text", defaultStyle()))
+    let closedPop = popoverBox(edit tClosed, "pop-btn", "Info", false, closedKids)
+    assertEq(listLength(childIds(tClosed, closedPop)), 1)
+    assert(isSome(findById(tClosed, "pop-btn")))
+    let wireClosed = encodeFrame(frameNew("pop-closed", tClosed, closedPop))
+    assert(parseJsonOk(wireClosed))
+    assert(not stdlib::text::contains(wireClosed, "Hidden popover text"))
+
+    var tOpen = uiTreeNew()
+    var openKids: List<Int> = listNew()
+    listPush(edit openKids, text(edit tOpen, "Popover content", defaultStyle()))
+    let openPop = popoverBox(edit tOpen, "pop-btn", "Info", true, openKids)
+    assertEq(listLength(childIds(tOpen, openPop)), 2)
+    let wireOpen = encodeFrame(frameNew("pop-open", tOpen, openPop))
+    assert(parseJsonOk(wireOpen))
+    assert(stdlib::text::contains(wireOpen, "\"pos\":\"relative\""))
+    assert(stdlib::text::contains(wireOpen, "\"pos\":\"absolute\""))
+    assert(stdlib::text::contains(wireOpen, "\"z\":40"))
+    assert(stdlib::text::contains(wireOpen, "\"shadow\":\"lg\""))
+    assert(stdlib::text::contains(wireOpen, "Popover content"))
+  end
+
+  test "dropdownMenu renders conditional items with danger tone and disabled state" effects [alloc]
+  do
+    var items: List<MenuItem> = listNew()
+    listPush(edit items, MenuItem(id: "mi-edit", label: "Edit", danger: false, disabled: false))
+    listPush(edit items, MenuItem(id: "mi-lock", label: "Locked", danger: false, disabled: true))
+    listPush(edit items, MenuItem(id: "mi-del", label: "Delete", danger: true, disabled: false))
+
+    var tClosed = uiTreeNew()
+    let closedMenu = dropdownMenu(edit tClosed, "menu-trig", "Actions", false, items)
+    assertEq(listLength(childIds(tClosed, closedMenu)), 1)
+    assert(isNone(findById(tClosed, "mi-edit")))
+
+    var tOpen = uiTreeNew()
+    let openMenu = dropdownMenu(edit tOpen, "menu-trig", "Actions", true, items)
+    assertEq(listLength(childIds(tOpen, openMenu)), 2)
+    assert(isSome(findById(tOpen, "mi-edit")))
+    match findById(tOpen, "mi-lock")
+      case Some(lockId)
+        match nodeAt(tOpen, lockId)
+          case Some(rec)
+            assertEq(rec.disabled, true)
+          case None
+            assert(false)
+        end
+      case None
+        assert(false)
+    end
+    match findById(tOpen, "mi-del")
+      case Some(delId)
+        match nodeAt(tOpen, delId)
+          case Some(rec)
+            assertEq(rec.style.tone, Tone::Danger)
+          case None
+            assert(false)
+        end
+      case None
+        assert(false)
+    end
+
+    let wire = encodeFrame(frameNew("dropdown", tOpen, openMenu))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"pos\":\"absolute\""))
+    assert(stdlib::text::contains(wire, "\"z\":40"))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"not-allowed\""))
+  end
+
+  test "tooltipBox renders relative wrapper, trigger child, and conditional Layer::Toast pill" effects [alloc]
+  do
+    var tHidden = uiTreeNew()
+    let trigA = primaryButton(edit tHidden, "tip-a", "Hover")
+    let hiddenTip = tooltipBox(edit tHidden, trigA, "Shortcut: Cmd+K", false)
+    assertEq(listLength(childIds(tHidden, hiddenTip)), 1)
+    assert(not hasText(tHidden, "Shortcut: Cmd+K"))
+
+    var tVis = uiTreeNew()
+    let trigB = primaryButton(edit tVis, "tip-b", "Hover")
+    let visTip = tooltipBox(edit tVis, trigB, "Shortcut: Cmd+K", true)
+    assertEq(listLength(childIds(tVis, visTip)), 2)
+    assert(hasText(tVis, "Shortcut: Cmd+K"))
+
+    let wire = encodeFrame(frameNew("tooltip", tVis, visTip))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"pos\":\"relative\""))
+    assert(stdlib::text::contains(wire, "\"pos\":\"absolute\""))
+    assert(stdlib::text::contains(wire, "\"z\":100"))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":999"))
+  end
+
+  test "drawerPanel supports left/right anchoring, open/closed state, 100dvh, Layer::Modal, and close button" effects [alloc]
+  do
+    var tLeft = uiTreeNew()
+    var bodyL: List<Int> = listNew()
+    listPush(edit bodyL, text(edit tLeft, "Left nav items", defaultStyle()))
+    let leftDrawer = drawerPanel(edit tLeft, "nav-drawer", "Navigation", true, "left", bodyL)
+    match nodeAt(tLeft, leftDrawer)
+      case Some(rec)
+        assertEq(rec.kind, NodeKind::Dialog)
+        assertEq(rec.open, true)
+      case None
+        assert(false)
+    end
+    assert(isSome(findById(tLeft, "nav-drawer-close")))
+    let wireL = encodeFrame(frameNew("drawer-left", tLeft, leftDrawer))
+    assert(parseJsonOk(wireL))
+    assert(stdlib::text::contains(wireL, "\"pos\":\"fixed\""))
+    assert(stdlib::text::contains(wireL, "\"left\":\"0px\""))
+    assert(not stdlib::text::contains(wireL, "\"right\":\"0px\""))
+    assert(stdlib::text::contains(wireL, "\"h\":\"100dvh\""))
+    assert(stdlib::text::contains(wireL, "\"z\":80"))
+
+    var tRight = uiTreeNew()
+    var bodyR: List<Int> = listNew()
+    listPush(edit bodyR, text(edit tRight, "Inspector panel", defaultStyle()))
+    let rightDrawer = drawerPanel(edit tRight, "insp-drawer", "Inspector", false, "right", bodyR)
+    match nodeAt(tRight, rightDrawer)
+      case Some(rec)
+        assertEq(rec.open, false)
+      case None
+        assert(false)
+    end
+    assert(isSome(findById(tRight, "insp-drawer-close")))
+    let wireR = encodeFrame(frameNew("drawer-right", tRight, rightDrawer))
+    assert(parseJsonOk(wireR))
+    assert(stdlib::text::contains(wireR, "\"right\":\"0px\""))
+    assert(not stdlib::text::contains(wireR, "\"left\":\"0px\""))
+    assert(stdlib::text::contains(wireR, "\"h\":\"100dvh\""))
+    assert(stdlib::text::contains(wireR, "\"z\":80"))
+  end
+
+  test "accordion renders clickable headers and expands only open items" effects [alloc]
+  do
+    var t = uiTreeNew()
+    var items: List<AccordionItem> = listNew()
+    listPush(edit items, AccordionItem(id: "acc-1", title: "What is Spur UI?", body: "Pure Spur declarative UI.", open: true))
+    listPush(edit items, AccordionItem(id: "acc-2", title: "Zero CSS?", body: "Hidden collapsed details.", open: false))
+    let acc = accordion(edit t, items)
+    assertEq(listLength(childIds(t, acc)), 2)
+    assert(isSome(findById(t, "acc-1")))
+    assert(isSome(findById(t, "acc-2")))
+    assert(hasText(t, "What is Spur UI?"))
+    assert(hasText(t, "Pure Spur declarative UI."))
+    assert(hasText(t, "Zero CSS?"))
+    assert(not hasText(t, "Hidden collapsed details."))
+
+    let wire = encodeFrame(frameNew("accordion", t, acc))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "Pure Spur declarative UI."))
+    assert(not stdlib::text::contains(wire, "Hidden collapsed details."))
+  end
+
+  test "splitPane encodes responsive flex-col to flex-row with fixed md sidebar width and growing main pane" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let sideContent = text(edit t, "Sidebar Menu", defaultStyle())
+    let mainContent = text(edit t, "Main Workspace", defaultStyle())
+    let sp = splitPane(edit t, 280, sideContent, mainContent)
+
+    let kids = childIds(t, sp)
+    assertEq(listLength(kids), 2)
+    match nodeAt(t, listGet(kids, 1))
+      case Some(mainRec)
+        assertEq(mainRec.style.grow, true)
+      case None
+        assert(false)
+    end
+
+    let wire = encodeFrame(frameNew("split-pane", t, sp))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"base\":{\"display\":\"flex-col\"},\"md\":{\"display\":\"flex-row\"}"))
+    assert(stdlib::text::contains(wire, "\"base\":{\"w\":\"100%\"},\"md\":{\"w\":\"280px\",\"shrink\":0}"))
+    assert(stdlib::text::contains(wire, "Sidebar Menu"))
+    assert(stdlib::text::contains(wire, "Main Workspace"))
+  end
+end

@@ -1,0 +1,324 @@
+namespace spur.ui.components
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::layout
+
+  record MenuItem
+    id: String
+    label: String
+    danger: Bool
+    disabled: Bool
+  end
+
+  record AccordionItem
+    id: String
+    title: String
+    body: String
+    open: Bool
+  end
+
+  function cardWith(edit tree: UiTree, title: String, rs: ResponsiveStyle, children: List<Int>) returns Int
+    effects [alloc]
+  do
+    let node = card(edit tree, title, children)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function buttonWith(edit tree: UiTree, id: String, label: String, rs: ResponsiveStyle) returns Int effects [alloc]
+  do
+    let node = primaryButton(edit tree, id, label)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function modalWith(
+    edit tree: UiTree,
+    id: String,
+    title: String,
+    open: Bool,
+    rs: ResponsiveStyle,
+    bodyChildren: List<Int>,
+    footerChildren: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let node = modalDialog(edit tree, id, title, open, bodyChildren, footerChildren)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function navbarWith(
+    edit tree: UiTree,
+    brand: String,
+    brandHref: String,
+    links: List<NavItem>,
+    actions: List<Int>,
+    rs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let node = navbar(edit tree, brand, brandHref, links, actions)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function heroWith(
+    edit tree: UiTree,
+    eyebrow: String,
+    title: String,
+    subtitle: String,
+    actions: List<Int>,
+    rs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let node = heroBanner(edit tree, eyebrow, title, subtitle, actions)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function statCardWith(
+    edit tree: UiTree,
+    label: String,
+    value: String,
+    delta: String,
+    tone: Tone,
+    rs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let node = statCard(edit tree, label, value, delta, tone)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function alertWith(
+    edit tree: UiTree,
+    title: String,
+    message: String,
+    tone: Tone,
+    dismissId: String,
+    rs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let node = alertBanner(edit tree, title, message, tone, dismissId)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function tabBarWith(edit tree: UiTree, activeId: String, tabs: List<TabItem>, rs: ResponsiveStyle) returns Int
+    effects [alloc]
+  do
+    let node = tabBar(edit tree, activeId, tabs)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function dataTableWith(
+    edit tree: UiTree,
+    headers: List<String>,
+    rows: List<List<String>>,
+    rs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let node = dataTable(edit tree, headers, rows)
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  private function relativeAnchorBox(edit tree: UiTree) returns Int effects [alloc]
+  do
+    let wrap = box(edit tree, defaultStyle())
+    var p = sxPosition(sxEmpty(), UiPosition::Relative, UiLength::Unset, UiLength::Unset, UiLength::Unset, UiLength::Unset)
+    p = sxWidth(p, lenFit())
+    let _ = setPatch(edit tree, wrap, p)
+    return wrap
+  end
+
+  function popoverBox(
+    edit tree: UiTree,
+    triggerId: String,
+    triggerLabel: String,
+    open: Bool,
+    contentChildren: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let wrap = relativeAnchorBox(edit tree)
+    let trigger = ghostButton(edit tree, triggerId, triggerLabel)
+    let _ = addChild(edit tree, wrap, trigger)
+    if open
+      let panel = col(edit tree, styleGap(cardStyle(), Space::Sm))
+      var p = sxPosition(sxEmpty(), UiPosition::Absolute, lenPct(100), UiLength::Unset, UiLength::Unset, lenPx(0))
+      p = sxLayer(p, Layer::Dropdown)
+      p = sxShadow(p, UiShadow::Lg)
+      p = sxMarginSides(p, lenPx(8), UiLength::Unset, UiLength::Unset, UiLength::Unset)
+      p = sxMinMax(p, lenPx(220), lenPx(360), UiLength::Unset, UiLength::Unset)
+      let _ = setPatch(edit tree, panel, p)
+      let _ = addChildren(edit tree, panel, contentChildren)
+      let _ = addChild(edit tree, wrap, panel)
+    end
+    return wrap
+  end
+
+  function dropdownMenu(
+    edit tree: UiTree,
+    triggerId: String,
+    triggerLabel: String,
+    open: Bool,
+    items: List<MenuItem>
+  ) returns Int
+    effects [alloc]
+  do
+    let wrap = relativeAnchorBox(edit tree)
+    let trigger = ghostButton(edit tree, triggerId, triggerLabel)
+    let _ = addChild(edit tree, wrap, trigger)
+    if open
+      let menuStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xs), Space::Xs), Radius::Md)
+      let menu = col(edit tree, menuStyle)
+      var p = sxPosition(sxEmpty(), UiPosition::Absolute, lenPct(100), UiLength::Unset, UiLength::Unset, lenPx(0))
+      p = sxLayer(p, Layer::Dropdown)
+      p = sxShadow(p, UiShadow::Lg)
+      p = sxMarginSides(p, lenPx(6), UiLength::Unset, UiLength::Unset, UiLength::Unset)
+      p = sxMinMax(p, lenPx(180), lenPx(280), UiLength::Unset, UiLength::Unset)
+      let _ = setPatch(edit tree, menu, p)
+      for i in 0..listLength(items)
+        let item = listGet(items, i)
+        var itemSt = buttonGhostStyle()
+        if item.danger
+          itemSt = styleTone(itemSt, Tone::Danger)
+        end
+        let btn = button(edit tree, item.id, item.label, itemSt)
+        if item.disabled
+          let _ = setDisabled(edit tree, btn, true)
+        end
+        var bp = sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left)
+        bp = sxCursor(bp, if item.disabled
+          UiCursor::NotAllowed
+        else
+          UiCursor::Pointer
+        end)
+        let _ = setPatch(edit tree, btn, bp)
+        let _ = addChild(edit tree, menu, btn)
+      end
+      let _ = addChild(edit tree, wrap, menu)
+    end
+    return wrap
+  end
+
+  function tooltipBox(edit tree: UiTree, triggerChild: Int, tipText: String, visible: Bool) returns Int effects [alloc]
+  do
+    let wrap = relativeAnchorBox(edit tree)
+    let _ = addChild(edit tree, wrap, triggerChild)
+    if visible
+      let tip = badge(edit tree, tipText, styleText(defaultStyle(), TextSize::Xs, FontWeight::Medium))
+      var p = sxPosition(sxEmpty(), UiPosition::Absolute, UiLength::Unset, UiLength::Unset, lenPct(100), lenPx(0))
+      p = sxLayer(p, Layer::Toast)
+      p = sxBg(p, colorToken("surface-raised"))
+      p = sxFg(p, colorToken("fg"))
+      p = sxBorder(p, 1, UiBorderStyle::Solid, colorToken("border"))
+      p = sxRadiusPx(p, 999)
+      p = sxPadXY(p, lenPx(10), lenPx(4))
+      p = sxMarginSides(p, UiLength::Unset, UiLength::Unset, lenPx(6), UiLength::Unset)
+      p = sxShadow(p, UiShadow::Md)
+      p = sxWidth(p, lenFit())
+      let _ = setPatch(edit tree, tip, p)
+      let _ = addChild(edit tree, wrap, tip)
+    end
+    return wrap
+  end
+
+  function drawerPanel(
+    edit tree: UiTree,
+    id: String,
+    title: String,
+    open: Bool,
+    side: String,
+    bodyChildren: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let dlg = dialog(edit tree, id, title, open, styleGap(cardStyle(), Space::Md))
+    var p = if side == "left"
+      sxPosition(sxEmpty(), UiPosition::Fixed, lenPx(0), UiLength::Unset, lenPx(0), lenPx(0))
+    else
+      sxPosition(sxEmpty(), UiPosition::Fixed, lenPx(0), lenPx(0), lenPx(0), UiLength::Unset)
+    end
+    p = sxLayer(p, Layer::Modal)
+    p = sxHeight(p, lenDvh(100))
+    p = sxWidth(p, lenPct(100))
+    p = sxMinMax(p, lenPx(280), lenPx(420), UiLength::Unset, UiLength::Unset)
+    p = sxShadow(p, UiShadow::Xl)
+    p = sxOverflow(p, UiOverflow::Auto)
+    p = sxMargin(p, lenPx(0))
+    p = sxRadiusPx(p, 0)
+    let _ = setPatch(edit tree, dlg, p)
+
+    let hdrStyle = styleJustify(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center), Justify::Between)
+    let hdr = row(edit tree, hdrStyle)
+    let titleNode = heading(edit tree, 3, title, styleText(defaultStyle(), TextSize::Lg, FontWeight::Semibold))
+    let closeBtn = ghostButton(edit tree, stringConcat(id, "-close"), "Close")
+    let _ = addChild(edit tree, hdr, titleNode)
+    let _ = addChild(edit tree, hdr, closeBtn)
+    let _ = addChild(edit tree, dlg, hdr)
+    let sep = divider(edit tree, defaultStyle())
+    let _ = addChild(edit tree, dlg, sep)
+
+    if listLength(bodyChildren) > 0
+      let body = vstack(edit tree, Space::Sm, bodyChildren)
+      let _ = addChild(edit tree, dlg, body)
+    end
+    return dlg
+  end
+
+  function accordion(edit tree: UiTree, items: List<AccordionItem>) returns Int effects [alloc]
+  do
+    let root = col(edit tree, styleGap(defaultStyle(), Space::Sm))
+    let itemCardStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Md), Space::Sm), Radius::Md)
+    let hdrBtnStyle = styleText(buttonGhostStyle(), TextSize::Md, FontWeight::Semibold)
+    for i in 0..listLength(items)
+      let item = listGet(items, i)
+      let cardNode = col(edit tree, itemCardStyle)
+      let hdrBtn = button(edit tree, item.id, item.title, hdrBtnStyle)
+      var bp = sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left)
+      bp = sxCursor(bp, UiCursor::Pointer)
+      let _ = setPatch(edit tree, hdrBtn, bp)
+      let _ = addChild(edit tree, cardNode, hdrBtn)
+      if item.open
+        let sep = divider(edit tree, defaultStyle())
+        let _ = addChild(edit tree, cardNode, sep)
+        let bodyNode = mutedText(edit tree, item.body)
+        let _ = addChild(edit tree, cardNode, bodyNode)
+      end
+      let _ = addChild(edit tree, root, cardNode)
+    end
+    return root
+  end
+
+  function splitPane(edit tree: UiTree, sidebarWidthPx: Int, sidebarChild: Int, mainChild: Int) returns Int
+    effects [alloc]
+  do
+    let root = col(edit tree, styleGap(defaultStyle(), Space::Md))
+    let _ = setCustomStyle(edit tree, root, rsStackToRow())
+
+    let safeW = clampRange(sidebarWidthPx, 1, 2000)
+    let side = box(edit tree, defaultStyle())
+    let sideBase = sxFillWidth(sxEmpty())
+    let sideMd = sxShrink(sxWidth(sxEmpty(), lenPx(safeW)), 0)
+    let _ = setCustomStyle(edit tree, side, rsMd(rsOf(sideBase), sideMd))
+    let _ = addChild(edit tree, side, sidebarChild)
+
+    let main = box(edit tree, styleGrow(defaultStyle()))
+    let _ = setPatch(edit tree, main, sxMinMax(sxFillWidth(sxEmpty()), lenPx(0), UiLength::Unset, UiLength::Unset, UiLength::Unset))
+    let _ = addChild(edit tree, main, mainChild)
+
+    let _ = addChild(edit tree, root, side)
+    let _ = addChild(edit tree, root, main)
+    return root
+  end
+end
