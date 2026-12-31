@@ -1,0 +1,304 @@
+namespace spur.ui.testing
+  use spur::ui
+
+  function findById(tree: UiTree, id: String) returns Option<Int>
+  do
+    if stringLength(id) == 0
+      return None
+    end
+    for i in 0..listLength(tree.nodes)
+      if listGet(tree.nodes, i).id == id
+        return Some(i)
+      end
+    end
+    return None
+  end
+
+  function findByKey(tree: UiTree, key: String) returns Option<Int>
+  do
+    if stringLength(key) == 0
+      return None
+    end
+    for i in 0..listLength(tree.nodes)
+      if listGet(tree.nodes, i).key == key
+        return Some(i)
+      end
+    end
+    return None
+  end
+
+  function findAllByKind(tree: UiTree, kind: NodeKind) returns List<Int> effects [alloc]
+  do
+    var out: List<Int> = listNew()
+    for i in 0..listLength(tree.nodes)
+      if listGet(tree.nodes, i).kind == kind
+        listPush(edit out, i)
+      end
+    end
+    return out
+  end
+
+  function findByText(tree: UiTree, needle: String) returns Option<Int>
+  do
+    if stringLength(needle) == 0
+      return None
+    end
+    for i in 0..listLength(tree.nodes)
+      if stdlib::text::contains(listGet(tree.nodes, i).text, needle)
+        return Some(i)
+      end
+    end
+    return None
+  end
+
+  function hasText(tree: UiTree, needle: String) returns Bool
+  do
+    return isSome(findByText(tree, needle))
+  end
+
+  function nodeText(tree: UiTree, nodeId: Int) returns String
+  do
+    if not isNodeId(tree, nodeId)
+      return ""
+    end
+    return listGet(tree.nodes, nodeId).text
+  end
+
+  function nodeValue(tree: UiTree, nodeId: Int) returns String
+  do
+    if not isNodeId(tree, nodeId)
+      return ""
+    end
+    return listGet(tree.nodes, nodeId).value
+  end
+
+  function countKind(tree: UiTree, kind: NodeKind) returns Int
+  do
+    var total = 0
+    for i in 0..listLength(tree.nodes)
+      if listGet(tree.nodes, i).kind == kind
+        total = total + 1
+      end
+    end
+    return total
+  end
+
+  function cmdCount(frame: UiFrame) returns Int
+  do
+    return listLength(frame.cmds)
+  end
+
+  function hasNavigateCmd(frame: UiFrame, path: String) returns Bool
+  do
+    for i in 0..listLength(frame.cmds)
+      let matched = match listGet(frame.cmds, i)
+        case AppCmd::Navigate(p, _)
+          p == path
+        else
+          false
+      end
+      if matched
+        return true
+      end
+    end
+    return false
+  end
+
+  private function cmdKindName(cmd: AppCmd) returns String
+  do
+    return match cmd
+      case AppCmd::Navigate(_, _)
+        "navigate"
+      case AppCmd::Title(_)
+        "title"
+      case AppCmd::KvGet(_, _)
+        "kv_get"
+      case AppCmd::KvSet(_, _, _)
+        "kv_set"
+      case AppCmd::KvDel(_, _)
+        "kv_del"
+      case AppCmd::DbGet(_, _, _)
+        "db_get"
+      case AppCmd::DbPut(_, _, _, _)
+        "db_put"
+      case AppCmd::DbDel(_, _, _)
+        "db_del"
+      case AppCmd::DbList(_, _)
+        "db_list"
+      case AppCmd::HttpFetch(_, _, _, _)
+        "http_fetch"
+      case AppCmd::CookieGet(_, _)
+        "cookie_get"
+      case AppCmd::CookieSet(_, _, _, _)
+        "cookie_set"
+      case AppCmd::PrefetchChunk(_)
+        "prefetch_chunk"
+      case AppCmd::ClipboardCopy(_, _)
+        "clipboard_copy"
+      case AppCmd::SetTheme(_)
+        "set_theme"
+      case AppCmd::SetTimeout(_, _)
+        "set_timeout"
+      case AppCmd::CancelTimer(_)
+        "cancel_timer"
+      case AppCmd::Focus(_)
+        "focus"
+      case AppCmd::ScrollTo(_, _)
+        "scroll_to"
+      case AppCmd::SetMeta(_, _)
+        "set_meta"
+      case AppCmd::ShortcutAdd(_, _)
+        "shortcut_add"
+      case AppCmd::ShortcutDel(_)
+        "shortcut_del"
+      case AppCmd::WsConnect(_, _)
+        "ws_connect"
+      case AppCmd::WsSend(_, _)
+        "ws_send"
+      case AppCmd::WsClose(_)
+        "ws_close"
+      case AppCmd::SseConnect(_, _)
+        "sse_connect"
+      case AppCmd::SseClose(_)
+        "sse_close"
+      case AppCmd::PickFile(_, _)
+        "pick_file"
+      case AppCmd::DownloadBlob(_, _, _, _)
+        "download_blob"
+    end
+  end
+
+  function hasCmdKind(frame: UiFrame, kindName: String) returns Bool
+  do
+    for i in 0..listLength(frame.cmds)
+      if cmdKindName(listGet(frame.cmds, i)) == kindName
+        return true
+      end
+    end
+    return false
+  end
+
+  private function evPutStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, val: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, val)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function evPutBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, val: Bool) effects [alloc]
+  do
+    let v = stdlib::json::addBool(edit doc, val)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function evPutInt(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, val: Int) effects [alloc]
+  do
+    let v = stdlib::json::addInt(edit doc, val as Int64)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function finishEventDoc(take doc: stdlib::json::JsonDoc, root: Int) returns String effects [alloc]
+  do
+    var d = take doc
+    let _ = stdlib::json::setRoot(edit d, root)
+    let out = stdlib::json::stringify(d)
+    stdlib::json::docDrop(take d)
+    return out
+  end
+
+  private function idOnlyEventJson(kind: String, id: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", kind)
+    evPutStr(edit doc, obj, "id", id)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function clickEventJson(id: String) returns String effects [alloc]
+  do
+    return idOnlyEventJson("click", id)
+  end
+
+  function inputEventJson(id: String, value: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "input")
+    evPutStr(edit doc, obj, "id", id)
+    evPutStr(edit doc, obj, "value", value)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function toggleEventJson(id: String, checked: Bool) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "toggle")
+    evPutStr(edit doc, obj, "id", id)
+    evPutBool(edit doc, obj, "checked", checked)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function submitEventJson(id: String) returns String effects [alloc]
+  do
+    return idOnlyEventJson("submit", id)
+  end
+
+  function routeEventJson(path: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "route")
+    evPutStr(edit doc, obj, "value", path)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function keyEventJson(id: String) returns String effects [alloc]
+  do
+    return idOnlyEventJson("key", id)
+  end
+
+  function timerEventJson(id: String) returns String effects [alloc]
+  do
+    return idOnlyEventJson("timer", id)
+  end
+
+  function closeEventJson(id: String) returns String effects [alloc]
+  do
+    return idOnlyEventJson("close", id)
+  end
+
+  function fileEventJson(id: String, ok: Bool, value: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "file")
+    evPutStr(edit doc, obj, "id", id)
+    evPutBool(edit doc, obj, "ok", ok)
+    evPutStr(edit doc, obj, "value", value)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function httpEventJson(id: String, ok: Bool, status: Int, value: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "http")
+    evPutStr(edit doc, obj, "id", id)
+    evPutBool(edit doc, obj, "ok", ok)
+    evPutInt(edit doc, obj, "status", status)
+    evPutStr(edit doc, obj, "value", value)
+    return finishEventDoc(take doc, obj)
+  end
+
+  function kvEventJson(id: String, ok: Bool, value: String) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let obj = stdlib::json::addObject(edit doc)
+    evPutStr(edit doc, obj, "kind", "kv")
+    evPutStr(edit doc, obj, "id", id)
+    evPutBool(edit doc, obj, "ok", ok)
+    evPutStr(edit doc, obj, "value", value)
+    return finishEventDoc(take doc, obj)
+  end
+end

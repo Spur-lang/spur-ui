@@ -1,0 +1,350 @@
+namespace spur.ui.kit.tests
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::app
+
+  use spur::ui::testing
+
+  private function ints1(a: Int) returns List<Int> effects [alloc]
+  do
+    var xs: List<Int> = listNew()
+    listPush(edit xs, a)
+    return xs
+  end
+
+  private function ints2(a: Int, b: Int) returns List<Int> effects [alloc]
+  do
+    var xs: List<Int> = listNew()
+    listPush(edit xs, a)
+    listPush(edit xs, b)
+    return xs
+  end
+
+  private function emptyInts() returns List<Int> effects [alloc]
+  do
+    var xs: List<Int> = listNew()
+    return xs
+  end
+
+  private function validJson(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  test "style modifiers update every UiStyle field fluently and clamp cols" effects none
+  do
+    var s = defaultStyle()
+    s = stylePad(s, Space::Lg)
+    s = styleGap(s, Space::Sm)
+    s = styleTone(s, Tone::Teal)
+    s = styleSurface(s, Surface::Glass)
+    s = styleRadius(s, Radius::Full)
+    s = styleAlign(s, Align::Center)
+    s = styleJustify(s, Justify::Between)
+    s = styleText(s, TextSize::Xl2, FontWeight::Bold)
+    s = styleMaxW(s, MaxWidth::Xl)
+    s = styleCols(s, 4)
+    s = styleGrow(s)
+    s = styleWrap(s)
+    s = styleMono(s)
+    assert(s.pad == Space::Lg)
+    assert(s.gap == Space::Sm)
+    assert(s.tone == Tone::Teal)
+    assert(s.surface == Surface::Glass)
+    assert(s.radius == Radius::Full)
+    assert(s.align == Align::Center)
+    assert(s.justify == Justify::Between)
+    assert(s.size == TextSize::Xl2)
+    assert(s.weight == FontWeight::Bold)
+    assert(s.maxW == MaxWidth::Xl)
+    assertEq(s.cols, 4)
+    assertEq(s.grow, true)
+    assertEq(s.wrap, true)
+    assertEq(s.mono, true)
+    assertEq(styleCols(defaultStyle(), -5).cols, 0)
+    assertEq(styleCols(defaultStyle(), 99).cols, 12)
+  end
+
+  test "kit layout builders compose children and headings cleanly" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let a = mutedText(edit t, "muted")
+    let b = leadText(edit t, "lead")
+    let vs = vstack(edit t, Space::Md, ints2(a, b))
+    assertEq(listLength(childIds(t, vs)), 2)
+
+    let c1 = pillBadge(edit t, "v1", Tone::Success)
+    let c2 = codeSnippet(edit t, "let x = 1")
+    let hs = hstack(edit t, Space::Sm, ints2(c1, c2))
+    assertEq(listLength(childIds(t, hs)), 2)
+
+    let hb = hstackBetween(edit t, Space::Md, ints2(vs, hs))
+    assertEq(listLength(childIds(t, hb)), 2)
+
+    let centered = center(edit t, hb)
+    assertEq(listLength(childIds(t, centered)), 1)
+
+    let g = gridCols(edit t, 3, Space::Sm, ints1(centered))
+    assertEq(listGet(t.nodes, g).style.cols, 3)
+
+    let crd = card(edit t, "Metrics", ints1(g))
+    assertEq(listLength(childIds(t, crd)), 2)
+    assertEq(listGet(t.nodes, listGet(childIds(t, crd), 0)).level, 3)
+    assertEq(nodeText(t, listGet(childIds(t, crd), 0)), "Metrics")
+
+    let plainBody = mutedText(edit t, "body")
+    let plainCard = card(edit t, "", ints1(plainBody))
+    assertEq(listLength(childIds(t, plainCard)), 1)
+
+    let glass = glassCard(edit t, "Glass Panel", ints1(plainCard))
+    assert(listGet(t.nodes, glass).style.surface == Surface::Glass)
+    assertEq(listLength(childIds(t, glass)), 2)
+
+    let sec = section(edit t, "Overview", "Live status", ints2(crd, glass))
+    let shell = pageShell(edit t, MaxWidth::Lg, ints1(sec))
+    assert(listGet(t.nodes, shell).style.maxW == MaxWidth::Lg)
+    assertEq(addChildren(edit t, 9999, emptyInts()), false)
+    assert(hasText(t, "Overview"))
+    assert(hasText(t, "Live status"))
+    assert(hasText(t, "Glass Panel"))
+    assert(validJson(encodeFrame(frameNew("kit-layout", t, shell))))
+  end
+
+  test "kit controls and labeled form fields wire ids labels and options" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let b1 = primaryButton(edit t, "save", "Save")
+    let b2 = ghostButton(edit t, "cancel", "Cancel")
+    let b3 = dangerButton(edit t, "delete", "Delete")
+    let b4 = disabledButton(edit t, "locked", "Locked")
+    assert(listGet(t.nodes, b3).style.tone == Tone::Danger)
+    assertEq(listGet(t.nodes, b4).disabled, true)
+
+    let nl1 = navLink(edit t, "Docs", "/docs", true)
+    let nl2 = navLink(edit t, "Blog", "/blog", false)
+    assertEq(listGet(t.nodes, nl1).href, "/docs")
+    assertEq(listGet(t.nodes, nl1).text, "Docs")
+    assert(listGet(t.nodes, nl1).style.tone == Tone::Accent)
+    assert(listGet(t.nodes, nl2).style.tone == Tone::Muted)
+
+    let f1 = labeledInput(edit t, "email", "Email", "you@example.com", "a@b.c")
+    let f2 = labeledTextarea(edit t, "bio", "Bio", "Tell us more", "Hello")
+    let f3 = labeledToggle(edit t, "notify", "Email alerts", true)
+    var choices: List<SelectChoice> = listNew()
+    listPush(edit choices, SelectChoice(value: "us", label: "United States"))
+    listPush(edit choices, SelectChoice(value: "eu", label: "Europe"))
+    let f4 = labeledSelect(edit t, "region", "Region", "eu", choices)
+
+    var all: List<Int> = listNew()
+    listPush(edit all, b1)
+    listPush(edit all, b2)
+    listPush(edit all, b3)
+    listPush(edit all, b4)
+    listPush(edit all, nl1)
+    listPush(edit all, nl2)
+    listPush(edit all, f1)
+    listPush(edit all, f2)
+    listPush(edit all, f3)
+    listPush(edit all, f4)
+    let root = vstack(edit t, Space::Md, all)
+
+    let emailId = unwrapOr(findById(t, "email"), -1)
+    assert(emailId >= 0)
+    assertEq(nodeValue(t, emailId), "a@b.c")
+    assertEq(listGet(t.nodes, emailId).placeholder, "you@example.com")
+    assertEq(listGet(t.nodes, emailId).ariaLabel, "Email")
+
+    let bioId = unwrapOr(findById(t, "bio"), -1)
+    assert(bioId >= 0)
+    assertEq(nodeValue(t, bioId), "Hello")
+
+    let toggleId = unwrapOr(findById(t, "notify"), -1)
+    assert(toggleId >= 0)
+    assertEq(listGet(t.nodes, toggleId).checked, true)
+
+    let regionId = unwrapOr(findById(t, "region"), -1)
+    assert(regionId >= 0)
+    assertEq(nodeValue(t, regionId), "eu")
+    assertEq(countKind(t, NodeKind::SelectOption), 2)
+    assert(validJson(encodeFrame(frameNew("kit-forms", t, root))))
+  end
+
+  test "components navbar heroBanner statCard alertBanner emptyState tabBar" effects [alloc]
+  do
+    var t = uiTreeNew()
+    var navItems: List<NavItem> = listNew()
+    listPush(edit navItems, NavItem(label: "Home", href: "/", active: true))
+    listPush(edit navItems, NavItem(label: "Pricing", href: "/pricing", active: false))
+    let signupBtn = primaryButton(edit t, "signup", "Sign up")
+    let nav = navbar(edit t, "Spur", "/", navItems, ints1(signupBtn))
+
+    let startBtn = primaryButton(edit t, "start", "Get started")
+    let docsBtn = ghostButton(edit t, "docs", "Read docs")
+    let hero = heroBanner(edit t, "New Release", "Build fast UIs", "Zero JS boilerplate", ints2(startBtn, docsBtn))
+
+    let stat = statCard(edit t, "Latency", "12ms", "-18%", Tone::Success)
+    let alert = alertBanner(edit t, "Warning", "Quota almost full", Tone::Ochre, "dismiss-quota")
+    let empty = emptyState(edit t, "No items yet", "Create your first item", "create-item", "Create")
+
+    var tabs: List<TabItem> = listNew()
+    listPush(edit tabs, TabItem(id: "tab-all", label: "All"))
+    listPush(edit tabs, TabItem(id: "tab-open", label: "Open"))
+    let tb = tabBar(edit t, "tab-open", tabs)
+
+    var children: List<Int> = listNew()
+    listPush(edit children, nav)
+    listPush(edit children, hero)
+    listPush(edit children, stat)
+    listPush(edit children, alert)
+    listPush(edit children, empty)
+    listPush(edit children, tb)
+    let root = pageShell(edit t, MaxWidth::Xl, children)
+
+    assert(hasText(t, "Spur"))
+    assert(hasText(t, "Build fast UIs"))
+    assert(hasText(t, "12ms"))
+    assert(hasText(t, "-18%"))
+    assert(hasText(t, "Quota almost full"))
+    assert(isSome(findById(t, "dismiss-quota")))
+    assert(isSome(findById(t, "create-item")))
+    let openTab = unwrapOr(findById(t, "tab-open"), -1)
+    let allTab = unwrapOr(findById(t, "tab-all"), -1)
+    assert(listGet(t.nodes, openTab).style.tone == Tone::Accent)
+    assert(listGet(t.nodes, allTab).style.tone == Tone::Muted)
+    assert(validJson(encodeFrame(frameNew("components-1", t, root))))
+  end
+
+  test "components modalDialog dataTable keyValueList searchBar progressSummary" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let modalBody = mutedText(edit t, "This action cannot be undone.")
+    let cancelDelBtn = ghostButton(edit t, "cancel-del", "Cancel")
+    let okDelBtn = dangerButton(edit t, "ok-del", "Delete")
+    let modal = modalDialog(edit t, "confirm-del", "Delete item?", true, ints1(modalBody), ints2(cancelDelBtn, okDelBtn))
+
+    var headers: List<String> = listNew()
+    listPush(edit headers, "Name")
+    listPush(edit headers, "Status")
+    var r1: List<String> = listNew()
+    listPush(edit r1, "api")
+    listPush(edit r1, "healthy")
+    var r2: List<String> = listNew()
+    listPush(edit r2, "worker")
+    listPush(edit r2, "degraded")
+    var rows: List<List<String>> = listNew()
+    listPush(edit rows, r1)
+    listPush(edit rows, r2)
+    let tbl = dataTable(edit t, headers, rows)
+
+    var kvs: List<KeyValueItem> = listNew()
+    listPush(edit kvs, KeyValueItem(label: "Version", value: "1.4.2"))
+    listPush(edit kvs, KeyValueItem(label: "Region", value: "us-west"))
+    let kv = keyValueList(edit t, kvs)
+
+    let sb1 = searchBar(edit t, "search-q", "spur", "Search...", 1)
+    let sb2 = searchBar(edit t, "search-q2", "", "Filter...", 5)
+    let prog = progressSummary(edit t, "Upload", 3, 4, Tone::Teal)
+    let progZero = progressSummary(edit t, "Empty", 0, 0, Tone::Muted)
+
+    var items: List<Int> = listNew()
+    listPush(edit items, modal)
+    listPush(edit items, tbl)
+    listPush(edit items, kv)
+    listPush(edit items, sb1)
+    listPush(edit items, sb2)
+    listPush(edit items, prog)
+    listPush(edit items, progZero)
+    let root = vstack(edit t, Space::Md, items)
+
+    let dlgId = unwrapOr(findById(t, "confirm-del"), -1)
+    assertEq(listGet(t.nodes, dlgId).open, true)
+    assert(hasText(t, "degraded"))
+    assert(hasText(t, "1.4.2"))
+    assert(hasText(t, "1 result"))
+    assert(hasText(t, "5 results"))
+    assert(hasText(t, "75%"))
+    assert(hasText(t, "3 / 4"))
+    assert(hasText(t, "0%"))
+    assert(validJson(encodeFrame(frameNew("components-2", t, root))))
+  end
+
+  test "app Page builder and event matchers run a full mini-app round-trip" effects [alloc]
+  do
+    let clickEv = match decodeEvent(clickEventJson("go-settings"))
+      case Ok(e)
+        e
+      case Err(_)
+        UiEvent(kind: UiEventKind::Route, id: "", value: "", checked: false, ok: false, status: 0)
+    end
+    assertEq(isClick(clickEv, "go-settings"), true)
+    assertEq(isClick(clickEv, "other"), false)
+    assertEq(isSubmit(clickEv, "go-settings"), false)
+
+    var p = pageNew("Settings")
+    pageWithState(edit p, "{\"tab\":\"profile\"}")
+    if isClick(clickEv, "go-settings")
+      pageNavigate(edit p, "/settings", false)
+      pageTheme(edit p, "dark")
+      pageFocus(edit p, "display-name")
+      pageTimeout(edit p, "autosave", 500)
+      pageEmit(edit p, cmdTitle("Settings — Spur"))
+    end
+    let inp = labeledInput(edit p.tree, "display-name", "Display Name", "Your name", "Ada")
+    let root = pageShell(edit p.tree, MaxWidth::Md, ints1(inp))
+    let frame = pageFinish(take p, root)
+
+    assertEq(frame.title, "Settings")
+    assertEq(frame.hasState, true)
+    assertEq(frame.state, "{\"tab\":\"profile\"}")
+    assertEq(cmdCount(frame), 5)
+    assertEq(hasNavigateCmd(frame, "/settings"), true)
+    assertEq(hasCmdKind(frame, "set_theme"), true)
+    assertEq(hasCmdKind(frame, "focus"), true)
+    assertEq(hasCmdKind(frame, "set_timeout"), true)
+    assertEq(hasCmdKind(frame, "title"), true)
+    assert(isSome(findById(frame.tree, "display-name")))
+
+    var p2 = pageNew("Encoded")
+    let btn = primaryButton(edit p2.tree, "ok", "OK")
+    let wire = pageEncode(take p2, btn)
+    assert(validJson(wire))
+    assert(stdlib::text::contains(wire, "\"title\":\"Encoded\""))
+  end
+
+  test "app event matchers cover all event kinds accurately" effects [alloc]
+  do
+    let evInput = UiEvent(kind: UiEventKind::Input, id: "q", value: "hi", checked: false, ok: false, status: 0)
+    let evToggle = UiEvent(kind: UiEventKind::Toggle, id: "dark", value: "", checked: true, ok: false, status: 0)
+    let evSubmit = UiEvent(kind: UiEventKind::Submit, id: "form", value: "", checked: false, ok: false, status: 0)
+    let evRoute = UiEvent(kind: UiEventKind::Route, id: "", value: "/home", checked: false, ok: false, status: 0)
+    let evKey = UiEvent(kind: UiEventKind::Key, id: "save", value: "Mod+S", checked: false, ok: false, status: 0)
+    let evTimer = UiEvent(kind: UiEventKind::Timer, id: "tick", value: "", checked: false, ok: false, status: 0)
+    let evClose = UiEvent(kind: UiEventKind::Close, id: "dlg", value: "", checked: false, ok: false, status: 0)
+    let evHttp = UiEvent(kind: UiEventKind::Http, id: "req", value: "{}", checked: false, ok: true, status: 200)
+    let evKv = UiEvent(kind: UiEventKind::Kv, id: "k1", value: "v1", checked: false, ok: true, status: 0)
+    let evFile = UiEvent(kind: UiEventKind::File, id: "f1", value: "data", checked: false, ok: true, status: 0)
+
+    assertEq(isInput(evInput, "q"), true)
+    assertEq(isInput(evInput, "x"), false)
+    assertEq(isToggle(evToggle, "dark"), true)
+    assertEq(isSubmit(evSubmit, "form"), true)
+    assertEq(isRoute(evRoute), true)
+    assertEq(isRoute(evInput), false)
+    assertEq(isKey(evKey, "save"), true)
+    assertEq(isTimer(evTimer, "tick"), true)
+    assertEq(isClose(evClose, "dlg"), true)
+    assertEq(isHttp(evHttp, "req"), true)
+    assertEq(isKv(evKv, "k1"), true)
+    assertEq(isFile(evFile, "f1"), true)
+  end
+end

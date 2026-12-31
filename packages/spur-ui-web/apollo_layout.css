@@ -1,0 +1,60 @@
+/* Apollo design system: base, layout primitives and text. */
+
+/* ---------- base ---------- */
+.spur-root,
+[data-spur-theme] {
+  background: var(--spur-bg);
+  color: var(--spur-fg);
+  font: 400 1rem/1.55 var(--spur-font);
+  -webkit-font-smoothing: antialiased;
+}
+.spur-root *,
+.spur-root *::before,
+.spur-root *::after { box-sizing: border-box; }
+
+/* ---------- layout ---------- */
+.spur-row,
+.spur-col,
+.spur-stack,
+.spur-box,
+.spur-scroll { display: flex; min-width: 0; }
+.spur-row { flex-direction: row; align-items: center; gap: var(--spur-space-2); }
+.spur-col { flex-direction: column; gap: var(--spur-space-2); }
+.spur-stack { display: grid; }
+.spur-stack > * { grid-area: 1 / 1; }
+.spur-box { flex-direction: column; }
+.spur-scroll { flex-direction: column; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.spur-grid { display: grid; gap: var(--spur-space-3); grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+.spur-spacer { flex: 1 1 auto; min-width: var(--spur-space-2); min-height: var(--spur-space-2); }
+.spur-island { display: block; min-width: 0; }
+
+/* ---------- text ---------- */
+.spur-text { margin: 0; overflow-wrap: anywhere; }
+.spur-heading { margin: 0; line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
+.spur-h1 { font-size: clamp(1.9rem, 1.4rem + 2.2vw, 2.75rem); letter-spacing: -0.02em; }
+.spur-h2 { font-size: clamp(1.5rem, 1.25rem + 1.2vw, 2rem); }
+.spur-h3 { font-size: 1.25rem; }
+.spur-h4 { font-size: 1.05rem; }
+.spur-code {
+  margin: 0;
+  padding: var(--spur-space-3) var(--spur-space-4);
+  background: var(--spur-surface-sunken);
+  border: 1px solid var(--spur-border);
+  border-radius: var(--spur-radius-md);
+  font: 0.875rem/1.6 var(--spur-mono);
+  overflow-x: auto;
+  tab-size: 2;
+}
+.spur-code > code { font: inherit; white-space: pre; }
+.spur-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--spur-border-strong);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.spur-img { display: block; max-width: 100%; height: auto; border-radius: var(--spur-radius-md); }

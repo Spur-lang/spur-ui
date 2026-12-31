@@ -1,0 +1,98 @@
+/* Apollo design system: controls, focus rings and tone tokens. */
+
+/* ---------- controls ---------- */
+.spur-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spur-space-2);
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--spur-radius-md);
+  background: var(--spur-primary);
+  color: var(--spur-on-primary);
+  font: 600 0.95rem/1 var(--spur-font);
+  cursor: pointer;
+  transition: filter 140ms var(--spur-ease), transform 140ms var(--spur-ease), background 140ms var(--spur-ease);
+}
+.spur-btn:hover:not(:disabled) { filter: brightness(1.08); }
+.spur-btn:active:not(:disabled) { transform: translateY(1px); }
+.spur-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.spur-input {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--spur-border-strong);
+  border-radius: var(--spur-radius-md);
+  background: var(--spur-surface-sunken);
+  color: var(--spur-fg);
+  font: 400 1rem/1.3 var(--spur-font);
+  transition: border-color 140ms var(--spur-ease);
+}
+.spur-input::placeholder { color: var(--spur-fg-muted); }
+.spur-input:hover:not(:disabled) { border-color: var(--spur-fg-muted); }
+.spur-input:disabled { opacity: 0.5; }
+.spur-toggle { display: inline-flex; align-items: center; gap: var(--spur-space-2); cursor: pointer; user-select: none; }
+.spur-toggle > input {
+  appearance: none;
+  position: relative;
+  width: 2.4rem;
+  height: 1.4rem;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--spur-border-strong);
+  cursor: inherit;
+  transition: background 160ms var(--spur-ease);
+}
+.spur-toggle > input::after {
+  content: "";
+  position: absolute;
+  top: 0.2rem;
+  left: 0.2rem;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: var(--spur-fg);
+  transition: transform 160ms var(--spur-ease);
+}
+.spur-toggle > input:checked { background: var(--spur-info); }
+.spur-toggle > input:checked::after { transform: translateX(1rem); }
+.spur-toggle > input:disabled { opacity: 0.45; cursor: not-allowed; }
+.spur-link { color: var(--spur-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.spur-link:hover { color: var(--spur-primary); }
+
+/* keyboard focus rings */
+.spur-btn:focus-visible,
+.spur-input:focus-visible,
+.spur-link:focus-visible,
+.spur-toggle > input:focus-visible,
+.spur-scroll:focus-visible {
+  outline: 2px solid var(--spur-focus);
+  outline-offset: 2px;
+}
+
+/* ---------- tone (spur-ui Tone + `warning`); `default` keeps the control's own colours ---------- */
+:where(.spur-tone-default) { color: inherit; }
+.spur-tone-muted { color: var(--spur-fg-muted); }
+.spur-tone-accent { color: var(--spur-accent); }
+.spur-tone-teal { color: var(--spur-info); }
+.spur-tone-ochre,
+.spur-tone-warning { color: var(--spur-warn); }
+.spur-tone-success { color: var(--spur-success); }
+.spur-tone-danger { color: var(--spur-danger); }
+.spur-btn.spur-tone-accent { background: var(--spur-accent); color: var(--apollo-slate); }
+.spur-btn.spur-tone-teal { background: var(--spur-info); color: var(--spur-on-primary); }
+.spur-btn.spur-tone-ochre,
+.spur-btn.spur-tone-warning { background: var(--spur-warn); color: var(--apollo-slate); }
+.spur-btn.spur-tone-success { background: var(--spur-success); color: var(--spur-on-primary); }
+.spur-btn.spur-tone-danger { background: var(--spur-danger); color: var(--spur-on-primary); }
+.spur-btn.spur-tone-muted { background: var(--spur-surface-raised); color: var(--spur-fg); border-color: var(--spur-border); }
+.spur-btn.spur-surface-none { background: transparent; color: var(--spur-fg); border-color: var(--spur-border-strong); }
+.spur-btn.spur-surface-none.spur-tone-muted { color: var(--spur-fg-muted); border-color: transparent; }
+.spur-badge.spur-tone-accent,
+.spur-badge.spur-tone-teal,
+.spur-badge.spur-tone-ochre,
+.spur-badge.spur-tone-success,
+.spur-badge.spur-tone-warning,
+.spur-badge.spur-tone-danger { border-color: currentColor; background: color-mix(in srgb, currentColor 14%, transparent); }

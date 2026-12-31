@@ -1,0 +1,400 @@
+namespace packages.spur_ui_web.tests
+  use packages::spur_ui_web::manifest
+
+  use packages::spur_ui_web::bundler
+
+  use stdlib::text
+
+  use stdlib::json
+
+  private function wasmMagicSample() returns List<UInt8> effects [alloc]
+  do
+    var octets: List<UInt8> = listNew()
+    listPush(edit octets, 0)
+    listPush(edit octets, 97)
+    listPush(edit octets, 115)
+    listPush(edit octets, 109)
+    listPush(edit octets, 1)
+    listPush(edit octets, 0)
+    listPush(edit octets, 0)
+    listPush(edit octets, 0)
+    return octets
+  end
+
+  private function expectJsonString(doc: JsonDoc, objId: Int, key: String, expected: String) effects [alloc]
+  do
+    match objectGet(doc, objId, key)
+      case None
+        assert(false)
+      case Some(valId)
+        assertEq(asString(doc, valId), Some(expected))
+    end
+  end
+
+  private function expectJsonInt(doc: JsonDoc, objId: Int, key: String, expected: Int64)
+  do
+    match objectGet(doc, objId, key)
+      case None
+        assert(false)
+      case Some(valId)
+        assertEq(asInt(doc, valId), Some(expected))
+    end
+  end
+
+  test "packages.spur_ui_web emits default SPA bundle with byte-identical 404.html, _redirects, manifest, and build_web.sh" effects [alloc]
+  do
+    let config = defaultWebAppConfig("Spur Starter App")
+    match buildWebBundle(config)
+      case Err(error)
+        assertEq(error.message, "")
+      case Ok(files)
+        assertEq(listLength(files), 5)
+        var indexHtml = ""
+        match findWebBundleFile(files, "index.html")
+          case None
+            assert(false)
+          case Some(indexFile)
+            assert(not indexFile.isBinary)
+            indexHtml = indexFile.content
+            assert(contains(indexHtml, "<base href=\"/\">"))
+            assert(contains(indexHtml, "<title>Spur Starter App</title>"))
+            assert(contains(indexHtml, "content=\"width=device-width, initial-scale=1\""))
+            assert(contains(indexHtml, "<body>"))
+            assert(not contains(indexHtml, "spur-gpu-fullscreen"))
+            assert(contains(indexHtml, "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">"))
+            assert(contains(indexHtml, "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">"))
+            assert(contains(indexHtml, "<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">"))
+            assert(contains(indexHtml, "<div id=\"app\" class=\"spur-root\"></div>"))
+            assert(contains(indexHtml, "import { mountSpurApp } from \"./spur-ui-web/app.mjs\";"))
+            assert(contains(indexHtml, "wasmUrl: new URL(\"./app.wasm\", document.baseURI).href"))
+            assert(contains(indexHtml, "bridgeUrl: new URL(\"./app.wasm.mjs\", document.baseURI).href"))
+            assert(contains(indexHtml, "manifestUrl: new URL(\"./web-manifest.json\", document.baseURI).href"))
+        end
+        match findWebBundleFile(files, "404.html")
+          case None
+            assert(false)
+          case Some(fallbackFile)
+            assertEq(fallbackFile.content, indexHtml)
+        end
+        match findWebBundleFile(files, "_redirects")
+          case None
+            assert(false)
+          case Some(redirectsFile)
+            assertEq(redirectsFile.content, "/* /index.html 200\n")
+        end
+        match findWebBundleFile(files, "web-manifest.json")
+          case None
+            assert(false)
+          case Some(manifestFile)
+            match parse(manifestFile.content)
+              case Err(_)
+                assert(false)
+              case Ok(doc)
+                let rootId = root(doc)
+                expectJsonInt(doc, rootId, "format", 1)
+                expectJsonString(doc, rootId, "title", "Spur Starter App")
+                expectJsonString(doc, rootId, "base", "/")
+                match objectGet(doc, rootId, "app")
+                  case None
+                    assert(false)
+                  case Some(appId)
+                    expectJsonString(doc, appId, "wasm", "app.wasm")
+                    expectJsonString(doc, appId, "loader", "app.wasm.mjs")
+                    expectJsonInt(doc, appId, "wasm_bytes", 0)
+                    expectJsonInt(doc, appId, "loader_bytes", 0)
+                end
+                match objectGet(doc, rootId, "favicon")
+                  case None
+                    assert(false)
+                  case Some(favId)
+                    assertEq(kind(doc, favId), Some(JsonKind::Null))
+                end
+                match objectGet(doc, rootId, "fallback")
+                  case None
+                    assert(false)
+                  case Some(fbId)
+                    assertEq(arrayLen(doc, fbId), Some(2))
+                end
+                docDrop(take doc)
+            end
+        end
+        match findWebBundleFile(files, "build_web.sh")
+          case None
+            assert(false)
+          case Some(scriptFile)
+            assert(startsWith(scriptFile.content, "#!/usr/bin/env bash\n"))
+            assert(contains(scriptFile.content, "--dry-run"))
+            assert(contains(scriptFile.content, "build --target wasm"))
+        end
+    end
+  end
+
+  test "packages.spur_ui_web emits fullscreen mode, subpath base, chunks, shaders, stylesheets, favicon, and assets" effects [alloc]
+  do
+    var config = defaultWebAppConfig("Fluid GPU Lab")
+    config.base = "/demos/fluid/"
+    config.description = "Realtime WebGPU & WebGL2 simulation"
+    config.favicon = "static/icon.svg"
+    config.fullscreen = true
+    config.appWasmBytes = wasmMagicSample()
+    config.appLoaderSource = "export async function instantiateSpur() { return {}; }\n"
+    listPush(edit config.appEntries, "spurAppInit")
+    listPush(edit config.appEntries, "spurAppEvent")
+    listPush(edit config.stylesheets, "styles/custom.css")
+
+    var chunkEntries: List<String> = listNew()
+    listPush(edit chunkEntries, "chartRender")
+    listPush(edit config.chunks, WebChunkSpec(
+      name: "charts_v1",
+      wasmBytes: wasmMagicSample(),
+      loaderSource: "export async function instantiateSpur() { return {}; }\n",
+      entries: chunkEntries,
+    ))
+    listPush(edit config.shaders, WebShaderSpec(
+      name: "fluid_sim",
+      stage: "fragment",
+      wgslSource: "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n",
+      glslSource: "#version 300 es\nprecision highp float;\nout vec4 outColor;\nvoid main() { outColor = vec4(1.0); }\n",
+    ))
+    var emptyBin: List<UInt8> = listNew()
+    listPush(edit config.assets, WebAssetFile(
+      path: "./static/icon.svg",
+      content: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+      binaryOctets: emptyBin,
+      isBinary: false,
+    ))
+    listPush(edit config.assets, WebAssetFile(path: "static/logo.bin", content: "", binaryOctets: wasmMagicSample(), isBinary: true))
+    match buildWebBundle(config)
+      case Err(error)
+        assertEq(error.message, "")
+      case Ok(files)
+        -- 5 base + app.wasm + app.wasm.mjs + 2 chunk files + 2 shader files + 2 asset files = 13
+        assertEq(listLength(files), 13)
+        match findWebBundleFile(files, "index.html")
+          case None
+            assert(false)
+          case Some(indexFile)
+            assert(contains(indexFile.content, "<base href=\"/demos/fluid/\">"))
+            assert(contains(indexFile.content, "viewport-fit=cover"))
+            assert(contains(indexFile.content, "user-scalable=no"))
+            assert(contains(indexFile.content, "<body class=\"spur-gpu-fullscreen\">"))
+            assert(contains(indexFile.content, "<meta name=\"description\" content=\"Realtime WebGPU &amp; WebGL2 simulation\">"))
+            assert(contains(indexFile.content, "<link rel=\"icon\" type=\"image/svg+xml\" href=\"./static/icon.svg\">"))
+            assert(contains(indexFile.content, "<link rel=\"stylesheet\" href=\"./styles/custom.css\">"))
+        end
+        match findWebBundleFile(files, "_redirects")
+          case None
+            assert(false)
+          case Some(redirectsFile)
+            assertEq(redirectsFile.content, "/demos/fluid/* /demos/fluid/index.html 200\n")
+        end
+        match findWebBundleFile(files, "chunks/charts_v1.wasm")
+          case None
+            assert(false)
+          case Some(chunkWasm)
+            assert(chunkWasm.isBinary)
+            assertEq(listLength(chunkWasm.binaryOctets), 8)
+        end
+        match findWebBundleFile(files, "chunks/charts_v1.wasm.mjs")
+          case None
+            assert(false)
+          case Some(chunkLoader)
+            assert(contains(chunkLoader.content, "instantiateSpur"))
+        end
+        match findWebBundleFile(files, "shaders/fluid_sim.wgsl")
+          case None
+            assert(false)
+          case Some(wgslFile)
+            assert(contains(wgslFile.content, "@fragment"))
+        end
+        match findWebBundleFile(files, "shaders/fluid_sim.glsl")
+          case None
+            assert(false)
+          case Some(glslFile)
+            assert(contains(glslFile.content, "#version 300 es"))
+        end
+        match findWebBundleFile(files, "static/icon.svg")
+          case None
+            assert(false)
+          case Some(svgFile)
+            assert(not svgFile.isBinary)
+            assert(contains(svgFile.content, "<svg"))
+        end
+        match findWebBundleFile(files, "static/logo.bin")
+          case None
+            assert(false)
+          case Some(binFile)
+            assert(binFile.isBinary)
+            assertEq(listLength(binFile.binaryOctets), 8)
+        end
+        match findWebBundleFile(files, "web-manifest.json")
+          case None
+            assert(false)
+          case Some(manifestFile)
+            match parse(manifestFile.content)
+              case Err(_)
+                assert(false)
+              case Ok(doc)
+                let rootId = root(doc)
+                expectJsonInt(doc, rootId, "format", 1)
+                expectJsonString(doc, rootId, "base", "/demos/fluid/")
+                expectJsonString(doc, rootId, "favicon", "static/icon.svg")
+                match objectGet(doc, rootId, "chunks")
+                  case None
+                    assert(false)
+                  case Some(chunksId)
+                    match objectGet(doc, chunksId, "charts_v1")
+                      case None
+                        assert(false)
+                      case Some(chartId)
+                        expectJsonString(doc, chartId, "wasm", "chunks/charts_v1.wasm")
+                        expectJsonString(doc, chartId, "loader", "chunks/charts_v1.wasm.mjs")
+                        expectJsonInt(doc, chartId, "wasm_bytes", 8)
+                    end
+                end
+                match objectGet(doc, rootId, "shaders")
+                  case None
+                    assert(false)
+                  case Some(shadersId)
+                    match objectGet(doc, shadersId, "fluid_sim")
+                      case None
+                        assert(false)
+                      case Some(simId)
+                        expectJsonString(doc, simId, "wgsl", "./shaders/fluid_sim.wgsl")
+                        expectJsonString(doc, simId, "glsl", "./shaders/fluid_sim.glsl")
+                        expectJsonString(doc, simId, "stage", "fragment")
+                    end
+                end
+                docDrop(take doc)
+            end
+        end
+    end
+  end
+
+  test "packages.spur_ui_web escapes HTML XSS payloads in title and description" effects [alloc]
+  do
+    var config = defaultWebAppConfig("<script>alert(\"xss\")</script> & 'demo'")
+    config.description = "Desc \"<img src=x onerror='alert(1)'>\" & more"
+    let html = renderIndexHtml(config)
+    assert(not contains(html, "<script>alert"))
+    assert(not contains(html, "<img src=x"))
+    assert(contains(html, "<title>&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; &#39;demo&#39;</title>"))
+    assert(contains(html, "content=\"Desc &quot;&lt;img src=x onerror=&#39;alert(1)&#39;&gt;&quot; &amp; more\""))
+  end
+
+  test "packages.spur_ui_web rejects reserved output collisions, path traversal, invalid base, and duplicate chunks or shaders" effects [alloc]
+  do
+    assert(isReservedOutputName("index.html"))
+    assert(isReservedOutputName("INDEX.HTML"))
+    assert(isReservedOutputName("404.html"))
+    assert(isReservedOutputName("_redirects"))
+    assert(isReservedOutputName("web-manifest.json"))
+    assert(isReservedOutputName("app.wasm"))
+    assert(isReservedOutputName("app.wasm.mjs"))
+    assert(isReservedOutputName("Spur-UI-Web"))
+    assert(isReservedOutputName("CHUNKS"))
+    assert(isReservedOutputName("Shaders"))
+    assert(not isReservedOutputName("assets"))
+
+    let emptyBin: List<UInt8> = listNew()
+
+    -- Reserved output collision (case-insensitive)
+    var reservedCfg = defaultWebAppConfig("Reserved Test")
+    listPush(edit reservedCfg.assets, WebAssetFile(path: "INDEX.HTML", content: "bad", binaryOctets: emptyBin, isBinary: false))
+    match buildWebBundle(reservedCfg)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "reserved output"))
+    end
+
+    var reservedDirCfg = defaultWebAppConfig("Reserved Dir")
+    listPush(edit reservedDirCfg.assets, WebAssetFile(path: "./Spur-UI-Web/override.mjs", content: "bad", binaryOctets: emptyBin, isBinary: false))
+    match buildWebBundle(reservedDirCfg)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "reserved output"))
+    end
+
+    -- Path traversal, leading slash, backslash
+    var travCfg = defaultWebAppConfig("Traversal")
+    listPush(edit travCfg.assets, WebAssetFile(path: "../etc/passwd", content: "bad", binaryOctets: emptyBin, isBinary: false))
+    match buildWebBundle(travCfg)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "parent traversal"))
+    end
+
+    match validateRelativeAssetPath("/abs/file.txt")
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "relative"))
+    end
+
+    match validateRelativeAssetPath("dir\\file.txt")
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "forward slashes"))
+    end
+
+    -- Invalid base paths
+    match validateBasePath("//evil.example/")
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "//"))
+    end
+
+    match validateBasePath("no-leading-slash/")
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "start and end"))
+    end
+
+    -- Duplicate chunk names (case-insensitive)
+    var dupChunkCfg = defaultWebAppConfig("Dup Chunks")
+    let noEntries: List<String> = listNew()
+    listPush(edit dupChunkCfg.chunks, WebChunkSpec(name: "Chart", wasmBytes: emptyBin, loaderSource: "", entries: noEntries))
+    listPush(edit dupChunkCfg.chunks, WebChunkSpec(name: "chart", wasmBytes: emptyBin, loaderSource: "", entries: noEntries))
+    match buildWebBundle(dupChunkCfg)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "duplicate chunk"))
+    end
+
+    -- Duplicate shader names
+    var dupShaderCfg = defaultWebAppConfig("Dup Shaders")
+    listPush(edit dupShaderCfg.shaders, WebShaderSpec(name: "water", stage: "fragment", wgslSource: "", glslSource: ""))
+    listPush(edit dupShaderCfg.shaders, WebShaderSpec(name: "water", stage: "points", wgslSource: "", glslSource: ""))
+    match buildWebBundle(dupShaderCfg)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "duplicate shader"))
+    end
+
+    -- Invalid shader name (uppercase not allowed)
+    match validateShaderName("BadShader")
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "lowercase"))
+    end
+
+    -- Invalid stylesheet extension
+    var badSheetCfg = defaultWebAppConfig("Bad Sheet")
+    listPush(edit badSheetCfg.stylesheets, "styles/app.js")
+    match buildWebBundle(badSheetCfg)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "unsupported extension"))
+    end
+  end
+end

@@ -1,0 +1,13 @@
+/* Apollo design system for spur-ui/v1 (packages/spur-ui-web/dom.mjs).
+   Dark by default; opt into light with [data-spur-theme="light"].
+   Entry stylesheet: link this one file; it pulls in the Apollo layers in order.
+   `mountSpurApp` puts `class="spur-root"` on its root; add it (or `data-spur-theme`) yourself
+   when you drive the patcher directly. */
+
+@import url("./apollo_theme.css");
+@import url("./apollo_layout.css");
+@import url("./apollo_controls.css");
+@import url("./apollo_forms.css");
+@import url("./apollo_utils.css");
+@import url("./apollo_gpu.css");
+@import url("./apollo_responsive.css");

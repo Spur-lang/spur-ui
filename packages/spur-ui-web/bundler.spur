@@ -1,0 +1,261 @@
+namespace packages.spur_ui_web.bundler
+  use packages::spur_ui_web::manifest
+
+  use stdlib::text
+
+  use stdlib::json
+
+  -- Pure-Spur Web SPA bundler emitting deterministic static bundles (`index.html`,
+  -- byte-identical `404.html`, `_redirects`, `web-manifest.json`, `build_web.sh`,
+  -- optional app/chunk WASM modules, GPU shaders, and static assets).
+
+  private function faviconMimeType(path: String) returns String effects [alloc]
+  do
+    let lower = toAsciiLower(path)
+    if endsWith(lower, ".svg")
+      return "image/svg+xml"
+    end
+    if endsWith(lower, ".png")
+      return "image/png"
+    end
+    if endsWith(lower, ".webp")
+      return "image/webp"
+    end
+    return "image/x-icon"
+  end
+
+  private function escapeShellDoubleQuoted(raw: String) returns String effects [alloc]
+  do
+    var out = ""
+    for index in 0..stringLength(raw)
+      let byte = stringByteAt(raw, index)
+      if byte == 92 or byte == 34 or byte == 36 or byte == 96
+        out = out + "\\" + stringSlice(raw, index, index + 1)
+      else
+        out = out + stringSlice(raw, index, index + 1)
+      end
+    end
+    return out
+  end
+
+  function renderIndexHtml(config: WebAppConfig) returns String effects [alloc]
+  do
+    let base = escapeHtmlText(config.base)
+    let title = escapeHtmlText(config.title)
+    let descLine = if stringLength(config.description) > 0
+      "<meta name=\"description\" content=\"" + escapeHtmlText(config.description) + "\">\n"
+    else
+      ""
+    end
+    let iconLine = if stringLength(config.favicon) > 0
+      let iconPath = normalizeRelativeAssetPath(config.favicon)
+      "<link rel=\"icon\" type=\"" + faviconMimeType(iconPath) + "\" href=\"./" + escapeHtmlText(iconPath) + "\">\n"
+    else
+      ""
+    end
+    var extraSheets = ""
+    for index in 0..listLength(config.stylesheets)
+      let sheetPath = normalizeRelativeAssetPath(listGet(config.stylesheets, index))
+      extraSheets = extraSheets + "<link rel=\"stylesheet\" href=\"./" + escapeHtmlText(sheetPath) + "\">\n"
+    end
+    let viewport = if config.fullscreen
+      "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    else
+      "width=device-width, initial-scale=1"
+    end
+    let bodyTag = if config.fullscreen
+      "<body class=\"spur-gpu-fullscreen\">"
+    else
+      "<body>"
+    end
+    let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + base + "\">\n<meta name=\"viewport\" content=\"" + viewport + "\">\n" + descLine + "<title>" + title + "</title>\n" + iconLine + "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + extraSheets + "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">\n<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">\n</head>\n"
+    let body = bodyTag + "\n<div id=\"app\" class=\"spur-root\"></div>\n<script type=\"module\">\nimport { mountSpurApp } from \"./spur-ui-web/app.mjs\";\nmountSpurApp({\n  root: \"#app\",\n  wasmUrl: new URL(\"./app.wasm\", document.baseURI).href,\n  bridgeUrl: new URL(\"./app.wasm.mjs\", document.baseURI).href,\n  manifestUrl: new URL(\"./web-manifest.json\", document.baseURI).href,\n}).catch((err) => console.error(\"[spur-ui-web]\", err));\n</script>\n</body>\n</html>\n"
+    return head + body
+  end
+
+  function renderRedirects(config: WebAppConfig) returns String effects [alloc]
+  do
+    return config.base + "* " + config.base + "index.html 200\n"
+  end
+
+  private function putJsonString(edit doc: JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  do
+    let valId = addString(edit doc, value)
+    let _ = objectSet(edit doc, obj, ObjectEntry(key: key, valueId: valId))
+  end
+
+  private function putJsonInt(edit doc: JsonDoc, obj: Int, key: String, value: Int) effects [alloc]
+  do
+    let valId = addInt(edit doc, value as Int64)
+    let _ = objectSet(edit doc, obj, ObjectEntry(key: key, valueId: valId))
+  end
+
+  private function buildStringArray(edit doc: JsonDoc, items: List<String>) returns Int effects [alloc]
+  do
+    let arrId = addArray(edit doc)
+    for index in 0..listLength(items)
+      let strId = addString(edit doc, listGet(items, index))
+      let _ = arrayPush(edit doc, arrId, strId)
+    end
+    return arrId
+  end
+
+  private function buildWasmUnitObject(
+    edit doc: JsonDoc,
+    wasmPath: String,
+    loaderPath: String,
+    wasmByteCount: Int,
+    loaderByteCount: Int,
+    entries: List<String>
+  ) returns Int
+    effects [alloc]
+  do
+    let objId = addObject(edit doc)
+    putJsonString(edit doc, objId, "wasm", wasmPath)
+    putJsonString(edit doc, objId, "loader", loaderPath)
+    putJsonInt(edit doc, objId, "wasm_bytes", wasmByteCount)
+    putJsonInt(edit doc, objId, "loader_bytes", loaderByteCount)
+    let entriesId = buildStringArray(edit doc, entries)
+    let _ = objectSet(edit doc, objId, ObjectEntry(key: "entries", valueId: entriesId))
+    return objId
+  end
+
+  function renderWebManifestJson(config: WebAppConfig, runtimeFiles: List<String>) returns String effects [alloc]
+  do
+    var doc = docNew()
+    let rootObj = addObject(edit doc)
+    putJsonInt(edit doc, rootObj, "format", 1)
+    putJsonString(edit doc, rootObj, "title", config.title)
+    putJsonString(edit doc, rootObj, "base", config.base)
+
+    let appObj = buildWasmUnitObject(edit doc, "app.wasm", "app.wasm.mjs", listLength(config.appWasmBytes), stringLength(config.appLoaderSource), config.appEntries)
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "app", valueId: appObj))
+
+    let chunksObj = addObject(edit doc)
+    for index in 0..listLength(config.chunks)
+      let chunk = listGet(config.chunks, index)
+      let chunkObj = buildWasmUnitObject(edit doc, "chunks/" + chunk.name + ".wasm", "chunks/" + chunk.name + ".wasm.mjs", listLength(chunk.wasmBytes), stringLength(chunk.loaderSource), chunk.entries)
+      let _ = objectSet(edit doc, chunksObj, ObjectEntry(key: chunk.name, valueId: chunkObj))
+    end
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "chunks", valueId: chunksObj))
+
+    let shadersObj = addObject(edit doc)
+    for index in 0..listLength(config.shaders)
+      let shader = listGet(config.shaders, index)
+      let shaderObj = addObject(edit doc)
+      putJsonString(edit doc, shaderObj, "wgsl", "./shaders/" + shader.name + ".wgsl")
+      putJsonString(edit doc, shaderObj, "glsl", "./shaders/" + shader.name + ".glsl")
+      let stageName = if stringLength(shader.stage) > 0
+        shader.stage
+      else
+        "fragment"
+      end
+      putJsonString(edit doc, shaderObj, "stage", stageName)
+      let _ = objectSet(edit doc, shadersObj, ObjectEntry(key: shader.name, valueId: shaderObj))
+    end
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "shaders", valueId: shadersObj))
+
+    var assetPaths: List<String> = listNew()
+    for index in 0..listLength(config.assets)
+      let asset = listGet(config.assets, index)
+      listPush(edit assetPaths, normalizeRelativeAssetPath(asset.path))
+    end
+    let assetsId = buildStringArray(edit doc, assetPaths)
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "assets", valueId: assetsId))
+
+    let runtimeObj = addObject(edit doc)
+    let sourceLabel = if stringLength(config.runtimeSource) > 0
+      config.runtimeSource
+    else
+      "packages/spur-ui-web"
+    end
+    putJsonString(edit doc, runtimeObj, "source", sourceLabel)
+    let runtimeFilesId = buildStringArray(edit doc, runtimeFiles)
+    let _ = objectSet(edit doc, runtimeObj, ObjectEntry(key: "files", valueId: runtimeFilesId))
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "runtime", valueId: runtimeObj))
+
+    var sheetPaths: List<String> = listNew()
+    for index in 0..listLength(config.stylesheets)
+      listPush(edit sheetPaths, normalizeRelativeAssetPath(listGet(config.stylesheets, index)))
+    end
+    let sheetsId = buildStringArray(edit doc, sheetPaths)
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "stylesheets", valueId: sheetsId))
+
+    let faviconId = if stringLength(config.favicon) > 0
+      addString(edit doc, normalizeRelativeAssetPath(config.favicon))
+    else
+      addNull(edit doc)
+    end
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "favicon", valueId: faviconId))
+
+    var fallbacks: List<String> = listNew()
+    listPush(edit fallbacks, "_redirects")
+    listPush(edit fallbacks, "404.html")
+    let fallbacksId = buildStringArray(edit doc, fallbacks)
+    let _ = objectSet(edit doc, rootObj, ObjectEntry(key: "fallback", valueId: fallbacksId))
+
+    let _ = setRoot(edit doc, rootObj)
+    let encoded = stringifyPretty(doc, 2) + "\n"
+    docDrop(take doc)
+    return encoded
+  end
+
+  function renderWebBuildScript(config: WebAppConfig) returns String effects [alloc]
+  do
+    let quotedTitle = escapeShellDoubleQuoted(config.title)
+    let quotedBase = escapeShellDoubleQuoted(config.base)
+    let fullscreenDefault = if config.fullscreen
+      "1"
+    else
+      "0"
+    end
+    let preamble = "#!/usr/bin/env bash\n# Build a static Spur UI Web SPA bundle (`app.wasm`, `app.wasm.mjs`, `spur-ui-web/`, `index.html`, `404.html`, `_redirects`, `web-manifest.json`).\nset -euo pipefail\n\nSCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nTITLE=\"" + quotedTitle + "\"\nif [[ -n \"${SPUR_WEB_TITLE:-}\" ]]; then TITLE=\"${SPUR_WEB_TITLE}\"; fi\nBASE_PATH=\"" + quotedBase + "\"\nif [[ -n \"${SPUR_WEB_BASE:-}\" ]]; then BASE_PATH=\"${SPUR_WEB_BASE}\"; fi\nFULLSCREEN=" + fullscreenDefault + "\nSPUR_BIN=\"${SPUR_BIN:-spur3}\"\nSTDLIB_DIR=\"${SPUR_STDLIB:-}\"\nRUNTIME_DIR=\"${SPUR_WEB_RUNTIME_DIR:-${SCRIPT_DIR}/spur-ui-web}\"\nENTRY_FILE=\"${SPUR_ENTRY_FILE:-}\"\nOUT_DIR=\"${SCRIPT_DIR}/dist\"\nDRY_RUN=0\n\n"
+    let cli = "usage() {\n  cat <<USAGE\nUsage: $(basename \"$0\") --entry FILE.spur [options]\n\nOptions:\n  --entry PATH        Spur entry source file to compile to WebAssembly\n  --out DIR           Output bundle directory (default: ${OUT_DIR})\n  --title TITLE       Page <title> (default: ${TITLE})\n  --base PATH         SPA <base href> path (default: ${BASE_PATH})\n  --fullscreen        Enable fullscreen GPU viewport shell\n  --spur-bin PATH     Path to spur3 compiler binary (default: ${SPUR_BIN})\n  --stdlib DIR        Optional path to Spur stdlib directory\n  --runtime-dir DIR   Path to packages/spur-ui-web directory\n  --dry-run           Print build plan without executing toolchain commands\n  -h, --help          Show this help message\nUSAGE\n}\n\nwhile [[ $# -gt 0 ]]; do\n  case \"$1\" in\n    --entry) ENTRY_FILE=\"$2\"; shift 2 ;;\n    --out) OUT_DIR=\"$2\"; shift 2 ;;\n    --title) TITLE=\"$2\"; shift 2 ;;\n    --base) BASE_PATH=\"$2\"; shift 2 ;;\n    --fullscreen) FULLSCREEN=1; shift ;;\n    --spur-bin) SPUR_BIN=\"$2\"; shift 2 ;;\n    --stdlib) STDLIB_DIR=\"$2\"; shift 2 ;;\n    --runtime-dir) RUNTIME_DIR=\"$2\"; shift 2 ;;\n    --dry-run) DRY_RUN=1; shift ;;\n    -h|--help) usage; exit 0 ;;\n    *) echo \"error: unknown option: $1\" >&2; usage >&2; exit 2 ;;\n  esac\ndone\n\n"
+    let helpers = "run_cmd() {\n  if [[ \"$DRY_RUN\" -eq 1 ]]; then\n    printf '[dry-run]'\n    printf ' %q' \"$@\"\n    printf '\\n'\n  else\n    \"$@\"\n  fi\n}\n\nif [[ -z \"${ENTRY_FILE}\" ]]; then\n  echo \"error: --entry FILE.spur is required\" >&2\n  usage >&2\n  exit 2\nfi\n\nif [[ \"$DRY_RUN\" -eq 0 && ! -f \"${ENTRY_FILE}\" ]]; then\n  echo \"error: entry file not found: ${ENTRY_FILE}\" >&2\n  exit 2\nfi\n\n"
+    let steps = "STAGE_TMP=\"${OUT_DIR}.wasm-tmp\"\nrun_cmd mkdir -p \"${STAGE_TMP}\"\nSPUR_ARGS=(build --target wasm)\nif [[ -n \"${STDLIB_DIR}\" ]]; then\n  SPUR_ARGS+=(--stdlib=\"${STDLIB_DIR}\")\nfi\nSPUR_ARGS+=(-o \"${STAGE_TMP}/app.wasm\" \"${ENTRY_FILE}\")\nrun_cmd \"${SPUR_BIN}\" \"${SPUR_ARGS[@]}\"\n\nCLI_ARGS=(build --stage-only --out \"${OUT_DIR}\" --title \"${TITLE}\" --base \"${BASE_PATH}\" --wasm \"${STAGE_TMP}/app.wasm\" --loader \"${STAGE_TMP}/app.wasm.mjs\" --runtime-dir \"${RUNTIME_DIR}\")\nif [[ \"$FULLSCREEN\" -eq 1 ]]; then\n  CLI_ARGS+=(--fullscreen)\nfi\nif [[ -f \"${RUNTIME_DIR}/cli.mjs\" ]]; then\n  run_cmd node \"${RUNTIME_DIR}/cli.mjs\" \"${CLI_ARGS[@]}\"\nelse\n  run_cmd mkdir -p \"${OUT_DIR}\"\n  run_cmd cp \"${STAGE_TMP}/app.wasm\" \"${OUT_DIR}/app.wasm\"\n  run_cmd cp \"${STAGE_TMP}/app.wasm.mjs\" \"${OUT_DIR}/app.wasm.mjs\"\nfi\nrun_cmd rm -rf \"${STAGE_TMP}\"\necho \"Web SPA bundle complete for ${TITLE} (${BASE_PATH}) -> ${OUT_DIR}\"\n"
+    return preamble + cli + helpers + steps
+  end
+
+  function buildWebBundle(config: WebAppConfig) returns Result<List<WebBundleFile>, WebBundleError> effects [alloc]
+  do
+    let validConfig = try validateWebAppConfig(config)
+    var files: List<WebBundleFile> = listNew()
+    let indexHtml = renderIndexHtml(validConfig)
+    listPush(edit files, webTextFile("index.html", indexHtml))
+    listPush(edit files, webTextFile("404.html", indexHtml))
+    listPush(edit files, webTextFile("_redirects", renderRedirects(validConfig)))
+    listPush(edit files, webTextFile("web-manifest.json", renderWebManifestJson(validConfig, validConfig.runtimeFiles)))
+    listPush(edit files, webTextFile("build_web.sh", renderWebBuildScript(validConfig)))
+
+    if listLength(validConfig.appWasmBytes) > 0
+      listPush(edit files, webBinaryFile("app.wasm", validConfig.appWasmBytes))
+    end
+    if stringLength(validConfig.appLoaderSource) > 0
+      listPush(edit files, webTextFile("app.wasm.mjs", validConfig.appLoaderSource))
+    end
+
+    for index in 0..listLength(validConfig.chunks)
+      let chunk = listGet(validConfig.chunks, index)
+      listPush(edit files, webBinaryFile("chunks/" + chunk.name + ".wasm", chunk.wasmBytes))
+      listPush(edit files, webTextFile("chunks/" + chunk.name + ".wasm.mjs", chunk.loaderSource))
+    end
+
+    for index in 0..listLength(validConfig.shaders)
+      let shader = listGet(validConfig.shaders, index)
+      listPush(edit files, webTextFile("shaders/" + shader.name + ".wgsl", shader.wgslSource))
+      listPush(edit files, webTextFile("shaders/" + shader.name + ".glsl", shader.glslSource))
+    end
+
+    for index in 0..listLength(validConfig.assets)
+      let asset = listGet(validConfig.assets, index)
+      let normPath = normalizeRelativeAssetPath(asset.path)
+      if asset.isBinary
+        listPush(edit files, webBinaryFile(normPath, asset.binaryOctets))
+      else
+        listPush(edit files, webTextFile(normPath, asset.content))
+      end
+    end
+
+    return Ok(files)
+  end
+end

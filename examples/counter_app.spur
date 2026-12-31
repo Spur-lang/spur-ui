@@ -1,0 +1,132 @@
+namespace examples.counter
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::app
+
+  use spur::ui::testing
+
+  private function parseCount(state: String) returns Int
+  do
+    return match stdlib::text::parseInt64(state)
+      case Ok(n)
+        n as Int
+      case Err(_)
+        0
+    end
+  end
+
+  private function countTone(count: Int) returns Tone
+  do
+    if count > 0
+      return Tone::Success
+    end
+    if count < 0
+      return Tone::Danger
+    end
+    return Tone::Muted
+  end
+
+  private function countLabel(count: Int) returns String
+  do
+    if count > 0
+      return "Positive"
+    end
+    if count < 0
+      return "Negative"
+    end
+    return "Zero"
+  end
+
+  function stepCount(count: Int, rawEvent: String) returns Int effects [alloc]
+  do
+    let ev = match decodeEvent(rawEvent)
+      case Ok(e)
+        e
+      case Err(_)
+        return count
+    end
+    if isClick(ev, "inc")
+      return count + 1
+    end
+    if isClick(ev, "dec")
+      return count - 1
+    end
+    if isClick(ev, "reset")
+      return 0
+    end
+    return count
+  end
+
+  private function populateCounter(edit page: Page, count: Int) returns Int effects [alloc]
+  do
+    let countStr = stdlib::text::formatInt64(count as Int64)
+    pageWithState(edit page, countStr)
+
+    let stat = statCard(edit page.tree, "Current Count", countStr, countLabel(count), countTone(count))
+    var btns: List<Int> = listNew()
+    listPush(edit btns, ghostButton(edit page.tree, "dec", "-1"))
+    listPush(edit btns, primaryButton(edit page.tree, "inc", "+1"))
+    listPush(edit btns, dangerButton(edit page.tree, "reset", "Reset"))
+    let controls = hstack(edit page.tree, Space::Sm, btns)
+
+    var cardItems: List<Int> = listNew()
+    listPush(edit cardItems, stat)
+    listPush(edit cardItems, controls)
+    let panel = card(edit page.tree, "Counter", cardItems)
+
+    var shellItems: List<Int> = listNew()
+    listPush(edit shellItems, panel)
+    return pageShell(edit page.tree, MaxWidth::Sm, shellItems)
+  end
+
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    let _ = route
+    var page = pageNew("Spur Counter")
+    let root = populateCounter(edit page, 0)
+    return pageEncode(take page, root)
+  end
+
+  function spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]
+  do
+    let nextCount = stepCount(parseCount(state), rawEvent)
+    var page = pageNew("Spur Counter")
+    let root = populateCounter(edit page, nextCount)
+    return pageEncode(take page, root)
+  end
+
+  test "counter init renders zero and action controls" effects [alloc]
+  do
+    var page = pageNew("Spur Counter")
+    let root = populateCounter(edit page, 0)
+    let frame = pageFinish(take page, root)
+    assertEq(frame.state, "0")
+    assert(hasText(frame.tree, "Current Count"))
+    assert(hasText(frame.tree, "0"))
+    assert(hasText(frame.tree, "Zero"))
+    assert(isSome(findById(frame.tree, "inc")))
+    assert(isSome(findById(frame.tree, "dec")))
+    assert(isSome(findById(frame.tree, "reset")))
+    assert(stdlib::text::contains(spurAppInit("/"), "\"state\":\"0\""))
+  end
+
+  test "counter handles increment decrement and reset" effects [alloc]
+  do
+    let c2 = stepCount(stepCount(0, clickEventJson("inc")), clickEventJson("inc"))
+    assertEq(c2, 2)
+    var p2 = pageNew("Spur Counter")
+    let r2 = populateCounter(edit p2, c2)
+    let f2 = pageFinish(take p2, r2)
+    assert(hasText(f2.tree, "2"))
+    assert(hasText(f2.tree, "Positive"))
+
+    let cNeg = stepCount(0, clickEventJson("dec"))
+    assertEq(cNeg, -1)
+    assertEq(stepCount(c2, clickEventJson("reset")), 0)
+    assert(stdlib::text::contains(spurAppEvent("1", clickEventJson("inc")), "\"state\":\"2\""))
+  end
+end

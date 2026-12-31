@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   spur-ui:
-    name: spur-ui format, check, and native tests
+    name: spur-ui format, check, native, web, and mobile tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -22,6 +22,9 @@ jobs:
       SPUR3_SEED_SHA256: a93ca55653fea1888c8ee476885a55d8be802b7457ac38ba2f1af4e63bec444b
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Install clang and lld
         run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld
       - uses: actions/cache@v5
@@ -44,15 +47,42 @@ jobs:
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/spur"
           git clone --depth 1 https://github.com/Spur-lang/spur.git "$RUNNER_TEMP/spur"
-      - name: Format, check, and run native tests for src/ui and packages/spur-mobile
+      - name: Format, check, and run native tests for src/ui, packages, and examples
         run: |
           set -euo pipefail
           SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
           UI_DIR="$GITHUB_WORKSPACE"
           STD="--stdlib=$RUNNER_TEMP/spur/stdlib"
           cd "$RUNNER_TEMP/spur"
-          "$SPUR3_SEED" fmt --check "$UI_DIR/src/ui"/*.spur "$UI_DIR/packages/spur-mobile"/*.spur
+          "$SPUR3_SEED" fmt --check \
+            "$UI_DIR/src/ui"/*.spur \
+            "$UI_DIR/packages/spur-ui-web"/*.spur \
+            "$UI_DIR/packages/spur-mobile"/*.spur \
+            "$UI_DIR/examples"/*.spur
+
           "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/src/ui"/*.spur
-          "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
           "$SPUR3_SEED" test --native "$STD" "$UI_DIR/src/ui"/*.spur
+
+          "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/packages/spur-ui-web"/*.spur
+          "$SPUR3_SEED" test --native "$STD" "$UI_DIR/packages/spur-ui-web"/*.spur
+
+          "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
           "$SPUR3_SEED" test --native "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
+
+          mapfile -t LIB_SRCS < <(ls "$UI_DIR/src/ui"/*.spur | grep -v '_tests\.spur$')
+          for example in "$UI_DIR/examples"/*.spur; do
+            "$SPUR3_SEED" check --no-hints "$STD" "${LIB_SRCS[@]}" "$example"
+            "$SPUR3_SEED" test --native "$STD" "${LIB_SRCS[@]}" "$example"
+          done
+      - name: Run spur-ui-web Node test suites
+        run: |
+          set -euo pipefail
+          node packages/spur-ui-web/tests/cmds_test.mjs
+          node packages/spur-ui-web/tests/dom_test.mjs
+          node packages/spur-ui-web/tests/gpu_test.mjs
+          node packages/spur-ui-web/tests/dev_server_test.mjs
+      - name: Syntax-check mobile build scripts
+        run: |
+          set -euo pipefail
+          bash -n packages/spur-mobile/ios/build_ios.sh
+          bash -n packages/spur-mobile/android/build_android.sh

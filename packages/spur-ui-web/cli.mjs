@@ -1,0 +1,850 @@
+#!/usr/bin/env node
+// Zero-dependency ES2022 CLI and staging library for Spur UI Web SPA bundles.
+// Commands:
+//   build  Compile a Spur app (optional) and atomically stage a static web SPA bundle.
+//   dev    Serve a staged web bundle locally with SSE live-reload on file changes.
+//   init   Scaffold a clean starter Spur UI application (`app.spur`).
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { createDevServer } from "./dev_server.mjs";
+
+const PACKAGE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PREVIOUS_BUNDLE_MARKER = "web-manifest.json";
+const NODE_ONLY_FILES = new Set(["cli.mjs", "dev_server.mjs"]);
+let stagingSeq = 0;
+
+export const RESERVED_OUTPUTS = Object.freeze([
+  "index.html",
+  "404.html",
+  "_redirects",
+  "web-manifest.json",
+  "app.wasm",
+  "app.wasm.mjs",
+  "spur-ui-web",
+  "chunks",
+  "shaders",
+]);
+
+const RESERVED_SET = new Set(RESERVED_OUTPUTS);
+const STYLESHEET_EXTS = new Set([".css"]);
+const FAVICON_EXTS = new Set([".svg", ".png", ".ico", ".webp"]);
+
+function hasControlChars(str) {
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+export function escapeHtmlText(raw) {
+  return String(raw)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function isReservedOutputName(name) {
+  return RESERVED_SET.has(String(name).toLowerCase());
+}
+
+export function validateBasePath(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 256) {
+    throw new Error(`base path must be between 1 and 256 characters: ${raw}`);
+  }
+  if (!raw.startsWith("/") || !raw.endsWith("/")) {
+    throw new Error(`base path must start and end with \`/\`: ${raw}`);
+  }
+  if (raw.startsWith("//")) {
+    throw new Error(`base path cannot start with \`//\`: ${raw}`);
+  }
+  if (hasControlChars(raw) || /[\s"'`<>\\]/.test(raw)) {
+    throw new Error(`base path contains disallowed characters: ${raw}`);
+  }
+  return raw;
+}
+
+export function validateRelativeAssetPath(raw) {
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw new Error("asset path cannot be empty");
+  }
+  if (raw.startsWith("/")) {
+    throw new Error(`asset path must be relative (leading \`/\` is not allowed): ${raw}`);
+  }
+  if (raw.includes("\\")) {
+    throw new Error(`asset path must use forward slashes (\`\\\` is not allowed): ${raw}`);
+  }
+  if (hasControlChars(raw)) {
+    throw new Error("asset path cannot contain control characters");
+  }
+  const parts = raw.split("/");
+  const normal = [];
+  for (const seg of parts) {
+    if (seg === "..") {
+      throw new Error(`asset path cannot contain parent traversal \`..\`: ${raw}`);
+    }
+    if (seg !== "" && seg !== ".") {
+      normal.push(seg);
+    }
+  }
+  if (normal.length === 0) {
+    throw new Error(`asset path must name a file or directory: ${raw}`);
+  }
+  if (isReservedOutputName(normal[0])) {
+    throw new Error(`asset path collides with reserved output \`${normal[0].toLowerCase()}\`: ${raw}`);
+  }
+  return normal.join("/");
+}
+
+function validateLinkPath(raw, allowedExts, label) {
+  const normalized = validateRelativeAssetPath(raw);
+  if (/[\s"'`<>#?%]/.test(raw)) {
+    throw new Error(`${label} contains disallowed URL or HTML characters: ${raw}`);
+  }
+  const ext = path.extname(normalized).toLowerCase();
+  if (allowedExts && !allowedExts.has(ext)) {
+    throw new Error(`${label} has unsupported extension \`${ext}\`: ${raw}`);
+  }
+  return normalized;
+}
+
+function faviconMimeType(relPath) {
+  const ext = path.extname(relPath).toLowerCase();
+  if (ext === ".svg") return "image/svg+xml";
+  if (ext === ".png") return "image/png";
+  if (ext === ".webp") return "image/webp";
+  return "image/x-icon";
+}
+
+export function renderIndexHtml({
+  title = "Spur App",
+  base = "/",
+  description = "",
+  favicon = "",
+  fullscreen = false,
+  stylesheets = [],
+} = {}) {
+  const descLine = description
+    ? `<meta name="description" content="${escapeHtmlText(description)}">\n`
+    : "";
+  const iconLine = favicon
+    ? `<link rel="icon" type="${faviconMimeType(favicon)}" href="./${escapeHtmlText(favicon)}">\n`
+    : "";
+  const extraSheets = stylesheets
+    .map((sheet) => `<link rel="stylesheet" href="./${escapeHtmlText(sheet)}">\n`)
+    .join("");
+  const viewport = fullscreen
+    ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    : "width=device-width, initial-scale=1";
+  const bodyTag = fullscreen ? '<body class="spur-gpu-fullscreen">' : "<body>";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="${escapeHtmlText(base)}">
+<meta name="viewport" content="${viewport}">
+${descLine}<title>${escapeHtmlText(title)}</title>
+${iconLine}<link rel="stylesheet" href="./spur-ui-web/apollo.css">
+${extraSheets}<link rel="modulepreload" href="./spur-ui-web/app.mjs">
+<link rel="modulepreload" href="./app.wasm.mjs">
+</head>
+${bodyTag}
+<div id="app" class="spur-root"></div>
+<script type="module">
+import { mountSpurApp } from "./spur-ui-web/app.mjs";
+mountSpurApp({
+  root: "#app",
+  wasmUrl: new URL("./app.wasm", document.baseURI).href,
+  bridgeUrl: new URL("./app.wasm.mjs", document.baseURI).href,
+  manifestUrl: new URL("./web-manifest.json", document.baseURI).href,
+}).catch((err) => console.error("[spur-ui-web]", err));
+</script>
+</body>
+</html>
+`;
+}
+
+export function renderRedirects(base = "/") {
+  return `${base}* ${base}index.html 200\n`;
+}
+
+export function renderWebManifestJson({
+  title = "Spur App",
+  base = "/",
+  appWasmBytes = 0,
+  appLoaderBytes = 0,
+  appEntries = [],
+  chunks = {},
+  shaders = {},
+  assets = [],
+  runtimeSource = "packages/spur-ui-web",
+  runtimeFiles = [],
+  stylesheets = [],
+  favicon = null,
+} = {}) {
+  const doc = {
+    format: 1,
+    title,
+    base,
+    app: {
+      wasm: "app.wasm",
+      loader: "app.wasm.mjs",
+      wasm_bytes: appWasmBytes,
+      loader_bytes: appLoaderBytes,
+      entries: appEntries,
+    },
+    chunks,
+    shaders,
+    assets,
+    runtime: {
+      source: runtimeSource,
+      files: runtimeFiles,
+    },
+    stylesheets,
+    favicon: favicon || null,
+    fallback: ["_redirects", "404.html"],
+  };
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+function copyAssetTree(srcPath, destRoot, relPrefix, outAssetList) {
+  const stat = fs.lstatSync(srcPath);
+  if (stat.isSymbolicLink()) {
+    throw new Error(`symbolic links are not allowed in web assets: ${srcPath}`);
+  }
+  if (stat.isFile()) {
+    const destPath = path.join(destRoot, relPrefix);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(srcPath, destPath);
+    outAssetList.push(relPrefix.split(path.sep).join("/"));
+    return;
+  }
+  if (stat.isDirectory()) {
+    const entries = fs.readdirSync(srcPath).sort();
+    for (const entry of entries) {
+      if (entry.includes("\\")) {
+        throw new Error(`disallowed backslash in asset filename: ${entry}`);
+      }
+      copyAssetTree(
+        path.join(srcPath, entry),
+        destRoot,
+        path.join(relPrefix, entry),
+        outAssetList,
+      );
+    }
+    return;
+  }
+  throw new Error(`asset must be a regular file or directory: ${srcPath}`);
+}
+
+function copyRuntimeFiles(runtimeDir, stagingDir) {
+  const destDir = path.join(stagingDir, "spur-ui-web");
+  fs.mkdirSync(destDir, { recursive: true });
+  const entries = fs.readdirSync(runtimeDir).sort();
+  const seenFolded = new Set();
+  const copied = [];
+  for (const name of entries) {
+    if (name.startsWith(".") || NODE_ONLY_FILES.has(name)) continue;
+    const ext = path.extname(name).toLowerCase();
+    if (ext !== ".mjs" && ext !== ".css") continue;
+    const src = path.join(runtimeDir, name);
+    const stat = fs.lstatSync(src);
+    if (!stat.isFile()) {
+      throw new Error(`runtime file must be a regular file (no symlinks or dirs): ${name}`);
+    }
+    const folded = name.toLowerCase();
+    if (seenFolded.has(folded)) {
+      throw new Error(`runtime files collide case-insensitively: ${name}`);
+    }
+    seenFolded.add(folded);
+    fs.copyFileSync(src, path.join(destDir, name));
+    copied.push(name);
+  }
+  copied.sort();
+  return copied;
+}
+
+function freshSibling(parentDir, kind) {
+  for (let i = 0; i < 64; i += 1) {
+    stagingSeq += 1;
+    const candidate = path.join(parentDir, `.spur-web-${kind}-${process.pid}-${stagingSeq}`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  throw new Error(`cannot allocate sibling ${kind} directory in ${parentDir}`);
+}
+
+function ensureOutDirSafe(outPath) {
+  let exists = false;
+  try {
+    const stat = fs.lstatSync(outPath);
+    if (!stat.isDirectory()) {
+      throw new Error(`output path exists and is not a directory: ${outPath}`);
+    }
+    exists = true;
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (exists) {
+    const entries = fs.readdirSync(outPath);
+    if (entries.length > 0) {
+      const marker = path.join(outPath, PREVIOUS_BUNDLE_MARKER);
+      const hasMarker = fs.existsSync(marker) && fs.lstatSync(marker).isFile();
+      if (!hasMarker) {
+        throw new Error(
+          `output directory \`${outPath}\` is not empty and holds no \`${PREVIOUS_BUNDLE_MARKER}\`; refusing to overwrite`,
+        );
+      }
+    }
+  }
+  return exists;
+}
+
+/**
+ * Atomically stage and commit a Spur UI Web SPA bundle into `outDir`.
+ */
+export function stageWebDist({
+  outDir,
+  title = "Spur App",
+  base = "/",
+  description = "",
+  favicon = "",
+  fullscreen = false,
+  wasmPath = "",
+  loaderPath = "",
+  runtimeDir = PACKAGE_DIR,
+  assets = [],
+  stylesheets = [],
+  appEntries = [],
+} = {}) {
+  if (typeof outDir !== "string" || outDir.trim() === "") {
+    throw new Error("stageWebDist requires outDir");
+  }
+  if (typeof title !== "string" || title.trim().length === 0 || title.length > 256 || hasControlChars(title)) {
+    throw new Error("title must be a non-empty string up to 256 characters without control characters");
+  }
+  validateBasePath(base);
+  if (typeof description !== "string" || description.length > 320 || hasControlChars(description)) {
+    throw new Error("description must be at most 320 characters without control characters");
+  }
+
+  const normalizedFavicon = favicon ? validateLinkPath(favicon, FAVICON_EXTS, "favicon") : "";
+  const normalizedSheets = [];
+  const seenSheets = new Set();
+  for (const sheet of stylesheets) {
+    const rel = typeof sheet === "string" ? sheet : sheet?.dest ?? sheet?.path;
+    const norm = validateLinkPath(rel, STYLESHEET_EXTS, "stylesheet");
+    if (seenSheets.has(norm.toLowerCase())) {
+      throw new Error(`duplicate stylesheet: ${rel}`);
+    }
+    seenSheets.add(norm.toLowerCase());
+    normalizedSheets.push(norm);
+  }
+
+  // Validate all asset entries upfront before touching disk.
+  const plannedAssets = [];
+  const seenAssetDests = new Set();
+  for (const item of assets) {
+    let destRel;
+    let srcPath = null;
+    let content = null;
+    if (typeof item === "string") {
+      destRel = validateRelativeAssetPath(item);
+      srcPath = path.resolve(item);
+    } else if (item && typeof item === "object") {
+      destRel = validateRelativeAssetPath(item.dest ?? item.path ?? "");
+      if (typeof item.src === "string") {
+        srcPath = path.resolve(item.src);
+      } else if (item.content !== undefined) {
+        content = item.content;
+      } else {
+        throw new Error(`asset entry for \`${destRel}\` requires \`src\` or \`content\``);
+      }
+    } else {
+      throw new Error("asset entry must be a path string or `{ dest, src | content }` object");
+    }
+    const folded = destRel.toLowerCase();
+    if (seenAssetDests.has(folded)) {
+      throw new Error(`duplicate asset destination: ${destRel}`);
+    }
+    seenAssetDests.add(folded);
+    plannedAssets.push({ destRel, srcPath, content });
+  }
+
+  const absOut = path.resolve(outDir);
+  const parentDir = path.dirname(absOut);
+  fs.mkdirSync(parentDir, { recursive: true });
+  const outExists = ensureOutDirSafe(absOut);
+
+  const absRuntime = path.resolve(runtimeDir);
+  if (!fs.existsSync(absRuntime) || !fs.statSync(absRuntime).isDirectory()) {
+    throw new Error(`runtimeDir does not exist or is not a directory: ${runtimeDir}`);
+  }
+  const realRuntime = fs.realpathSync(absRuntime);
+  if (realRuntime === absOut || realRuntime.startsWith(absOut + path.sep)) {
+    throw new Error(`outDir \`${absOut}\` cannot contain runtimeDir \`${realRuntime}\``);
+  }
+
+  const stagingDir = freshSibling(parentDir, "staging");
+  fs.mkdirSync(stagingDir);
+
+  let committed = false;
+  try {
+    const runtimeFiles = copyRuntimeFiles(realRuntime, stagingDir);
+
+    let appWasmBytes = 0;
+    let appLoaderBytes = 0;
+    if (wasmPath) {
+      const absWasm = path.resolve(wasmPath);
+      const wasmBuf = fs.readFileSync(absWasm);
+      fs.writeFileSync(path.join(stagingDir, "app.wasm"), wasmBuf);
+      appWasmBytes = wasmBuf.length;
+      const effectiveLoader = loaderPath || (fs.existsSync(`${absWasm}.mjs`) ? `${absWasm}.mjs` : "");
+      if (effectiveLoader) {
+        const loaderBuf = fs.readFileSync(path.resolve(effectiveLoader));
+        fs.writeFileSync(path.join(stagingDir, "app.wasm.mjs"), loaderBuf);
+        appLoaderBytes = loaderBuf.length;
+      }
+    } else if (loaderPath) {
+      const loaderBuf = fs.readFileSync(path.resolve(loaderPath));
+      fs.writeFileSync(path.join(stagingDir, "app.wasm.mjs"), loaderBuf);
+      appLoaderBytes = loaderBuf.length;
+    }
+
+    const copiedAssets = [];
+    for (const asset of plannedAssets) {
+      if (asset.srcPath !== null) {
+        copyAssetTree(asset.srcPath, stagingDir, asset.destRel, copiedAssets);
+      } else {
+        const destPath = path.join(stagingDir, asset.destRel);
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        fs.writeFileSync(destPath, asset.content);
+        copiedAssets.push(asset.destRel);
+      }
+    }
+    copiedAssets.sort();
+
+    const indexHtml = renderIndexHtml({
+      title,
+      base,
+      description,
+      favicon: normalizedFavicon,
+      fullscreen: Boolean(fullscreen),
+      stylesheets: normalizedSheets,
+    });
+    fs.writeFileSync(path.join(stagingDir, "index.html"), indexHtml, "utf8");
+    fs.writeFileSync(path.join(stagingDir, "404.html"), indexHtml, "utf8");
+    fs.writeFileSync(path.join(stagingDir, "_redirects"), renderRedirects(base), "utf8");
+
+    const manifestJson = renderWebManifestJson({
+      title,
+      base,
+      appWasmBytes,
+      appLoaderBytes,
+      appEntries,
+      assets: copiedAssets,
+      runtimeSource: "packages/spur-ui-web",
+      runtimeFiles,
+      stylesheets: normalizedSheets,
+      favicon: normalizedFavicon || null,
+    });
+    fs.writeFileSync(path.join(stagingDir, "web-manifest.json"), manifestJson, "utf8");
+
+    // Atomic swap into `absOut`.
+    if (!outExists) {
+      fs.renameSync(stagingDir, absOut);
+      committed = true;
+    } else {
+      const previousDir = freshSibling(parentDir, "previous");
+      fs.renameSync(absOut, previousDir);
+      try {
+        fs.renameSync(stagingDir, absOut);
+        committed = true;
+      } catch (err) {
+        try {
+          fs.renameSync(previousDir, absOut);
+        } catch {
+          // Best-effort rollback
+        }
+        throw err;
+      }
+      fs.rmSync(previousDir, { recursive: true, force: true });
+    }
+
+    return {
+      outDir: absOut,
+      runtimeFiles,
+      assets: copiedAssets,
+      manifest: JSON.parse(manifestJson),
+    };
+  } finally {
+    if (!committed) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Scaffold a clean starter Spur UI application (`app.spur`) in `targetDir`.
+ */
+export function scaffoldApp(targetDir, { title = "Spur Starter App" } = {}) {
+  if (typeof targetDir !== "string" || targetDir.trim() === "") {
+    throw new Error("scaffoldApp requires a target directory");
+  }
+  const absDir = path.resolve(targetDir);
+  fs.mkdirSync(absDir, { recursive: true });
+  const safeTitle = String(title).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  const appPath = path.join(absDir, "app.spur");
+  const source = `namespace starter.web_app
+  use spur::ui
+  use spur::ui::app
+  use spur::ui::kit
+  use stdlib::text
+
+  private function renderPage(count: Int) returns String effects [alloc]
+  do
+    var page = pageNew("${safeTitle}")
+    pageWithState(edit page, formatInt64(count))
+
+    let titleNode = heading(edit page.tree, 1, "${safeTitle}", styleText(defaultStyle(), TextSize::Xl2, FontWeight::Bold))
+    let subtitle = leadText(edit page.tree, "Count: " + formatInt64(count))
+    let incBtn = primaryButton(edit page.tree, "btn-inc", "Increment")
+    let resetBtn = ghostButton(edit page.tree, "btn-reset", "Reset")
+
+    var actionList: List<Int> = listNew()
+    listPush(edit actionList, incBtn)
+    listPush(edit actionList, resetBtn)
+    let actions = hstack(edit page.tree, Space::Sm, actionList)
+
+    var cardItems: List<Int> = listNew()
+    listPush(edit cardItems, titleNode)
+    listPush(edit cardItems, subtitle)
+    listPush(edit cardItems, actions)
+    let panel = card(edit page.tree, "", cardItems)
+
+    var shellItems: List<Int> = listNew()
+    listPush(edit shellItems, panel)
+    let root = pageShell(edit page.tree, MaxWidth::Md, shellItems)
+    return pageEncode(take page, root)
+  end
+
+  private function parseCount(raw: String) returns Int
+  do
+    let length = stringLength(raw)
+    if length == 0
+      return 0
+    end
+    var total = 0
+    for i in 0..length
+      let byte = stringByteAt(raw, i)
+      if byte < 48 or byte > 57
+        return 0
+      end
+      total = total * 10 + (byte - 48)
+    end
+    return total
+  end
+
+  function spurAppInit(path: String) returns String effects [alloc]
+  do
+    let _ = path
+    return renderPage(0)
+  end
+
+  function spurAppEvent(state: String, eventJson: String) returns String effects [alloc]
+  do
+    var count = parseCount(state)
+    match decodeEvent(eventJson)
+      case Ok(ev)
+        if isClick(ev, "btn-inc")
+          count = count + 1
+        else if isClick(ev, "btn-reset")
+          count = 0
+        end
+      case Err(_)
+        let _ = 0
+    end
+    return renderPage(count)
+  end
+end
+`;
+  fs.writeFileSync(appPath, source, "utf8");
+  return { dir: absDir, appFile: appPath };
+}
+
+export function parseArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    command: "",
+    positionals: [],
+    outDir: "dist",
+    entry: "",
+    title: "Spur App",
+    base: "/",
+    description: "",
+    favicon: "",
+    fullscreen: false,
+    wasmPath: "",
+    loaderPath: "",
+    runtimeDir: PACKAGE_DIR,
+    assets: [],
+    stylesheets: [],
+    stageOnly: false,
+    spurBin: process.env.SPUR_BIN || "spur3",
+    stdlib: process.env.SPUR_STDLIB || "",
+    port: 4173,
+    host: "127.0.0.1",
+    liveReload: true,
+    help: false,
+  };
+
+  let i = 0;
+  while (i < args.length) {
+    const token = args[i];
+    if (!opts.command && !token.startsWith("-")) {
+      opts.command = token;
+      i += 1;
+      continue;
+    }
+    const nextVal = (flag) => {
+      if (i + 1 >= args.length) throw new Error(`missing value for ${flag}`);
+      i += 2;
+      return args[i - 1];
+    };
+    switch (token) {
+      case "-h":
+      case "--help":
+        opts.help = true;
+        i += 1;
+        break;
+      case "-o":
+      case "--out":
+        opts.outDir = nextVal(token);
+        break;
+      case "--entry":
+        opts.entry = nextVal(token);
+        break;
+      case "--title":
+        opts.title = nextVal(token);
+        break;
+      case "--base":
+        opts.base = nextVal(token);
+        break;
+      case "--description":
+        opts.description = nextVal(token);
+        break;
+      case "--favicon":
+        opts.favicon = nextVal(token);
+        break;
+      case "--fullscreen":
+        opts.fullscreen = true;
+        i += 1;
+        break;
+      case "--wasm":
+        opts.wasmPath = nextVal(token);
+        break;
+      case "--loader":
+        opts.loaderPath = nextVal(token);
+        break;
+      case "--runtime-dir":
+        opts.runtimeDir = nextVal(token);
+        break;
+      case "--asset":
+        opts.assets.push(nextVal(token));
+        break;
+      case "--stylesheet":
+        opts.stylesheets.push(nextVal(token));
+        break;
+      case "--stage-only":
+        opts.stageOnly = true;
+        i += 1;
+        break;
+      case "--spur-bin":
+        opts.spurBin = nextVal(token);
+        break;
+      case "--stdlib":
+        opts.stdlib = nextVal(token);
+        break;
+      case "--port":
+        opts.port = Number(nextVal(token));
+        if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) {
+          throw new Error(`invalid --port value`);
+        }
+        break;
+      case "--host":
+        opts.host = nextVal(token);
+        break;
+      case "--no-reload":
+        opts.liveReload = false;
+        i += 1;
+        break;
+      default:
+        if (token.startsWith("-")) {
+          throw new Error(`unknown option: ${token}`);
+        }
+        opts.positionals.push(token);
+        i += 1;
+        break;
+    }
+  }
+  return opts;
+}
+
+function usageText() {
+  return `Usage: spur-ui-web <command> [options]
+
+Commands:
+  build   Compile a Spur entry to WASM (unless --stage-only/--wasm) and stage a web SPA bundle
+  dev     Start a zero-dependency local dev server with SPA fallback and SSE live-reload
+  init    Scaffold a clean starter Spur UI app (<dir>/app.spur)
+
+Common options:
+  -o, --out DIR        Output or served directory (default: dist)
+  --entry FILE.spur    Spur source entry for \`build\`
+  --title TITLE        Page <title> (default: Spur App)
+  --base PATH          <base href> path starting/ending with / (default: /)
+  --description TEXT   Optional <meta name="description">
+  --favicon PATH       Optional favicon path (.svg/.png/.ico/.webp)
+  --fullscreen         Enable fullscreen GPU shell
+  --wasm PATH          Prebuilt app.wasm path
+  --loader PATH        Prebuilt app.wasm.mjs path
+  --runtime-dir DIR    Override packages/spur-ui-web runtime directory
+  --asset PATH         Additional static asset file or directory (repeatable)
+  --stylesheet PATH    Additional .css stylesheet path (repeatable)
+  --stage-only         Skip invoking spur3 compiler during \`build\`
+  --spur-bin PATH      Path to spur3 binary (default: spur3)
+  --stdlib DIR         Path to Spur stdlib directory
+  --port PORT          Dev server port (default: 4173)
+  --host HOST          Dev server host (default: 127.0.0.1)
+  --no-reload          Disable SSE live-reload in \`dev\`
+  -h, --help           Show this help message
+`;
+}
+
+async function runCli(argv) {
+  const opts = parseArgs(argv);
+  if (opts.help || !opts.command) {
+    process.stdout.write(usageText());
+    return;
+  }
+
+  if (opts.command === "init") {
+    const dir = opts.positionals[0] || ".";
+    const res = scaffoldApp(dir, { title: opts.title === "Spur App" ? "Spur Starter App" : opts.title });
+    console.log(`Scaffolded Spur UI app -> ${res.appFile}`);
+    return;
+  }
+
+  if (opts.command === "build") {
+    let wasmPath = opts.wasmPath;
+    let loaderPath = opts.loaderPath;
+    let tempCompileDir = null;
+    try {
+      if (!opts.stageOnly && !wasmPath) {
+        const entry = opts.entry || opts.positionals[0];
+        if (!entry) {
+          throw new Error("build requires --entry FILE.spur, --wasm PATH, or --stage-only");
+        }
+        const absOut = path.resolve(opts.outDir);
+        fs.mkdirSync(path.dirname(absOut), { recursive: true });
+        tempCompileDir = freshSibling(path.dirname(absOut), "compile");
+        fs.mkdirSync(tempCompileDir);
+        const targetWasm = path.join(tempCompileDir, "app.wasm");
+        const spurArgs = ["build", "--target", "wasm"];
+        if (opts.stdlib) spurArgs.push(`--stdlib=${opts.stdlib}`);
+        spurArgs.push("-o", targetWasm, entry);
+        const result = spawnSync(opts.spurBin, spurArgs, { stdio: "inherit" });
+        if (result.error) {
+          throw new Error(`failed to launch ${opts.spurBin}: ${result.error.message}`);
+        }
+        if (result.status !== 0) {
+          throw new Error(`${opts.spurBin} exited with status ${result.status}`);
+        }
+        wasmPath = targetWasm;
+        if (fs.existsSync(`${targetWasm}.mjs`)) {
+          loaderPath = `${targetWasm}.mjs`;
+        }
+      }
+      const staged = stageWebDist({
+        outDir: opts.outDir,
+        title: opts.title,
+        base: opts.base,
+        description: opts.description,
+        favicon: opts.favicon,
+        fullscreen: opts.fullscreen,
+        wasmPath,
+        loaderPath,
+        runtimeDir: opts.runtimeDir,
+        assets: opts.assets,
+        stylesheets: opts.stylesheets,
+      });
+      console.log(
+        `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s))`,
+      );
+    } finally {
+      if (tempCompileDir) {
+        fs.rmSync(tempCompileDir, { recursive: true, force: true });
+      }
+    }
+    return;
+  }
+
+  if (opts.command === "dev") {
+    const serveDir = opts.positionals[0] || opts.outDir;
+    const dev = await createDevServer({
+      rootDir: serveDir,
+      port: opts.port,
+      host: opts.host,
+      liveReload: opts.liveReload,
+    });
+    console.log(`Spur UI dev server listening at ${dev.url} (root: ${path.resolve(serveDir)})`);
+
+    let watcher = null;
+    let debounceTimer = null;
+    if (opts.liveReload) {
+      const trigger = () => {
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          dev.notifyReload("fs-change");
+        }, 80);
+      };
+      try {
+        watcher = fs.watch(serveDir, { recursive: true }, trigger);
+      } catch {
+        watcher = fs.watch(serveDir, trigger);
+      }
+    }
+
+    const shutdown = async () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (watcher) watcher.close();
+      await dev.close();
+      process.exit(0);
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+    return;
+  }
+
+  throw new Error(`unknown command: ${opts.command}\n\n${usageText()}`);
+}
+
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectRun) {
+  runCli(process.argv.slice(2)).catch((err) => {
+    console.error(`error: ${err?.message ?? err}`);
+    process.exitCode = 1;
+  });
+}

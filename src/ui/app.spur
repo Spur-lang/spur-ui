@@ -1,0 +1,114 @@
+namespace spur.ui.app
+  use spur::ui
+
+  record Page
+    title: String
+    state: String
+    hasState: Bool
+    tree: UiTree
+    cmds: List<AppCmd>
+  end
+
+  function pageNew(title: String) returns Page effects [alloc]
+  do
+    return Page(title: title, state: "", hasState: false, tree: uiTreeNew(), cmds: listNew())
+  end
+
+  function pageWithState(edit page: Page, state: String)
+  do
+    page.state = state
+    page.hasState = true
+  end
+
+  function pageEmit(edit page: Page, cmd: AppCmd) effects [alloc]
+  do
+    listPush(edit page.cmds, cmd)
+  end
+
+  function pageNavigate(edit page: Page, path: String, replace: Bool) effects [alloc]
+  do
+    pageEmit(edit page, cmdNavigate(path, replace))
+  end
+
+  function pageTheme(edit page: Page, theme: String) effects [alloc]
+  do
+    pageEmit(edit page, cmdSetTheme(theme))
+  end
+
+  function pageFocus(edit page: Page, id: String) effects [alloc]
+  do
+    pageEmit(edit page, cmdFocus(id))
+  end
+
+  function pageTimeout(edit page: Page, id: String, ms: Int) effects [alloc]
+  do
+    pageEmit(edit page, cmdSetTimeout(id, ms))
+  end
+
+  function pageFinish(take page: Page, root: Int) returns UiFrame
+  do
+    let Page(title, state, hasState, tree, cmds) = take page
+    return UiFrame(title: title, state: state, hasState: hasState, tree: tree, root: root, cmds: cmds)
+  end
+
+  function pageEncode(take page: Page, root: Int) returns String effects [alloc]
+  do
+    let frame = pageFinish(take page, root)
+    return encodeFrame(frame)
+  end
+
+  function isClick(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Click and ev.id == id
+  end
+
+  function isInput(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Input and ev.id == id
+  end
+
+  function isToggle(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Toggle and ev.id == id
+  end
+
+  function isSubmit(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Submit and ev.id == id
+  end
+
+  function isRoute(ev: UiEvent) returns Bool
+  do
+    return ev.kind == UiEventKind::Route
+  end
+
+  function isKey(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Key and ev.id == id
+  end
+
+  function isTimer(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Timer and ev.id == id
+  end
+
+  function isClose(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Close and ev.id == id
+  end
+
+  function isHttp(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Http and ev.id == id
+  end
+
+  function isKv(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::Kv and ev.id == id
+  end
+
+  function isFile(ev: UiEvent, id: String) returns Bool
+  do
+    return ev.kind == UiEventKind::File and ev.id == id
+  end
+end

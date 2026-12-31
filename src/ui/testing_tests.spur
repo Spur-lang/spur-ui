@@ -1,0 +1,191 @@
+namespace spur.ui.testing.tests
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::app
+
+  use spur::ui::testing
+
+  test "tree query helpers find nodes by id key kind and text" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let h = heading(edit t, 1, "Welcome to Spur UI", defaultStyle())
+    let _ = setKey(edit t, h, "hero-title")
+    let b1 = primaryButton(edit t, "btn-go", "Launch")
+    let b2 = ghostButton(edit t, "btn-cancel", "Cancel")
+    let inp = input(edit t, "query", "initial value", "Search", defaultStyle())
+    let _ = addChild(edit t, root, h)
+    let _ = addChild(edit t, root, b1)
+    let _ = addChild(edit t, root, b2)
+    let _ = addChild(edit t, root, inp)
+
+    assertEq(findById(t, "btn-go"), Some(b1))
+    assertEq(findById(t, "missing"), None)
+    assertEq(findById(t, ""), None)
+
+    assertEq(findByKey(t, "hero-title"), Some(h))
+    assertEq(findByKey(t, "nope"), None)
+    assertEq(findByKey(t, ""), None)
+
+    assertEq(findByText(t, "Spur UI"), Some(h))
+    assertEq(findByText(t, "Launch"), Some(b1))
+    assertEq(findByText(t, "absent"), None)
+    assertEq(findByText(t, ""), None)
+
+    assertEq(hasText(t, "Welcome"), true)
+    assertEq(hasText(t, "missing"), false)
+
+    assertEq(nodeText(t, h), "Welcome to Spur UI")
+    assertEq(nodeText(t, 999), "")
+    assertEq(nodeText(t, -1), "")
+
+    assertEq(nodeValue(t, inp), "initial value")
+    assertEq(nodeValue(t, b1), "")
+    assertEq(nodeValue(t, 999), "")
+
+    assertEq(countKind(t, NodeKind::Button), 2)
+    assertEq(countKind(t, NodeKind::Input), 1)
+    assertEq(countKind(t, NodeKind::Dialog), 0)
+
+    let btns = findAllByKind(t, NodeKind::Button)
+    assertEq(listLength(btns), 2)
+    assertEq(listGet(btns, 0), b1)
+    assertEq(listGet(btns, 1), b2)
+  end
+
+  test "frame command query helpers inspect cmds accurately" effects [alloc]
+  do
+    var p = pageNew("Cmds")
+    pageNavigate(edit p, "/docs/intro", false)
+    pageTheme(edit p, "light")
+    pageFocus(edit p, "search")
+    pageTimeout(edit p, "poll", 1000)
+    pageEmit(edit p, cmdHttpFetch("f1", "GET", "/api/items", ""))
+    pageEmit(edit p, cmdKvSet("k1", "theme", "light"))
+    pageEmit(edit p, cmdDownloadBlob("d1", "out.txt", "text/plain", "hi"))
+    let root = spacer(edit p.tree)
+    let frame = pageFinish(take p, root)
+
+    assertEq(cmdCount(frame), 7)
+    assertEq(hasNavigateCmd(frame, "/docs/intro"), true)
+    assertEq(hasNavigateCmd(frame, "/other"), false)
+    assertEq(hasCmdKind(frame, "navigate"), true)
+    assertEq(hasCmdKind(frame, "set_theme"), true)
+    assertEq(hasCmdKind(frame, "focus"), true)
+    assertEq(hasCmdKind(frame, "set_timeout"), true)
+    assertEq(hasCmdKind(frame, "http_fetch"), true)
+    assertEq(hasCmdKind(frame, "kv_set"), true)
+    assertEq(hasCmdKind(frame, "download_blob"), true)
+    assertEq(hasCmdKind(frame, "ws_connect"), false)
+  end
+
+  test "every event JSON generator round-trips through decodeEvent" effects [alloc]
+  do
+    match decodeEvent(clickEventJson("save-btn"))
+      case Ok(ev)
+        assertEq(isClick(ev, "save-btn"), true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(inputEventJson("notes", "line 1\n\"quoted\" \\ path"))
+      case Ok(ev)
+        assertEq(isInput(ev, "notes"), true)
+        assertEq(ev.value, "line 1\n\"quoted\" \\ path")
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(toggleEventJson("dark-mode", true))
+      case Ok(ev)
+        assertEq(isToggle(ev, "dark-mode"), true)
+        assertEq(ev.checked, true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(toggleEventJson("dark-mode", false))
+      case Ok(ev)
+        assertEq(isToggle(ev, "dark-mode"), true)
+        assertEq(ev.checked, false)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(submitEventJson("login-form"))
+      case Ok(ev)
+        assertEq(isSubmit(ev, "login-form"), true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(routeEventJson("/docs/getting-started?tab=api"))
+      case Ok(ev)
+        assertEq(isRoute(ev), true)
+        assertEq(ev.value, "/docs/getting-started?tab=api")
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(keyEventJson("shortcut-save"))
+      case Ok(ev)
+        assertEq(isKey(ev, "shortcut-save"), true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(timerEventJson("debounce-1"))
+      case Ok(ev)
+        assertEq(isTimer(ev, "debounce-1"), true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(closeEventJson("modal-confirm"))
+      case Ok(ev)
+        assertEq(isClose(ev, "modal-confirm"), true)
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(fileEventJson("upload", true, "csv,data\n1,2"))
+      case Ok(ev)
+        assertEq(isFile(ev, "upload"), true)
+        assertEq(ev.ok, true)
+        assertEq(ev.value, "csv,data\n1,2")
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(httpEventJson("fetch-users", true, 200, "{\"count\":3}"))
+      case Ok(ev)
+        assertEq(isHttp(ev, "fetch-users"), true)
+        assertEq(ev.ok, true)
+        assertEq(ev.status, 200)
+        assertEq(ev.value, "{\"count\":3}")
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(httpEventJson("fetch-users", false, 503, "unavailable"))
+      case Ok(ev)
+        assertEq(isHttp(ev, "fetch-users"), true)
+        assertEq(ev.ok, false)
+        assertEq(ev.status, 503)
+        assertEq(ev.value, "unavailable")
+      case Err(_)
+        assert(false)
+    end
+
+    match decodeEvent(kvEventJson("load-prefs", true, "{\"theme\":\"dark\"}"))
+      case Ok(ev)
+        assertEq(isKv(ev, "load-prefs"), true)
+        assertEq(ev.ok, true)
+        assertEq(ev.value, "{\"theme\":\"dark\"}")
+      case Err(_)
+        assert(false)
+    end
+  end
+end

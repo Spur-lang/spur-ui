@@ -1,0 +1,468 @@
+namespace examples.dashboard
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::app
+
+  use spur::ui::router
+
+  use spur::ui::testing
+
+  record DashboardState
+    route: String
+    activeTab: String
+    modalOpen: Bool
+    alertVisible: Bool
+    darkMode: Bool
+    region: String
+    emailAlerts: Bool
+  end
+
+  record DashboardStep
+    state: DashboardState
+    navTo: String
+    emitTheme: Bool
+  end
+
+  private function defaultDashboardState(initialRoute: String) returns DashboardState
+  do
+    let startRoute = if stringLength(initialRoute) == 0
+      "/"
+    else
+      initialRoute
+    end
+    return DashboardState(
+      route: startRoute,
+      activeTab: "tab-all",
+      modalOpen: false,
+      alertVisible: true,
+      darkMode: true,
+      region: "us-west",
+      emailAlerts: true,
+    )
+  end
+
+  function dashboardRoutes() returns RouteTable effects [alloc]
+  do
+    var table = routeTableNew("not-found")
+    let _ = addRoute(edit table, "overview", "/", "app", "core")
+    let _ = addRoute(edit table, "projects", "/projects", "app", "projects")
+    let _ = addRoute(edit table, "settings", "/settings", "app", "settings")
+    return table
+  end
+
+  private function themeName(darkMode: Bool) returns String
+  do
+    if darkMode
+      return "dark"
+    end
+    return "light"
+  end
+
+  private function putStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, value)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function putBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Bool) effects [alloc]
+  do
+    let v = stdlib::json::addBool(edit doc, value)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  function encodeDashboardState(st: DashboardState) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let root = stdlib::json::addObject(edit doc)
+    putStr(edit doc, root, "route", st.route)
+    putStr(edit doc, root, "activeTab", st.activeTab)
+    putBool(edit doc, root, "modalOpen", st.modalOpen)
+    putBool(edit doc, root, "alertVisible", st.alertVisible)
+    putBool(edit doc, root, "darkMode", st.darkMode)
+    putStr(edit doc, root, "region", st.region)
+    putBool(edit doc, root, "emailAlerts", st.emailAlerts)
+    let _ = stdlib::json::setRoot(edit doc, root)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  private function readStr(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: String) returns String effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case Some(v)
+        unwrapOr(stdlib::json::asString(doc, v), fallback)
+      case None
+        fallback
+    end
+  end
+
+  private function readBool(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: Bool) returns Bool
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case Some(v)
+        unwrapOr(stdlib::json::asBool(doc, v), fallback)
+      case None
+        fallback
+    end
+  end
+
+  function decodeDashboardState(raw: String) returns DashboardState effects [alloc]
+  do
+    var doc = match stdlib::json::parse(raw)
+      case Ok(d)
+        d
+      case Err(_)
+        return defaultDashboardState("/")
+    end
+    let root = stdlib::json::root(doc)
+    if stdlib::json::kind(doc, root) != Some(stdlib::json::JsonKind::Object)
+      stdlib::json::docDrop(take doc)
+      return defaultDashboardState("/")
+    end
+    let st = DashboardState(
+      route: readStr(doc, root, "route", "/"),
+      activeTab: readStr(doc, root, "activeTab", "tab-all"),
+      modalOpen: readBool(doc, root, "modalOpen", false),
+      alertVisible: readBool(doc, root, "alertVisible", true),
+      darkMode: readBool(doc, root, "darkMode", true),
+      region: readStr(doc, root, "region", "us-west"),
+      emailAlerts: readBool(doc, root, "emailAlerts", true),
+    )
+    stdlib::json::docDrop(take doc)
+    return st
+  end
+
+  function applyDashboardEvent(st: DashboardState, rawEvent: String) returns DashboardStep effects [alloc]
+  do
+    let ev = match decodeEvent(rawEvent)
+      case Ok(e)
+        e
+      case Err(_)
+        return DashboardStep(state: st, navTo: "", emitTheme: false)
+    end
+    var next = st
+    if isRoute(ev)
+      next.route = ev.value
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    if isClick(ev, "go-overview")
+      next.route = "/"
+      return DashboardStep(state: next, navTo: "/", emitTheme: false)
+    end
+    if isClick(ev, "go-projects")
+      next.route = "/projects"
+      return DashboardStep(state: next, navTo: "/projects", emitTheme: false)
+    end
+    if isClick(ev, "go-settings")
+      next.route = "/settings"
+      return DashboardStep(state: next, navTo: "/settings", emitTheme: false)
+    end
+    if isClick(ev, "tab-all") or isClick(ev, "tab-active") or isClick(ev, "tab-archived")
+      next.activeTab = ev.id
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    if isClick(ev, "open-new-project")
+      next.modalOpen = true
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    if isClick(ev, "close-modal") or isClick(ev, "confirm-modal") or isClose(ev, "modal-new-project")
+      next.modalOpen = false
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    if isClick(ev, "dismiss-alert")
+      next.alertVisible = false
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    if isClick(ev, "btn-theme")
+      next.darkMode = not next.darkMode
+      return DashboardStep(state: next, navTo: "", emitTheme: true)
+    end
+    if isToggle(ev, "toggle-dark-mode")
+      next.darkMode = ev.checked
+      return DashboardStep(state: next, navTo: "", emitTheme: true)
+    end
+    if isToggle(ev, "toggle-email-alerts")
+      next.emailAlerts = ev.checked
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    if isInput(ev, "select-region")
+      next.region = ev.value
+      return DashboardStep(state: next, navTo: "", emitTheme: false)
+    end
+    return DashboardStep(state: next, navTo: "", emitTheme: false)
+  end
+
+  private function row3(a: String, b: String, c: String) returns List<String> effects [alloc]
+  do
+    var r: List<String> = listNew()
+    listPush(edit r, a)
+    listPush(edit r, b)
+    listPush(edit r, c)
+    return r
+  end
+
+  private function renderProjectsTable(edit tree: UiTree, activeTab: String) returns Int effects [alloc]
+  do
+    let headers = row3("Project", "Status", "Region")
+    var rows: List<List<String>> = listNew()
+    if activeTab != "tab-archived"
+      listPush(edit rows, row3("Edge Gateway", "Active", "us-west"))
+      listPush(edit rows, row3("Analytics Pipeline", "Active", "eu-central"))
+    end
+    if activeTab != "tab-active"
+      listPush(edit rows, row3("Legacy Billing", "Archived", "us-east"))
+    end
+    return dataTable(edit tree, headers, rows)
+  end
+
+  private function renderOverview(edit tree: UiTree, st: DashboardState) returns Int effects [alloc]
+  do
+    var heroBtns: List<Int> = listNew()
+    listPush(edit heroBtns, primaryButton(edit tree, "open-new-project", "New Project"))
+    listPush(edit heroBtns, ghostButton(edit tree, "go-projects", "View Projects"))
+    let hero = heroBanner(edit tree, "Cloud Console", "Workspace Overview", "Monitor deployments, active projects, and latency from one typed Spur UI.", heroBtns)
+
+    var stats: List<Int> = listNew()
+    listPush(edit stats, statCard(edit tree, "Requests / min", "48.2k", "+12%", Tone::Success))
+    listPush(edit stats, statCard(edit tree, "P99 Latency", "19ms", "-4ms", Tone::Teal))
+    listPush(edit stats, statCard(edit tree, "Error Rate", "0.02%", "Healthy", Tone::Accent))
+    let kpis = gridCols(edit tree, 3, Space::Md, stats)
+
+    var kvs: List<KeyValueItem> = listNew()
+    listPush(edit kvs, KeyValueItem(label: "Active Region", value: st.region))
+    listPush(edit kvs, KeyValueItem(label: "Theme", value: themeName(st.darkMode)))
+    listPush(edit kvs, KeyValueItem(label: "Plan", value: "Scale"))
+    let info = keyValueList(edit tree, kvs)
+
+    var items: List<Int> = listNew()
+    listPush(edit items, hero)
+    listPush(edit items, kpis)
+    listPush(edit items, info)
+    return vstack(edit tree, Space::Lg, items)
+  end
+
+  private function renderProjects(edit tree: UiTree, st: DashboardState) returns Int effects [alloc]
+  do
+    var tabs: List<TabItem> = listNew()
+    listPush(edit tabs, TabItem(id: "tab-all", label: "All"))
+    listPush(edit tabs, TabItem(id: "tab-active", label: "Active"))
+    listPush(edit tabs, TabItem(id: "tab-archived", label: "Archived"))
+    let bar = tabBar(edit tree, st.activeTab, tabs)
+    let tbl = renderProjectsTable(edit tree, st.activeTab)
+
+    var items: List<Int> = listNew()
+    listPush(edit items, bar)
+    listPush(edit items, tbl)
+    return section(edit tree, "Projects", "Filter services by lifecycle status.", items)
+  end
+
+  private function renderSettings(edit tree: UiTree, st: DashboardState) returns Int effects [alloc]
+  do
+    var regions: List<SelectChoice> = listNew()
+    listPush(edit regions, SelectChoice(value: "us-west", label: "US West (Oregon)"))
+    listPush(edit regions, SelectChoice(value: "us-east", label: "US East (Virginia)"))
+    listPush(edit regions, SelectChoice(value: "eu-central", label: "EU Central (Frankfurt)"))
+
+    let regionSel = labeledSelect(edit tree, "select-region", "Default Region", st.region, regions)
+    let darkToggle = labeledToggle(edit tree, "toggle-dark-mode", "Dark Mode", st.darkMode)
+    let alertsToggle = labeledToggle(edit tree, "toggle-email-alerts", "Email Alerts", st.emailAlerts)
+
+    var fields: List<Int> = listNew()
+    listPush(edit fields, regionSel)
+    listPush(edit fields, darkToggle)
+    listPush(edit fields, alertsToggle)
+    return card(edit tree, "Workspace Settings", fields)
+  end
+
+  private function routeNameFor(path: String) returns String effects [alloc]
+  do
+    let routes = dashboardRoutes()
+    let resolved = resolveRoute(routes, path)
+    return match resolved.outcome
+      case RouteOutcome::Matched(name, _, _)
+        name
+      else
+        "not-found"
+    end
+  end
+
+  private function titleForRoute(routeName: String) returns String
+  do
+    if routeName == "projects"
+      return "Spur Console — Projects"
+    end
+    if routeName == "settings"
+      return "Spur Console — Settings"
+    end
+    return "Spur Console — Overview"
+  end
+
+  private function populateDashboardPage(edit page: Page, step: DashboardStep, routeName: String) returns Int effects [alloc]
+  do
+    let st = step.state
+    pageWithState(edit page, encodeDashboardState(st))
+    if stringLength(step.navTo) > 0
+      pageNavigate(edit page, step.navTo, false)
+    end
+    if step.emitTheme
+      pageTheme(edit page, themeName(st.darkMode))
+    end
+
+    var navItems: List<NavItem> = listNew()
+    listPush(edit navItems, NavItem(label: "Overview", href: "/", active: routeName == "overview"))
+    listPush(edit navItems, NavItem(label: "Projects", href: "/projects", active: routeName == "projects"))
+    listPush(edit navItems, NavItem(label: "Settings", href: "/settings", active: routeName == "settings"))
+
+    let themeBtnLabel = if st.darkMode
+      "Light Mode"
+    else
+      "Dark Mode"
+    end
+    var navActions: List<Int> = listNew()
+    listPush(edit navActions, ghostButton(edit page.tree, "btn-theme", themeBtnLabel))
+    listPush(edit navActions, primaryButton(edit page.tree, "open-new-project", "+ Project"))
+    let topNav = navbar(edit page.tree, "Spur Cloud", "/", navItems, navActions)
+
+    var shellItems: List<Int> = listNew()
+    listPush(edit shellItems, topNav)
+
+    if st.alertVisible
+      let banner = alertBanner(edit page.tree, "Zero-downtime deploy active", "All regions are running the latest Spur WASM runtime.", Tone::Teal, "dismiss-alert")
+      listPush(edit shellItems, banner)
+    end
+
+    let mainBody = if routeName == "overview"
+      renderOverview(edit page.tree, st)
+    else if routeName == "projects"
+      renderProjects(edit page.tree, st)
+    else if routeName == "settings"
+      renderSettings(edit page.tree, st)
+    else
+      emptyState(edit page.tree, "Page not found", "That route does not exist in this workspace.", "go-overview", "Back to Overview")
+    end
+
+    listPush(edit shellItems, mainBody)
+
+    var modalBody: List<Int> = listNew()
+    listPush(edit modalBody, mutedText(edit page.tree, "Provision a new isolated Spur WASM service in your default region."))
+    var modalFooter: List<Int> = listNew()
+    listPush(edit modalFooter, ghostButton(edit page.tree, "close-modal", "Cancel"))
+    listPush(edit modalFooter, primaryButton(edit page.tree, "confirm-modal", "Create"))
+    let modal = modalDialog(edit page.tree, "modal-new-project", "Create New Project", st.modalOpen, modalBody, modalFooter)
+    listPush(edit shellItems, modal)
+
+    return pageShell(edit page.tree, MaxWidth::Xl, shellItems)
+  end
+
+  function buildDashboardFrame(step: DashboardStep) returns UiFrame effects [alloc]
+  do
+    let rName = routeNameFor(step.state.route)
+    var page = pageNew(titleForRoute(rName))
+    let root = populateDashboardPage(edit page, step, rName)
+    return pageFinish(take page, root)
+  end
+
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    let step = DashboardStep(state: defaultDashboardState(route), navTo: "", emitTheme: true)
+    let rName = routeNameFor(step.state.route)
+    var page = pageNew(titleForRoute(rName))
+    let root = populateDashboardPage(edit page, step, rName)
+    return pageEncode(take page, root)
+  end
+
+  function spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]
+  do
+    let step = applyDashboardEvent(decodeDashboardState(state), rawEvent)
+    let rName = routeNameFor(step.state.route)
+    var page = pageNew(titleForRoute(rName))
+    let root = populateDashboardPage(edit page, step, rName)
+    return pageEncode(take page, root)
+  end
+
+  test "dashboard switches routes via RouteTable and handles unknown routes" effects [alloc]
+  do
+    let s0 = defaultDashboardState("/")
+    let f0 = buildDashboardFrame(DashboardStep(state: s0, navTo: "", emitTheme: false))
+    assert(hasText(f0.tree, "Workspace Overview"))
+    assert(hasText(f0.tree, "48.2k"))
+
+    let sProj = applyDashboardEvent(s0, routeEventJson("/projects"))
+    let fProj = buildDashboardFrame(sProj)
+    assertEq(fProj.title, "Spur Console — Projects")
+    assert(hasText(fProj.tree, "Edge Gateway"))
+    assert(hasText(fProj.tree, "Legacy Billing"))
+
+    let sSet = applyDashboardEvent(sProj.state, routeEventJson("/settings"))
+    let fSet = buildDashboardFrame(sSet)
+    assertEq(fSet.title, "Spur Console — Settings")
+    assert(isSome(findById(fSet.tree, "select-region")))
+    assert(isSome(findById(fSet.tree, "toggle-dark-mode")))
+
+    let s404 = applyDashboardEvent(s0, routeEventJson("/does-not-exist"))
+    let f404 = buildDashboardFrame(s404)
+    assert(hasText(f404.tree, "Page not found"))
+    assert(isSome(findById(f404.tree, "go-overview")))
+  end
+
+  test "dashboard tabBar switches project filters cleanly" effects [alloc]
+  do
+    let sProj = applyDashboardEvent(defaultDashboardState("/"), routeEventJson("/projects"))
+    let sActive = applyDashboardEvent(sProj.state, clickEventJson("tab-active"))
+    let fActive = buildDashboardFrame(sActive)
+    assert(hasText(fActive.tree, "Edge Gateway"))
+    assertEq(hasText(fActive.tree, "Legacy Billing"), false)
+
+    let sArch = applyDashboardEvent(sActive.state, clickEventJson("tab-archived"))
+    let fArch = buildDashboardFrame(sArch)
+    assertEq(hasText(fArch.tree, "Edge Gateway"), false)
+    assert(hasText(fArch.tree, "Legacy Billing"))
+  end
+
+  test "dashboard opens and closes modalDialog via buttons and close events" effects [alloc]
+  do
+    let s0 = defaultDashboardState("/")
+    let fClosed = buildDashboardFrame(DashboardStep(state: s0, navTo: "", emitTheme: false))
+    let dlg0 = unwrapOr(findById(fClosed.tree, "modal-new-project"), -1)
+    assert(dlg0 >= 0)
+    assertEq(listGet(fClosed.tree.nodes, dlg0).open, false)
+
+    let sOpen = applyDashboardEvent(s0, clickEventJson("open-new-project"))
+    let fOpen = buildDashboardFrame(sOpen)
+    let dlg1 = unwrapOr(findById(fOpen.tree, "modal-new-project"), -1)
+    assertEq(listGet(fOpen.tree.nodes, dlg1).open, true)
+
+    let sCloseBtn = applyDashboardEvent(sOpen.state, clickEventJson("close-modal"))
+    let fCloseBtn = buildDashboardFrame(sCloseBtn)
+    let dlg2 = unwrapOr(findById(fCloseBtn.tree, "modal-new-project"), -1)
+    assertEq(listGet(fCloseBtn.tree.nodes, dlg2).open, false)
+
+    let sCloseEv = applyDashboardEvent(sOpen.state, closeEventJson("modal-new-project"))
+    assertEq(sCloseEv.state.modalOpen, false)
+  end
+
+  test "dashboard toggles dark and light theme and emits set_theme command" effects [alloc]
+  do
+    let s0 = defaultDashboardState("/settings")
+    let sLight = applyDashboardEvent(s0, toggleEventJson("toggle-dark-mode", false))
+    assertEq(sLight.state.darkMode, false)
+    assertEq(sLight.emitTheme, true)
+    let fLight = buildDashboardFrame(sLight)
+    assert(hasCmdKind(fLight, "set_theme"))
+    assert(hasText(fLight.tree, "Dark Mode"))
+
+    let sDark = applyDashboardEvent(sLight.state, clickEventJson("btn-theme"))
+    assertEq(sDark.state.darkMode, true)
+    assertEq(sDark.emitTheme, true)
+
+    let initWire = spurAppInit("/")
+    assert(stdlib::text::contains(initWire, "\"k\":\"set_theme\""))
+    let evWire = spurAppEvent(fLight.state, clickEventJson("btn-theme"))
+    assert(stdlib::text::contains(evWire, "\"value\":\"dark\""))
+  end
+end

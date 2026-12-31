@@ -1,0 +1,112 @@
+/* Apollo layer for the built-in `spur-gpu` island (packages/spur-ui-web/gpu.mjs).
+   Full-bleed fixed stage bleeding under iOS safe areas (`100lvh`, `env(safe-area-inset-*)`);
+   siblings float above as a crisp wordmark + tabular telemetry HUD and bottom glass pill. */
+
+.spur-island[data-spur-island="spur-gpu"],
+.spur-gpu-stage {
+  position: fixed;
+  inset: calc(-1 * env(safe-area-inset-top, 0px)) calc(-1 * env(safe-area-inset-right, 0px))
+    calc(-1 * env(safe-area-inset-bottom, 0px)) calc(-1 * env(safe-area-inset-left, 0px));
+  width: auto;
+  height: 100vh;
+  height: calc(100lvh + env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px));
+  z-index: 0;
+  overflow: hidden;
+  background: #020307;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+.spur-gpu-canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+
+.spur-root:has(> * > .spur-gpu-stage),
+.spur-root:has(.spur-island[data-spur-island="spur-gpu"]) {
+  background: #020307; overflow: hidden; overscroll-behavior: none;
+}
+
+/* ---------- HUD overlay (siblings after the stage) ---------- */
+.spur-gpu-stage ~ *,
+.spur-island[data-spur-island="spur-gpu"] ~ * { position: relative; z-index: 1; pointer-events: none; }
+
+.spur-gpu-stage ~ * :is(button, a, input, select, textarea, label, [role="button"]),
+.spur-island[data-spur-island="spur-gpu"] ~ * :is(button, a, input, select, textarea, label, [role="button"]),
+.spur-gpu-hud :is(button, a),
+.spur-gpu-pill { pointer-events: auto; }
+
+.spur-gpu-hud,
+.spur-gpu-stage + :not(:last-child),
+.spur-island[data-spur-island="spur-gpu"] + :not(:last-child) {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 0.875rem);
+  left: calc(env(safe-area-inset-left, 0px) + 1rem);
+  z-index: 2;
+  display: flex; align-items: baseline; gap: 0.6rem;
+  padding: 0; border: none; background: transparent; box-shadow: none;
+  white-space: nowrap; pointer-events: none;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.72), 0 0 2px rgb(0 0 0 / 0.45);
+}
+
+:is(.spur-gpu-hud, .spur-gpu-stage + :not(:last-child), .spur-island[data-spur-island="spur-gpu"] + :not(:last-child)) > * {
+  margin: 0;
+}
+
+:is(.spur-gpu-hud, .spur-gpu-stage + :not(:last-child), .spur-island[data-spur-island="spur-gpu"] + :not(:last-child)) > :first-child {
+  color: rgb(244 235 217 / 0.92);
+  font: 700 0.8125rem/1 var(--spur-font);
+  letter-spacing: 0.28em; text-transform: uppercase;
+}
+
+:is(.spur-gpu-hud, .spur-gpu-stage + :not(:last-child), .spur-island[data-spur-island="spur-gpu"] + :not(:last-child)) [data-spur-id="gpu-tele"] {
+  color: rgb(244 235 217 / 0.64);
+  font: 500 0.6875rem/1 var(--spur-mono);
+  letter-spacing: 0.04em; text-transform: none; font-variant-numeric: tabular-nums;
+}
+
+.spur-gpu-pill,
+.spur-gpu-stage ~ :last-child:not(.spur-gpu-stage),
+.spur-island[data-spur-island="spur-gpu"] ~ :last-child {
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem);
+  transform: translateX(-50%); z-index: 2;
+  display: flex; align-items: center; gap: 0.2rem;
+  max-width: calc(100vw - 1.5rem); padding: 0.25rem;
+  border: 1px solid rgb(244 235 217 / 0.14); border-radius: 999px;
+  background: rgb(10 13 18 / 0.56);
+  backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow: 0 10px 36px rgb(0 0 0 / 0.44), inset 0 1px 0 rgb(244 235 217 / 0.08);
+  overflow-x: auto; scrollbar-width: none; pointer-events: auto;
+}
+
+:is(.spur-gpu-pill, .spur-gpu-stage ~ :last-child:not(.spur-gpu-stage), .spur-island[data-spur-island="spur-gpu"] ~ :last-child) :is(button, .spur-btn) {
+  min-height: 2rem; padding: 0.42rem 0.82rem;
+  border: 1px solid transparent; border-radius: 999px;
+  background: transparent; color: rgb(244 235 217 / 0.78);
+  font: 500 0.78rem/1 var(--spur-font); letter-spacing: 0.015em;
+  white-space: nowrap; flex-shrink: 0;
+  transition: background 140ms var(--spur-ease), color 140ms var(--spur-ease), border-color 140ms var(--spur-ease);
+}
+
+:is(.spur-gpu-pill, .spur-gpu-stage ~ :last-child:not(.spur-gpu-stage), .spur-island[data-spur-island="spur-gpu"] ~ :last-child) :is(button, .spur-btn):hover:not(:disabled) {
+  background: rgb(244 235 217 / 0.11); color: rgb(244 235 217 / 0.98); filter: none;
+}
+
+:is(.spur-gpu-pill, .spur-gpu-stage ~ :last-child:not(.spur-gpu-stage), .spur-island[data-spur-island="spur-gpu"] ~ :last-child) .spur-btn:not(.spur-surface-none) {
+  background: rgb(232 184 109 / 0.22); color: #f8edd6;
+  border-color: rgb(232 184 109 / 0.42); font-weight: 600;
+  box-shadow: inset 0 1px 0 rgb(255 245 220 / 0.18);
+}
+
+@media (max-width: 520px) {
+  :is(.spur-gpu-pill, .spur-island[data-spur-island="spur-gpu"] ~ :last-child) :is(button, .spur-btn) { padding: 0.36rem 0.68rem; font-size: 0.74rem; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .spur-gpu-pill, .spur-island[data-spur-island="spur-gpu"] ~ :last-child { background: rgb(14 17 22 / 0.92); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+html:has(> body.spur-gpu-fullscreen),
+body.spur-gpu-fullscreen { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #020307; }
+body.spur-gpu-fullscreen > .spur-root { padding: 0; min-height: 100%; }

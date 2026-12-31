@@ -1,0 +1,437 @@
+namespace examples.todo
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::app
+
+  use spur::ui::search
+
+  use spur::ui::testing
+
+  record TodoItem
+    id: Int
+    title: String
+    done: Bool
+  end
+
+  record TodoState
+    nextId: Int
+    draft: String
+    query: String
+    items: List<TodoItem>
+  end
+
+  record TodoStep
+    state: TodoState
+    persist: Bool
+    exportNow: Bool
+  end
+
+  private function defaultTodoState() returns TodoState effects [alloc]
+  do
+    var items: List<TodoItem> = listNew()
+    listPush(edit items, TodoItem(id: 1, title: "Explore spur-ui components", done: true))
+    listPush(edit items, TodoItem(id: 2, title: "Build WASM todo app", done: false))
+    return TodoState(nextId: 3, draft: "", query: "", items: items)
+  end
+
+  private function putStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, value)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function putInt(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Int) effects [alloc]
+  do
+    let v = stdlib::json::addInt(edit doc, value as Int64)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function putBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Bool) effects [alloc]
+  do
+    let v = stdlib::json::addBool(edit doc, value)
+    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  function encodeTodoState(st: TodoState) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let root = stdlib::json::addObject(edit doc)
+    putInt(edit doc, root, "nextId", st.nextId)
+    putStr(edit doc, root, "draft", st.draft)
+    putStr(edit doc, root, "query", st.query)
+    let arr = stdlib::json::addArray(edit doc)
+    for i in 0..listLength(st.items)
+      let item = listGet(st.items, i)
+      let obj = stdlib::json::addObject(edit doc)
+      putInt(edit doc, obj, "id", item.id)
+      putStr(edit doc, obj, "title", item.title)
+      putBool(edit doc, obj, "done", item.done)
+      let _ = stdlib::json::arrayPush(edit doc, arr, obj)
+    end
+    let _ = stdlib::json::objectSet(edit doc, root, stdlib::json::ObjectEntry(key: "items", valueId: arr))
+    let _ = stdlib::json::setRoot(edit doc, root)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  private function readStr(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: String) returns String effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case Some(v)
+        unwrapOr(stdlib::json::asString(doc, v), fallback)
+      case None
+        fallback
+    end
+  end
+
+  private function readInt(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: Int) returns Int
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case Some(v)
+        match stdlib::json::asInt(doc, v)
+          case Some(n)
+            n as Int
+          case None
+            fallback
+        end
+      case None
+        fallback
+    end
+  end
+
+  private function readBool(doc: stdlib::json::JsonDoc, obj: Int, key: String, fallback: Bool) returns Bool
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case Some(v)
+        unwrapOr(stdlib::json::asBool(doc, v), fallback)
+      case None
+        fallback
+    end
+  end
+
+  function decodeTodoState(raw: String) returns TodoState effects [alloc]
+  do
+    var doc = match stdlib::json::parse(raw)
+      case Ok(d)
+        d
+      case Err(_)
+        return defaultTodoState()
+    end
+    let root = stdlib::json::root(doc)
+    if stdlib::json::kind(doc, root) != Some(stdlib::json::JsonKind::Object)
+      stdlib::json::docDrop(take doc)
+      return defaultTodoState()
+    end
+    let nextId = readInt(doc, root, "nextId", 1)
+    let draft = readStr(doc, root, "draft", "")
+    let query = readStr(doc, root, "query", "")
+    var items: List<TodoItem> = listNew()
+    match stdlib::json::objectGet(doc, root, "items")
+      case Some(arrId)
+        let n = unwrapOr(stdlib::json::arrayLen(doc, arrId), 0)
+        for i in 0..n
+          match stdlib::json::arrayGet(doc, arrId, i)
+            case Some(elemId)
+              let id = readInt(doc, elemId, "id", i + 1)
+              let title = readStr(doc, elemId, "title", "")
+              let done = readBool(doc, elemId, "done", false)
+              if stringLength(title) > 0
+                listPush(edit items, TodoItem(id: id, title: title, done: done))
+              end
+            case None
+              let _ = 0
+          end
+        end
+      case None
+        let _ = 0
+    end
+    stdlib::json::docDrop(take doc)
+    return TodoState(nextId: nextId, draft: draft, query: query, items: items)
+  end
+
+  private function toggleButtonId(id: Int) returns String effects [alloc]
+  do
+    return stringConcat("toggle-", stdlib::text::formatInt64(id as Int64))
+  end
+
+  private function deleteButtonId(id: Int) returns String effects [alloc]
+  do
+    return stringConcat("delete-", stdlib::text::formatInt64(id as Int64))
+  end
+
+  private function formatExportText(items: List<TodoItem>) returns String effects [alloc]
+  do
+    var out = ""
+    for i in 0..listLength(items)
+      let item = listGet(items, i)
+      let prefix = if item.done
+        "[x] "
+      else
+        "[ ] "
+      end
+      let line = stringConcat(prefix, item.title)
+      if i > 0
+        out = stringConcat(out, "\n")
+      end
+      out = stringConcat(out, line)
+    end
+    return out
+  end
+
+  function applyTodoEvent(st: TodoState, rawEvent: String) returns TodoStep effects [alloc]
+  do
+    let ev = match decodeEvent(rawEvent)
+      case Ok(e)
+        e
+      case Err(_)
+        return TodoStep(state: st, persist: false, exportNow: false)
+    end
+    var next = st
+    if isInput(ev, "new-todo")
+      next.draft = ev.value
+      return TodoStep(state: next, persist: false, exportNow: false)
+    end
+    if isInput(ev, "search-todos")
+      next.query = ev.value
+      return TodoStep(state: next, persist: false, exportNow: false)
+    end
+    if isClick(ev, "clear-search")
+      next.query = ""
+      return TodoStep(state: next, persist: false, exportNow: false)
+    end
+    if isClick(ev, "add-todo") or isSubmit(ev, "new-todo")
+      let trimmed = stdlib::text::trim(next.draft)
+      if stringLength(trimmed) > 0
+        listPush(edit next.items, TodoItem(id: next.nextId, title: trimmed, done: false))
+        next.nextId = next.nextId + 1
+        next.draft = ""
+        return TodoStep(state: next, persist: true, exportNow: false)
+      end
+      return TodoStep(state: next, persist: false, exportNow: false)
+    end
+    if isClick(ev, "export-todos")
+      return TodoStep(state: next, persist: false, exportNow: true)
+    end
+    if ev.kind == UiEventKind::Click
+      for i in 0..listLength(next.items)
+        var item = listGet(next.items, i)
+        if ev.id == toggleButtonId(item.id)
+          item.done = not item.done
+          listSet(edit next.items, i, item)
+          return TodoStep(state: next, persist: true, exportNow: false)
+        end
+        if ev.id == deleteButtonId(item.id)
+          var kept: List<TodoItem> = listNew()
+          for k in 0..listLength(next.items)
+            if k != i
+              listPush(edit kept, listGet(next.items, k))
+            end
+          end
+          next.items = kept
+          return TodoStep(state: next, persist: true, exportNow: false)
+        end
+      end
+    end
+    return TodoStep(state: next, persist: false, exportNow: false)
+  end
+
+  private function filterTodoIndices(items: List<TodoItem>, query: String) returns List<Int> effects [alloc]
+  do
+    var corpus: List<SearchItem> = listNew()
+    for i in 0..listLength(items)
+      let item = listGet(items, i)
+      let cat = if item.done
+        "done"
+      else
+        "open"
+      end
+      let idStr = stdlib::text::formatInt64(item.id as Int64)
+      listPush(edit corpus, SearchItem(id: idStr, title: item.title, category: cat, keywords: cat))
+    end
+    return searchAndRank(corpus, query, "")
+  end
+
+  private function populateTodoPage(edit page: Page, step: TodoStep) returns Int effects [alloc]
+  do
+    let st = step.state
+    let encoded = encodeTodoState(st)
+    pageWithState(edit page, encoded)
+    if step.persist
+      pageEmit(edit page, cmdKvSet("save-todos", "spur.todos", encoded))
+    end
+    if step.exportNow
+      pageEmit(edit page, cmdDownloadBlob("export-todos", "todos.txt", "text/plain", formatExportText(st.items)))
+    end
+
+    var doneCount = 0
+    for i in 0..listLength(st.items)
+      if listGet(st.items, i).done
+        doneCount = doneCount + 1
+      end
+    end
+    let totalCount = listLength(st.items)
+    let progress = progressSummary(edit page.tree, "Completed Tasks", doneCount, totalCount, Tone::Success)
+
+    let draftField = labeledInput(edit page.tree, "new-todo", "New Task", "What needs doing?", st.draft)
+    var formBtns: List<Int> = listNew()
+    listPush(edit formBtns, primaryButton(edit page.tree, "add-todo", "Add Task"))
+    listPush(edit formBtns, ghostButton(edit page.tree, "export-todos", "Export .txt"))
+    let formRow = hstack(edit page.tree, Space::Sm, formBtns)
+    var addCardItems: List<Int> = listNew()
+    listPush(edit addCardItems, draftField)
+    listPush(edit addCardItems, formRow)
+    let addCard = card(edit page.tree, "Add a Task", addCardItems)
+
+    let matched = filterTodoIndices(st.items, st.query)
+    let searchNode = searchBar(edit page.tree, "search-todos", st.query, "Filter tasks...", listLength(matched))
+
+    var listNodes: List<Int> = listNew()
+    listPush(edit listNodes, searchNode)
+    if listLength(matched) == 0
+      let empty = if totalCount == 0
+        emptyState(edit page.tree, "All clear", "Add your first task above to get started.", "", "")
+      else
+        emptyState(edit page.tree, "No matching tasks", "Try another keyword or clear your search.", "clear-search", "Clear Search")
+      end
+      listPush(edit listNodes, empty)
+    else
+      for i in 0..listLength(matched)
+        let item = listGet(st.items, listGet(matched, i))
+        let statusTone = if item.done
+          Tone::Success
+        else
+          Tone::Ochre
+        end
+        let statusText = if item.done
+          "Done"
+        else
+          "Open"
+        end
+        let toggleLabel = if item.done
+          "Undo"
+        else
+          "Complete"
+        end
+        var leftItems: List<Int> = listNew()
+        listPush(edit leftItems, pillBadge(edit page.tree, statusText, statusTone))
+        listPush(edit leftItems, text(edit page.tree, item.title, defaultStyle()))
+        let left = hstack(edit page.tree, Space::Sm, leftItems)
+
+        var rightItems: List<Int> = listNew()
+        listPush(edit rightItems, ghostButton(edit page.tree, toggleButtonId(item.id), toggleLabel))
+        listPush(edit rightItems, ghostButton(edit page.tree, deleteButtonId(item.id), "Remove"))
+        let right = hstack(edit page.tree, Space::Xs, rightItems)
+
+        var rowItems: List<Int> = listNew()
+        listPush(edit rowItems, left)
+        listPush(edit rowItems, right)
+        listPush(edit listNodes, hstackBetween(edit page.tree, Space::Md, rowItems))
+      end
+    end
+    let listCard = card(edit page.tree, "Tasks", listNodes)
+
+    var shellItems: List<Int> = listNew()
+    listPush(edit shellItems, progress)
+    listPush(edit shellItems, addCard)
+    listPush(edit shellItems, listCard)
+    return pageShell(edit page.tree, MaxWidth::Md, shellItems)
+  end
+
+  function buildTodoFrame(step: TodoStep) returns UiFrame effects [alloc]
+  do
+    var page = pageNew("Spur Tasks")
+    let root = populateTodoPage(edit page, step)
+    return pageFinish(take page, root)
+  end
+
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    let _ = route
+    var page = pageNew("Spur Tasks")
+    let root = populateTodoPage(edit page, TodoStep(state: defaultTodoState(), persist: false, exportNow: false))
+    return pageEncode(take page, root)
+  end
+
+  function spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]
+  do
+    let step = applyTodoEvent(decodeTodoState(state), rawEvent)
+    var page = pageNew("Spur Tasks")
+    let root = populateTodoPage(edit page, step)
+    return pageEncode(take page, root)
+  end
+
+  test "todo app adds a task and emits kv_set persistence" effects [alloc]
+  do
+    let s0 = defaultTodoState()
+    let s1 = applyTodoEvent(s0, inputEventJson("new-todo", "Write unit tests"))
+    assertEq(s1.state.draft, "Write unit tests")
+    assertEq(s1.persist, false)
+
+    let s2 = applyTodoEvent(s1.state, clickEventJson("add-todo"))
+    assertEq(listLength(s2.state.items), 3)
+    assertEq(s2.state.draft, "")
+    assertEq(s2.persist, true)
+
+    let frame = buildTodoFrame(s2)
+    assert(hasText(frame.tree, "Write unit tests"))
+    assert(hasText(frame.tree, "1 / 3"))
+    assert(hasCmdKind(frame, "kv_set"))
+
+    let roundTripped = decodeTodoState(frame.state)
+    assertEq(listLength(roundTripped.items), 3)
+  end
+
+  test "todo app toggles task completion and updates progress" effects [alloc]
+  do
+    let s0 = defaultTodoState()
+    let s1 = applyTodoEvent(s0, clickEventJson("toggle-2"))
+    assertEq(s1.persist, true)
+    assertEq(listGet(s1.state.items, 1).done, true)
+
+    let frame = buildTodoFrame(s1)
+    assert(hasText(frame.tree, "100%"))
+    assert(hasText(frame.tree, "2 / 2"))
+    assert(hasCmdKind(frame, "kv_set"))
+  end
+
+  test "todo app filters tasks via searchAndRank and renders emptyState on miss" effects [alloc]
+  do
+    let s0 = defaultTodoState()
+    let s1 = applyTodoEvent(s0, inputEventJson("search-todos", "WASM"))
+    let f1 = buildTodoFrame(s1)
+    assert(hasText(f1.tree, "Build WASM todo app"))
+    assertEq(hasText(f1.tree, "Explore spur-ui components"), false)
+    assert(hasText(f1.tree, "1 result"))
+
+    let s2 = applyTodoEvent(s1.state, inputEventJson("search-todos", "nonexistent-xyz"))
+    let f2 = buildTodoFrame(s2)
+    assert(hasText(f2.tree, "No matching tasks"))
+    assert(isSome(findById(f2.tree, "clear-search")))
+
+    let s3 = applyTodoEvent(s2.state, clickEventJson("clear-search"))
+    assertEq(s3.state.query, "")
+    let f3 = buildTodoFrame(s3)
+    assert(hasText(f3.tree, "2 results"))
+  end
+
+  test "todo app exports tasks via cmdDownloadBlob and encodes wire frames" effects [alloc]
+  do
+    let s0 = defaultTodoState()
+    let s1 = applyTodoEvent(s0, clickEventJson("export-todos"))
+    assertEq(s1.exportNow, true)
+    let frame = buildTodoFrame(s1)
+    assert(hasCmdKind(frame, "download_blob"))
+    assertEq(cmdCount(frame), 1)
+
+    let initWire = spurAppInit("/")
+    assert(stdlib::text::contains(initWire, "\"title\":\"Spur Tasks\""))
+    let evWire = spurAppEvent(frame.state, clickEventJson("export-todos"))
+    assert(stdlib::text::contains(evWire, "\"k\":\"download_blob\""))
+    assert(stdlib::text::contains(evWire, "todos.txt"))
+  end
+end

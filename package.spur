@@ -1,10 +1,27 @@
 package spur_ui "0.1.0"
   namespace "spur.ui"
-  description "Cross-platform routing and iOS/Android app bundling for Spur (UI widget framework in progress)"
+  description "Cross-platform declarative UI framework, web SPA runtime/bundler, routing, and iOS/Android mobile bundlers for Spur"
   license "MIT"
   use spur::gfx "0.1.0"
   sources [
+    "src/ui/style.spur",
+    "src/ui/types.spur",
+    "src/ui/href.spur",
+    "src/ui/builders.spur",
+    "src/ui/builders_ext.spur",
+    "src/ui/codec.spur",
+    "src/ui/route.spur",
     "src/ui/router.spur",
+    "src/ui/router_href.spur",
+    "src/ui/router_table.spur",
+    "src/ui/search.spur",
+    "src/ui/kit.spur",
+    "src/ui/components.spur",
+    "src/ui/app.spur",
+    "src/ui/testing.spur",
+    "packages/spur-ui-web/types.spur",
+    "packages/spur-ui-web/manifest.spur",
+    "packages/spur-ui-web/bundler.spur",
     "packages/spur-mobile/manifest.spur",
     "packages/spur-mobile/bundler.spur",
   ]

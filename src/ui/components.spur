@@ -1,0 +1,291 @@
+namespace spur.ui.components
+  use spur::ui
+
+  use spur::ui::kit
+
+  record NavItem
+    label: String
+    href: String
+    active: Bool
+  end
+
+  record TabItem
+    id: String
+    label: String
+  end
+
+  record KeyValueItem
+    label: String
+    value: String
+  end
+
+  function navbar(
+    edit tree: UiTree,
+    brand: String,
+    brandHref: String,
+    links: List<NavItem>,
+    actions: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let barStyle = styleWrap(styleJustify(styleAlign(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Glass), Space::Md), Space::Md), Align::Center), Justify::Between))
+    let bar = row(edit tree, barStyle)
+    let leftStyle = styleWrap(styleAlign(styleGap(defaultStyle(), Space::Lg), Align::Center))
+    let left = row(edit tree, leftStyle)
+    let brandLink = link(edit tree, brandHref, brand, styleText(defaultStyle(), TextSize::Lg, FontWeight::Bold))
+    let _ = addChild(edit tree, left, brandLink)
+    if listLength(links) > 0
+      let navRow = row(edit tree, styleWrap(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center)))
+      for i in 0..listLength(links)
+        let item = listGet(links, i)
+        let itemNode = navLink(edit tree, item.label, item.href, item.active)
+        let _ = addChild(edit tree, navRow, itemNode)
+      end
+      let _ = addChild(edit tree, left, navRow)
+    end
+    let _ = addChild(edit tree, bar, left)
+    if listLength(actions) > 0
+      let right = hstack(edit tree, Space::Sm, actions)
+      let _ = addChild(edit tree, bar, right)
+    end
+    return bar
+  end
+
+  function heroBanner(edit tree: UiTree, eyebrow: String, title: String, subtitle: String, actions: List<Int>) returns Int
+    effects [alloc]
+  do
+    let heroStyle = styleAlign(styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xl), Space::Md), Radius::Lg), Align::Start)
+    let hero = col(edit tree, heroStyle)
+    if stringLength(eyebrow) > 0
+      let eb = pillBadge(edit tree, eyebrow, Tone::Accent)
+      let _ = addChild(edit tree, hero, eb)
+    end
+    let titleNode = heading(edit tree, 1, title, styleText(defaultStyle(), TextSize::Xl3, FontWeight::Bold))
+    let _ = addChild(edit tree, hero, titleNode)
+    if stringLength(subtitle) > 0
+      let sub = leadText(edit tree, subtitle)
+      let _ = addChild(edit tree, hero, sub)
+    end
+    if listLength(actions) > 0
+      let actRow = row(edit tree, styleWrap(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center)))
+      let _ = addChildren(edit tree, actRow, actions)
+      let _ = addChild(edit tree, hero, actRow)
+    end
+    return hero
+  end
+
+  function statCard(edit tree: UiTree, label: String, value: String, delta: String, tone: Tone) returns Int
+    effects [alloc]
+  do
+    let root = col(edit tree, styleGap(cardStyle(), Space::Xs))
+    let lblNode = mutedText(edit tree, label)
+    let _ = addChild(edit tree, root, lblNode)
+    let valNode = text(edit tree, value, styleText(defaultStyle(), TextSize::Xl2, FontWeight::Bold))
+    let _ = addChild(edit tree, root, valNode)
+    if stringLength(delta) > 0
+      let deltaNode = pillBadge(edit tree, delta, tone)
+      let _ = addChild(edit tree, root, deltaNode)
+    end
+    return root
+  end
+
+  function alertBanner(edit tree: UiTree, title: String, message: String, tone: Tone, dismissId: String) returns Int
+    effects [alloc]
+  do
+    let bannerStyle = styleJustify(styleAlign(styleRadius(styleGap(stylePad(styleSurface(styleTone(defaultStyle(), tone), Surface::Card), Space::Md), Space::Md), Radius::Md), Align::Center), Justify::Between)
+    let root = row(edit tree, bannerStyle)
+    let body = col(edit tree, styleGrow(styleGap(defaultStyle(), Space::Xs)))
+    if stringLength(title) > 0
+      let titleNode = text(edit tree, title, styleText(styleTone(defaultStyle(), tone), TextSize::Md, FontWeight::Semibold))
+      let _ = addChild(edit tree, body, titleNode)
+    end
+    if stringLength(message) > 0
+      let msgNode = text(edit tree, message, styleText(defaultStyle(), TextSize::Sm, FontWeight::Normal))
+      let _ = addChild(edit tree, body, msgNode)
+    end
+    let _ = addChild(edit tree, root, body)
+    if stringLength(dismissId) > 0
+      let dismissBtn = ghostButton(edit tree, dismissId, "Dismiss")
+      let _ = addChild(edit tree, root, dismissBtn)
+    end
+    return root
+  end
+
+  function emptyState(
+    edit tree: UiTree,
+    title: String,
+    message: String,
+    actionId: String,
+    actionLabel: String
+  ) returns Int
+    effects [alloc]
+  do
+    let rootStyle = styleJustify(styleAlign(styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xl), Space::Sm), Radius::Lg), Align::Center), Justify::Center)
+    let root = col(edit tree, rootStyle)
+    let titleNode = heading(edit tree, 3, title, styleText(defaultStyle(), TextSize::Lg, FontWeight::Semibold))
+    let _ = addChild(edit tree, root, titleNode)
+    if stringLength(message) > 0
+      let msgNode = mutedText(edit tree, message)
+      let _ = addChild(edit tree, root, msgNode)
+    end
+    if stringLength(actionId) > 0 and stringLength(actionLabel) > 0
+      let actBtn = primaryButton(edit tree, actionId, actionLabel)
+      let _ = addChild(edit tree, root, actBtn)
+    end
+    return root
+  end
+
+  function tabBar(edit tree: UiTree, activeId: String, tabs: List<TabItem>) returns Int effects [alloc]
+  do
+    let barStyle = styleWrap(styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xs), Space::Xs), Radius::Md))
+    let root = row(edit tree, barStyle)
+    for i in 0..listLength(tabs)
+      let tab = listGet(tabs, i)
+      let btn = if tab.id == activeId
+        primaryButton(edit tree, tab.id, tab.label)
+      else
+        ghostButton(edit tree, tab.id, tab.label)
+      end
+      let _ = addChild(edit tree, root, btn)
+    end
+    return root
+  end
+
+  function modalDialog(
+    edit tree: UiTree,
+    id: String,
+    title: String,
+    open: Bool,
+    bodyChildren: List<Int>,
+    footerChildren: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let dlg = dialog(edit tree, id, title, open, cardStyle())
+    if listLength(bodyChildren) > 0
+      let body = vstack(edit tree, Space::Sm, bodyChildren)
+      let _ = addChild(edit tree, dlg, body)
+    end
+    if listLength(footerChildren) > 0
+      let sep = divider(edit tree, defaultStyle())
+      let _ = addChild(edit tree, dlg, sep)
+      let footerStyle = styleJustify(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center), Justify::End)
+      let footer = row(edit tree, footerStyle)
+      let _ = addChildren(edit tree, footer, footerChildren)
+      let _ = addChild(edit tree, dlg, footer)
+    end
+    return dlg
+  end
+
+  function dataTable(edit tree: UiTree, headers: List<String>, rows: List<List<String>>) returns Int effects [alloc]
+  do
+    let tableStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Md), Space::Xs), Radius::Lg)
+    let root = col(edit tree, tableStyle)
+    let headerCount = listLength(headers)
+    if headerCount > 0
+      let headerGrid = grid(edit tree, headerCount, stylePad(styleGap(defaultStyle(), Space::Sm), Space::Xs))
+      let hdrTextStyle = styleText(styleTone(defaultStyle(), Tone::Muted), TextSize::Xs, FontWeight::Semibold)
+      for i in 0..headerCount
+        let cell = text(edit tree, listGet(headers, i), hdrTextStyle)
+        let _ = addChild(edit tree, headerGrid, cell)
+      end
+      let _ = addChild(edit tree, root, headerGrid)
+      let sep = divider(edit tree, defaultStyle())
+      let _ = addChild(edit tree, root, sep)
+    end
+    let cellStyle = styleText(defaultStyle(), TextSize::Sm, FontWeight::Normal)
+    for r in 0..listLength(rows)
+      let rowCells = listGet(rows, r)
+      let colCount = if headerCount > 0
+        headerCount
+      else
+        listLength(rowCells)
+      end
+      let rowGrid = grid(edit tree, colCount, stylePad(styleGap(defaultStyle(), Space::Sm), Space::Xs))
+      for c in 0..listLength(rowCells)
+        let cell = text(edit tree, listGet(rowCells, c), cellStyle)
+        let _ = addChild(edit tree, rowGrid, cell)
+      end
+      let _ = addChild(edit tree, root, rowGrid)
+    end
+    return root
+  end
+
+  function keyValueList(edit tree: UiTree, items: List<KeyValueItem>) returns Int effects [alloc]
+  do
+    let listStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Md), Space::Sm), Radius::Md)
+    let root = col(edit tree, listStyle)
+    let valStyle = styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium)
+    let n = listLength(items)
+    for i in 0..n
+      let item = listGet(items, i)
+      let line = row(edit tree, styleJustify(styleAlign(styleGap(defaultStyle(), Space::Md), Align::Center), Justify::Between))
+      let kNode = mutedText(edit tree, item.label)
+      let vNode = text(edit tree, item.value, valStyle)
+      let _ = addChild(edit tree, line, kNode)
+      let _ = addChild(edit tree, line, vNode)
+      let _ = addChild(edit tree, root, line)
+      if i + 1 < n
+        let sep = divider(edit tree, defaultStyle())
+        let _ = addChild(edit tree, root, sep)
+      end
+    end
+    return root
+  end
+
+  function searchBar(edit tree: UiTree, inputId: String, query: String, placeholder: String, resultCount: Int) returns Int
+    effects [alloc]
+  do
+    let root = row(edit tree, styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center))
+    let fieldSt = styleGrow(styleRadius(stylePad(defaultStyle(), Space::Sm), Radius::Md))
+    let inp = input(edit tree, inputId, query, placeholder, fieldSt)
+    let _ = addChild(edit tree, root, inp)
+    if resultCount >= 0
+      let numStr = stdlib::text::formatInt64(resultCount as Int64)
+      let suffix = if resultCount == 1
+        " result"
+      else
+        " results"
+      end
+      let countBadge = pillBadge(edit tree, stringConcat(numStr, suffix), Tone::Muted)
+      let _ = addChild(edit tree, root, countBadge)
+    end
+    return root
+  end
+
+  function progressSummary(edit tree: UiTree, label: String, current: Int, total: Int, tone: Tone) returns Int
+    effects [alloc]
+  do
+    let safeTotal = if total < 0
+      0
+    else
+      total
+    end
+    let safeCurrent = if current < 0
+      0
+    else
+      current
+    end
+    var pct = if safeTotal == 0
+      0
+    else
+      safeCurrent * 100 / safeTotal
+    end
+    if pct > 100
+      pct = 100
+    end
+    let rootStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Md), Space::Xs), Radius::Md)
+    let root = col(edit tree, rootStyle)
+    let topRow = row(edit tree, styleJustify(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center), Justify::Between))
+    let lblNode = text(edit tree, label, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium))
+    let _ = addChild(edit tree, topRow, lblNode)
+    let pctLabel = stringConcat(stdlib::text::formatInt64(pct as Int64), "%")
+    let pctBadge = pillBadge(edit tree, pctLabel, tone)
+    let _ = addChild(edit tree, topRow, pctBadge)
+    let _ = addChild(edit tree, root, topRow)
+    let detail = stringConcat(stringConcat(stdlib::text::formatInt64(safeCurrent as Int64), " / "), stdlib::text::formatInt64(safeTotal as Int64))
+    let detailNode = mutedText(edit tree, detail)
+    let _ = addChild(edit tree, root, detailNode)
+    return root
+  end
+end

@@ -1,0 +1,81 @@
+/* Apollo design system: textarea, select, dialog and divider (spur-ui/v1 form kinds). */
+
+/* ---------- textarea + select share the .spur-input field look ---------- */
+.spur-textarea,
+.spur-select {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--spur-border-strong);
+  border-radius: var(--spur-radius-md);
+  background-color: var(--spur-surface-sunken);
+  color: var(--spur-fg);
+  font: 400 1rem/1.45 var(--spur-font);
+  transition: border-color 140ms var(--spur-ease), box-shadow 140ms var(--spur-ease);
+}
+.spur-textarea { min-height: 6rem; resize: vertical; field-sizing: content; max-height: 24rem; }
+.spur-textarea::placeholder { color: var(--spur-fg-muted); }
+.spur-select {
+  appearance: none;
+  padding-right: 2.25rem;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--spur-fg-muted) 50%),
+    linear-gradient(135deg, var(--spur-fg-muted) 50%, transparent 50%);
+  background-position: right 1.05rem center, right 0.75rem center;
+  background-size: 0.32rem 0.32rem;
+  background-repeat: no-repeat;
+}
+.spur-select option { background: var(--spur-surface-raised); color: var(--spur-fg); }
+.spur-textarea:hover:not(:disabled),
+.spur-select:hover:not(:disabled) { border-color: var(--spur-fg-muted); }
+.spur-textarea:disabled,
+.spur-select:disabled { opacity: 0.5; cursor: not-allowed; }
+.spur-textarea:focus-visible,
+.spur-select:focus-visible {
+  outline: 2px solid var(--spur-focus);
+  outline-offset: 2px;
+}
+
+/* ---------- dialog: centered card on a dimmed, blurred backdrop ---------- */
+.spur-dialog {
+  flex-direction: column;
+  gap: var(--spur-space-3);
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: var(--spur-space-5);
+  overflow: auto;
+  border: 1px solid var(--spur-border);
+  border-radius: var(--spur-radius-lg);
+  background: var(--spur-surface-raised);
+  color: var(--spur-fg);
+  box-shadow: var(--spur-shadow), 0 24px 64px rgb(0 0 0 / 0.35);
+}
+.spur-dialog[open] { display: flex; animation: spur-dialog-in 180ms var(--spur-ease); }
+.spur-dialog:not([open]) { display: none; } /* surface utilities never reveal a closed dialog */
+.spur-dialog::backdrop {
+  background: rgb(10 12 15 / 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.spur-dialog:focus-visible { outline: 2px solid var(--spur-focus); outline-offset: 2px; }
+@keyframes spur-dialog-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spur-dialog[open] { animation: none; }
+}
+
+/* ---------- divider ---------- */
+.spur-divider {
+  flex: none;
+  align-self: stretch;
+  width: 100%;
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--spur-border);
+}
+.spur-row > .spur-divider { width: auto; height: auto; border-top: 0; border-left: 1px solid var(--spur-border); }

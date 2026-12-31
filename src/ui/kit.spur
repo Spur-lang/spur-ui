@@ -1,0 +1,329 @@
+namespace spur.ui.kit
+  use spur::ui
+
+  record SelectChoice
+    value: String
+    label: String
+  end
+
+  function stylePad(s: UiStyle, pad: Space) returns UiStyle
+  do
+    var out = s
+    out.pad = pad
+    return out
+  end
+
+  function styleGap(s: UiStyle, gap: Space) returns UiStyle
+  do
+    var out = s
+    out.gap = gap
+    return out
+  end
+
+  function styleTone(s: UiStyle, tone: Tone) returns UiStyle
+  do
+    var out = s
+    out.tone = tone
+    return out
+  end
+
+  function styleSurface(s: UiStyle, surface: Surface) returns UiStyle
+  do
+    var out = s
+    out.surface = surface
+    return out
+  end
+
+  function styleRadius(s: UiStyle, radius: Radius) returns UiStyle
+  do
+    var out = s
+    out.radius = radius
+    return out
+  end
+
+  function styleAlign(s: UiStyle, align: Align) returns UiStyle
+  do
+    var out = s
+    out.align = align
+    return out
+  end
+
+  function styleJustify(s: UiStyle, justify: Justify) returns UiStyle
+  do
+    var out = s
+    out.justify = justify
+    return out
+  end
+
+  function styleText(s: UiStyle, size: TextSize, weight: FontWeight) returns UiStyle
+  do
+    var out = s
+    out.size = size
+    out.weight = weight
+    return out
+  end
+
+  function styleMaxW(s: UiStyle, maxW: MaxWidth) returns UiStyle
+  do
+    var out = s
+    out.maxW = maxW
+    return out
+  end
+
+  function styleCols(s: UiStyle, cols: Int) returns UiStyle
+  do
+    var out = s
+    out.cols = clampCols(cols)
+    return out
+  end
+
+  function styleGrow(s: UiStyle) returns UiStyle
+  do
+    var out = s
+    out.grow = true
+    return out
+  end
+
+  function styleWrap(s: UiStyle) returns UiStyle
+  do
+    var out = s
+    out.wrap = true
+    return out
+  end
+
+  function styleMono(s: UiStyle) returns UiStyle
+  do
+    var out = s
+    out.mono = true
+    return out
+  end
+
+  function addChildren(edit tree: UiTree, parent: Int, children: List<Int>) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, parent)
+      return false
+    end
+    var allOk = true
+    for i in 0..listLength(children)
+      if not addChild(edit tree, parent, listGet(children, i))
+        allOk = false
+      end
+    end
+    return allOk
+  end
+
+  function vstack(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+  do
+    let node = col(edit tree, styleGap(defaultStyle(), gap))
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function hstack(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+  do
+    let st = styleAlign(styleGap(defaultStyle(), gap), Align::Center)
+    let node = row(edit tree, st)
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function hstackBetween(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+  do
+    let st = styleJustify(styleAlign(styleGap(defaultStyle(), gap), Align::Center), Justify::Between)
+    let node = row(edit tree, st)
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function center(edit tree: UiTree, child: Int) returns Int effects [alloc]
+  do
+    let st = styleJustify(styleAlign(defaultStyle(), Align::Center), Justify::Center)
+    let node = box(edit tree, st)
+    let _ = addChild(edit tree, node, child)
+    return node
+  end
+
+  function gridCols(edit tree: UiTree, cols: Int, gap: Space, children: List<Int>) returns Int effects [alloc]
+  do
+    let node = grid(edit tree, cols, styleGap(defaultStyle(), gap))
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function pageShell(edit tree: UiTree, maxWidth: MaxWidth, children: List<Int>) returns Int effects [alloc]
+  do
+    let node = col(edit tree, styleMaxW(pageContainerStyle(), maxWidth))
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  private function cardWithStyle(edit tree: UiTree, style: UiStyle, title: String, children: List<Int>) returns Int
+    effects [alloc]
+  do
+    let node = col(edit tree, style)
+    if stringLength(title) > 0
+      let hdr = heading(edit tree, 3, title, styleText(defaultStyle(), TextSize::Lg, FontWeight::Semibold))
+      let _ = addChild(edit tree, node, hdr)
+    end
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function card(edit tree: UiTree, title: String, children: List<Int>) returns Int effects [alloc]
+  do
+    return cardWithStyle(edit tree, cardStyle(), title, children)
+  end
+
+  function glassCard(edit tree: UiTree, title: String, children: List<Int>) returns Int effects [alloc]
+  do
+    return cardWithStyle(edit tree, glassCardStyle(), title, children)
+  end
+
+  function section(edit tree: UiTree, title: String, subtitle: String, children: List<Int>) returns Int effects [alloc]
+  do
+    let root = col(edit tree, styleGap(defaultStyle(), Space::Md))
+    if stringLength(title) > 0 or stringLength(subtitle) > 0
+      let hdr = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+      if stringLength(title) > 0
+        let h = heading(edit tree, 2, title, styleText(defaultStyle(), TextSize::Xl, FontWeight::Bold))
+        let _ = addChild(edit tree, hdr, h)
+      end
+      if stringLength(subtitle) > 0
+        let sub = mutedText(edit tree, subtitle)
+        let _ = addChild(edit tree, hdr, sub)
+      end
+      let _ = addChild(edit tree, root, hdr)
+    end
+    let _ = addChildren(edit tree, root, children)
+    return root
+  end
+
+  function primaryButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+  do
+    return button(edit tree, id, label, buttonPrimaryStyle())
+  end
+
+  function ghostButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+  do
+    return button(edit tree, id, label, buttonGhostStyle())
+  end
+
+  function dangerButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+  do
+    return button(edit tree, id, label, styleTone(buttonPrimaryStyle(), Tone::Danger))
+  end
+
+  function disabledButton(edit tree: UiTree, id: String, label: String) returns Int effects [alloc]
+  do
+    let n = button(edit tree, id, label, buttonGhostStyle())
+    let _ = setDisabled(edit tree, n, true)
+    return n
+  end
+
+  function mutedText(edit tree: UiTree, content: String) returns Int effects [alloc]
+  do
+    let st = styleText(styleTone(defaultStyle(), Tone::Muted), TextSize::Sm, FontWeight::Normal)
+    return text(edit tree, content, st)
+  end
+
+  function leadText(edit tree: UiTree, content: String) returns Int effects [alloc]
+  do
+    let st = styleText(styleTone(defaultStyle(), Tone::Muted), TextSize::Lg, FontWeight::Normal)
+    return text(edit tree, content, st)
+  end
+
+  function pillBadge(edit tree: UiTree, label: String, tone: Tone) returns Int effects [alloc]
+  do
+    return badge(edit tree, label, styleTone(pillStyle(), tone))
+  end
+
+  function codeSnippet(edit tree: UiTree, content: String) returns Int effects [alloc]
+  do
+    return code(edit tree, content, codeBlockStyle())
+  end
+
+  function navLink(edit tree: UiTree, label: String, href: String, active: Bool) returns Int effects [alloc]
+  do
+    var st = styleRadius(stylePad(defaultStyle(), Space::Xs), Radius::Md)
+    if active
+      st = styleText(styleSurface(styleTone(st, Tone::Accent), Surface::Pill), TextSize::Sm, FontWeight::Semibold)
+    else
+      st = styleText(styleTone(st, Tone::Muted), TextSize::Sm, FontWeight::Medium)
+    end
+    return link(edit tree, href, label, st)
+  end
+
+  private function fieldStyle() returns UiStyle
+  do
+    return styleRadius(stylePad(defaultStyle(), Space::Sm), Radius::Md)
+  end
+
+  private function fieldLabel(edit tree: UiTree, label: String) returns Int effects [alloc]
+  do
+    return text(edit tree, label, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium))
+  end
+
+  function labeledInput(edit tree: UiTree, id: String, label: String, placeholder: String, value: String) returns Int
+    effects [alloc]
+  do
+    let wrap = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    if stringLength(label) > 0
+      let lbl = fieldLabel(edit tree, label)
+      let _ = addChild(edit tree, wrap, lbl)
+    end
+    let ctrl = input(edit tree, id, value, placeholder, fieldStyle())
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, ctrl, label)
+    end
+    let _ = addChild(edit tree, wrap, ctrl)
+    return wrap
+  end
+
+  function labeledTextarea(edit tree: UiTree, id: String, label: String, placeholder: String, value: String) returns Int
+    effects [alloc]
+  do
+    let wrap = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    if stringLength(label) > 0
+      let lbl = fieldLabel(edit tree, label)
+      let _ = addChild(edit tree, wrap, lbl)
+    end
+    let ctrl = textarea(edit tree, id, value, placeholder, fieldStyle())
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, ctrl, label)
+    end
+    let _ = addChild(edit tree, wrap, ctrl)
+    return wrap
+  end
+
+  function labeledToggle(edit tree: UiTree, id: String, label: String, checked: Bool) returns Int effects [alloc]
+  do
+    return toggle(edit tree, id, label, checked, styleGap(defaultStyle(), Space::Sm))
+  end
+
+  function labeledSelect(
+    edit tree: UiTree,
+    id: String,
+    label: String,
+    selected: String,
+    options: List<SelectChoice>
+  ) returns Int
+    effects [alloc]
+  do
+    let wrap = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    if stringLength(label) > 0
+      let lbl = fieldLabel(edit tree, label)
+      let _ = addChild(edit tree, wrap, lbl)
+    end
+    let ctrl = select(edit tree, id, selected, fieldStyle())
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, ctrl, label)
+    end
+    for i in 0..listLength(options)
+      let opt = listGet(options, i)
+      let optNode = selectOption(edit tree, opt.value, opt.label)
+      let _ = addChild(edit tree, ctrl, optNode)
+    end
+    let _ = addChild(edit tree, wrap, ctrl)
+    return wrap
+  end
+end

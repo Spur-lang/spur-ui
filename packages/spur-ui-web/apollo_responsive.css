@@ -1,0 +1,25 @@
+/* Apollo design system: responsive breakpoints, reduced motion and feature fallbacks. */
+
+/* ---------- responsive ---------- */
+@media (max-width: 1024px) {
+  .spur-cols-5, .spur-cols-6, .spur-cols-7, .spur-cols-8,
+  .spur-cols-9, .spur-cols-10, .spur-cols-11, .spur-cols-12 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .spur-cols-3, .spur-cols-4, .spur-cols-5, .spur-cols-6, .spur-cols-7, .spur-cols-8,
+  .spur-cols-9, .spur-cols-10, .spur-cols-11, .spur-cols-12 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .spur-row.spur-wrap > .spur-grow { flex-basis: 100%; }
+  .spur-pad-5 { padding: var(--spur-space-4); }
+  .spur-pad-6 { padding: var(--spur-space-5); }
+  .spur-btn, .spur-input { min-height: 2.75rem; }
+}
+@media (max-width: 480px) {
+  .spur-cols-2, .spur-cols-3, .spur-cols-4, .spur-cols-5, .spur-cols-6, .spur-cols-7, .spur-cols-8,
+  .spur-cols-9, .spur-cols-10, .spur-cols-11, .spur-cols-12 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spur-btn, .spur-input, .spur-toggle > input, .spur-toggle > input::after { transition: none; }
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .spur-surface-glass { background: var(--spur-surface-raised); }
+}

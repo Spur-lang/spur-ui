@@ -1,0 +1,452 @@
+namespace packages.spur_ui_web.manifest
+  use stdlib::text
+
+  -- Pure-Spur Web SPA packaging manifest types, strict validation, and HTML escaping helpers
+  -- shared by the web bundler (`packages.spur_ui_web.bundler`) and tests.
+
+  record WebChunkSpec
+    name: String
+    wasmBytes: List<UInt8>
+    loaderSource: String
+    entries: List<String>
+  end
+
+  record WebShaderSpec
+    name: String
+    stage: String
+    wgslSource: String
+    glslSource: String
+  end
+
+  record WebAssetFile
+    path: String
+    content: String
+    binaryOctets: List<UInt8>
+    isBinary: Bool
+  end
+
+  record WebAppConfig
+    title: String
+    base: String
+    description: String
+    favicon: String
+    fullscreen: Bool
+    appWasmBytes: List<UInt8>
+    appLoaderSource: String
+    appEntries: List<String>
+    runtimeSource: String
+    runtimeFiles: List<String>
+    stylesheets: List<String>
+    chunks: List<WebChunkSpec>
+    shaders: List<WebShaderSpec>
+    assets: List<WebAssetFile>
+  end
+
+  record WebBundleFile
+    path: String
+    content: String
+    binaryOctets: List<UInt8>
+    isBinary: Bool
+  end
+
+  record WebBundleError
+    message: String
+  end
+
+  private function emptyOctets() returns List<UInt8> effects [alloc]
+  do
+    let empty: List<UInt8> = listNew()
+    return empty
+  end
+
+  function webTextFile(path: String, content: String) returns WebBundleFile effects [alloc]
+  do
+    return WebBundleFile(path: path, content: content, binaryOctets: emptyOctets(), isBinary: false)
+  end
+
+  function webBinaryFile(path: String, binaryOctets: List<UInt8>) returns WebBundleFile effects [alloc]
+  do
+    return WebBundleFile(path: path, content: "", binaryOctets: listClone(binaryOctets), isBinary: true)
+  end
+
+  function defaultWebAppConfig(title: String) returns WebAppConfig effects [alloc]
+  do
+    let appWasmBytes: List<UInt8> = listNew()
+    let appEntries: List<String> = listNew()
+    var runtimeFiles: List<String> = listNew()
+    listPush(edit runtimeFiles, "apollo.css")
+    listPush(edit runtimeFiles, "app.mjs")
+    let stylesheets: List<String> = listNew()
+    let chunks: List<WebChunkSpec> = listNew()
+    let shaders: List<WebShaderSpec> = listNew()
+    let assets: List<WebAssetFile> = listNew()
+    return WebAppConfig(
+      title: title,
+      base: "/",
+      description: "",
+      favicon: "",
+      fullscreen: false,
+      appWasmBytes: appWasmBytes,
+      appLoaderSource: "",
+      appEntries: appEntries,
+      runtimeSource: "packages/spur-ui-web",
+      runtimeFiles: runtimeFiles,
+      stylesheets: stylesheets,
+      chunks: chunks,
+      shaders: shaders,
+      assets: assets,
+    )
+  end
+
+  private function isAsciiUpper(byte: Int) returns Bool
+  do
+    return byte >= 65 and byte <= 90
+  end
+
+  private function isAsciiLower(byte: Int) returns Bool
+  do
+    return byte >= 97 and byte <= 122
+  end
+
+  private function isAsciiLetter(byte: Int) returns Bool
+  do
+    return isAsciiUpper(byte) or isAsciiLower(byte)
+  end
+
+  private function isAsciiDigit(byte: Int) returns Bool
+  do
+    return byte >= 48 and byte <= 57
+  end
+
+  private function isControlByte(byte: Int) returns Bool
+  do
+    return byte < 32 or byte == 127
+  end
+
+  private function isWhitespaceByte(byte: Int) returns Bool
+  do
+    return byte == 32 or byte == 9 or byte == 10 or byte == 11 or byte == 12 or byte == 13
+  end
+
+  private function hasString(items: List<String>, target: String) returns Bool
+  do
+    for index in 0..listLength(items)
+      if listGet(items, index) == target
+        return true
+      end
+    end
+    return false
+  end
+
+  function escapeHtmlText(raw: String) returns String effects [alloc]
+  do
+    var out = ""
+    for index in 0..stringLength(raw)
+      let byte = stringByteAt(raw, index)
+      if byte == 38
+        out = out + "&amp;"
+      else if byte == 60
+        out = out + "&lt;"
+      else if byte == 62
+        out = out + "&gt;"
+      else if byte == 34
+        out = out + "&quot;"
+      else if byte == 39
+        out = out + "&#39;"
+      else
+        out = out + stringSlice(raw, index, index + 1)
+      end
+    end
+    return out
+  end
+
+  function isReservedOutputName(name: String) returns Bool effects [alloc]
+  do
+    let lower = toAsciiLower(name)
+    return lower == "index.html" or lower == "404.html" or lower == "_redirects" or lower == "web-manifest.json" or lower == "app.wasm" or lower == "app.wasm.mjs" or lower == "spur-ui-web" or lower == "chunks" or lower == "shaders"
+  end
+
+  function normalizeRelativeAssetPath(raw: String) returns String effects [alloc]
+  do
+    let parts = split(raw, "/")
+    var normal: List<String> = listNew()
+    for index in 0..listLength(parts)
+      let seg = listGet(parts, index)
+      if stringLength(seg) > 0 and seg != "."
+        listPush(edit normal, seg)
+      end
+    end
+    return join(normal, "/")
+  end
+
+  function validateBasePath(raw: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(raw)
+    if length == 0 or length > 256
+      return Err(WebBundleError(message: "base path must be between 1 and 256 bytes: " + raw))
+    end
+    if not startsWith(raw, "/") or not endsWith(raw, "/")
+      return Err(WebBundleError(message: "base path must start and end with `/`: " + raw))
+    end
+    if startsWith(raw, "//")
+      return Err(WebBundleError(message: "base path cannot start with `//`: " + raw))
+    end
+    for index in 0..length
+      let byte = stringByteAt(raw, index)
+      if isControlByte(byte) or isWhitespaceByte(byte)
+        return Err(WebBundleError(message: "base path cannot contain whitespace or control characters"))
+      end
+      if byte == 34 or byte == 39 or byte == 96 or byte == 60 or byte == 62 or byte == 92
+        return Err(WebBundleError(message: "base path contains disallowed characters: " + raw))
+      end
+    end
+    return Ok(raw)
+  end
+
+  function validateChunkName(name: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(name)
+    if length == 0 or length > 64
+      return Err(WebBundleError(message: "chunk name must be between 1 and 64 bytes"))
+    end
+    for index in 0..length
+      let byte = stringByteAt(name, index)
+      if not (isAsciiLetter(byte) or isAsciiDigit(byte) or byte == 95 or byte == 45)
+        return Err(WebBundleError(message: "chunk name contains invalid character: " + name))
+      end
+    end
+    return Ok(name)
+  end
+
+  function validateShaderName(name: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(name)
+    if length == 0 or length > 64
+      return Err(WebBundleError(message: "shader name must be between 1 and 64 bytes"))
+    end
+    for index in 0..length
+      let byte = stringByteAt(name, index)
+      if not (isAsciiLower(byte) or isAsciiDigit(byte) or byte == 95 or byte == 45)
+        return Err(WebBundleError(message: "shader name must use lowercase ASCII letters, digits, `_`, or `-`: " + name))
+      end
+    end
+    return Ok(name)
+  end
+
+  function validateRelativeAssetPath(raw: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    if stringLength(trim(raw)) == 0
+      return Err(WebBundleError(message: "asset path cannot be empty"))
+    end
+    if startsWith(raw, "/")
+      return Err(WebBundleError(message: "asset path must be relative (leading `/` is not allowed): " + raw))
+    end
+    if contains(raw, "\\")
+      return Err(WebBundleError(message: "asset path must use forward slashes (`\\` is not allowed): " + raw))
+    end
+    for index in 0..stringLength(raw)
+      if isControlByte(stringByteAt(raw, index))
+        return Err(WebBundleError(message: "asset path cannot contain control characters"))
+      end
+    end
+    let parts = split(raw, "/")
+    var firstNormal = ""
+    for index in 0..listLength(parts)
+      let seg = listGet(parts, index)
+      if seg == ".."
+        return Err(WebBundleError(message: "asset path cannot contain parent traversal `..`: " + raw))
+      end
+      if stringLength(seg) > 0 and seg != "."
+        if stringLength(firstNormal) == 0
+          firstNormal = seg
+        end
+      end
+    end
+    if stringLength(firstNormal) == 0
+      return Err(WebBundleError(message: "asset path must name a file or directory: " + raw))
+    end
+    if isReservedOutputName(firstNormal)
+      return Err(WebBundleError(message: "asset path collides with reserved output `" + toAsciiLower(firstNormal) + "`: " + raw))
+    end
+    return Ok(normalizeRelativeAssetPath(raw))
+  end
+
+  private function extractExtensionLower(path: String) returns String effects [alloc]
+  do
+    match lastIndexOf(path, ".")
+      case None
+        return ""
+      case Some(dotPos)
+        match lastIndexOf(path, "/")
+          case Some(slashPos)
+            if dotPos < slashPos
+              return ""
+            end
+          case None
+            let _ = 0
+        end
+        if dotPos + 1 >= stringLength(path)
+          return ""
+        end
+        return toAsciiLower(stringSlice(path, dotPos + 1, stringLength(path)))
+    end
+  end
+
+  function validateLinkPath(raw: String, allowedExtensions: List<String>) returns Result<String, WebBundleError>
+    effects [alloc]
+  do
+    let normalized = try validateRelativeAssetPath(raw)
+    for index in 0..stringLength(raw)
+      let byte = stringByteAt(raw, index)
+      if isWhitespaceByte(byte) or byte == 34 or byte == 39 or byte == 96 or byte == 60 or byte == 62 or byte == 35 or byte == 63 or byte == 37
+        return Err(WebBundleError(message: "link path contains disallowed URL or HTML characters: " + raw))
+      end
+    end
+    if listLength(allowedExtensions) > 0
+      let ext = extractExtensionLower(normalized)
+      if not hasString(allowedExtensions, ext)
+        return Err(WebBundleError(message: "link path has unsupported extension `." + ext + "`: " + raw))
+      end
+    end
+    return Ok(normalized)
+  end
+
+  private function validateTitle(title: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(title)
+    if stringLength(trim(title)) == 0
+      return Err(WebBundleError(message: "title cannot be empty"))
+    end
+    if length > 256
+      return Err(WebBundleError(message: "title exceeds 256 bytes"))
+    end
+    for index in 0..length
+      if isControlByte(stringByteAt(title, index))
+        return Err(WebBundleError(message: "title cannot contain control characters"))
+      end
+    end
+    return Ok(title)
+  end
+
+  private function validateDescription(description: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(description)
+    if length == 0
+      return Ok(description)
+    end
+    if length > 320
+      return Err(WebBundleError(message: "description exceeds 320 bytes"))
+    end
+    for index in 0..length
+      if isControlByte(stringByteAt(description, index))
+        return Err(WebBundleError(message: "description cannot contain control characters"))
+      end
+    end
+    return Ok(description)
+  end
+
+  private function stylesheetExtensions() returns List<String> effects [alloc]
+  do
+    var exts: List<String> = listNew()
+    listPush(edit exts, "css")
+    return exts
+  end
+
+  private function faviconExtensions() returns List<String> effects [alloc]
+  do
+    var exts: List<String> = listNew()
+    listPush(edit exts, "svg")
+    listPush(edit exts, "png")
+    listPush(edit exts, "ico")
+    listPush(edit exts, "webp")
+    return exts
+  end
+
+  private function isValidShaderStage(stage: String) returns Bool
+  do
+    return stringLength(stage) == 0 or stage == "fragment" or stage == "points" or stage == "library"
+  end
+
+  private function validateChunks(chunks: List<WebChunkSpec>) returns Result<Int, WebBundleError> effects [alloc]
+  do
+    var seen: List<String> = listNew()
+    for index in 0..listLength(chunks)
+      let chunk = listGet(chunks, index)
+      let _ = try validateChunkName(chunk.name)
+      let folded = toAsciiLower(chunk.name)
+      if hasString(seen, folded)
+        return Err(WebBundleError(message: "duplicate chunk name (case-insensitive): " + chunk.name))
+      end
+      listPush(edit seen, folded)
+    end
+    return Ok(listLength(chunks))
+  end
+
+  private function validateShaders(shaders: List<WebShaderSpec>) returns Result<Int, WebBundleError> effects [alloc]
+  do
+    var seen: List<String> = listNew()
+    for index in 0..listLength(shaders)
+      let shader = listGet(shaders, index)
+      let _ = try validateShaderName(shader.name)
+      if hasString(seen, shader.name)
+        return Err(WebBundleError(message: "duplicate shader name: " + shader.name))
+      end
+      if not isValidShaderStage(shader.stage)
+        return Err(WebBundleError(message: "invalid shader stage (expected fragment, points, or library): " + shader.stage))
+      end
+      listPush(edit seen, shader.name)
+    end
+    return Ok(listLength(shaders))
+  end
+
+  private function validateAssets(assets: List<WebAssetFile>) returns Result<Int, WebBundleError> effects [alloc]
+  do
+    var seen: List<String> = listNew()
+    for index in 0..listLength(assets)
+      let asset = listGet(assets, index)
+      let norm = try validateRelativeAssetPath(asset.path)
+      let folded = toAsciiLower(norm)
+      if hasString(seen, folded)
+        return Err(WebBundleError(message: "duplicate asset path: " + asset.path))
+      end
+      listPush(edit seen, folded)
+    end
+    return Ok(listLength(assets))
+  end
+
+  function validateWebAppConfig(config: WebAppConfig) returns Result<WebAppConfig, WebBundleError> effects [alloc]
+  do
+    let _ = try validateTitle(config.title)
+    let _ = try validateBasePath(config.base)
+    let _ = try validateDescription(config.description)
+    if stringLength(config.favicon) > 0
+      let _ = try validateLinkPath(config.favicon, faviconExtensions())
+    end
+    var seenSheets: List<String> = listNew()
+    let cssExts = stylesheetExtensions()
+    for index in 0..listLength(config.stylesheets)
+      let rawSheet = listGet(config.stylesheets, index)
+      let normSheet = try validateLinkPath(rawSheet, cssExts)
+      let folded = toAsciiLower(normSheet)
+      if hasString(seenSheets, folded)
+        return Err(WebBundleError(message: "duplicate stylesheet path: " + rawSheet))
+      end
+      listPush(edit seenSheets, folded)
+    end
+    let _ = try validateChunks(config.chunks)
+    let _ = try validateShaders(config.shaders)
+    let _ = try validateAssets(config.assets)
+    return Ok(config)
+  end
+
+  function findWebBundleFile(files: List<WebBundleFile>, targetPath: String) returns Option<WebBundleFile>
+  do
+    for index in 0..listLength(files)
+      let file = listGet(files, index)
+      if file.path == targetPath
+        return Some(file)
+      end
+    end
+    return None
+  end
+end
