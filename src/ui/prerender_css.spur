@@ -1,0 +1,417 @@
+namespace spur.ui.prerender
+  use spur::ui
+
+  use stdlib::text
+
+  record SsrCssCollector
+    keys: List<String>
+    classes: List<String>
+    css: Bytes
+  end
+
+  function cssCollectorNew() returns SsrCssCollector effects [alloc]
+  do
+    return SsrCssCollector(keys: listNew(), classes: listNew(), css: bytesNew())
+  end
+
+  function finishBytes(take out: Bytes) returns String effects [alloc]
+  do
+    let res = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return res
+  end
+
+  function cssCollectorFinish(take col: SsrCssCollector) returns String effects [alloc]
+  do
+    let SsrCssCollector(keys, classes, css) = take col
+    let res = finishBytes(take css)
+    let _ = listDrop(take keys)
+    let _ = listDrop(take classes)
+    return res
+  end
+
+  function iStr(v: Int) returns String effects [alloc]
+  do
+    return formatInt64(v as Int64)
+  end
+
+  function pushStr(edit out: Bytes, s: String) effects [alloc]
+  do
+    for i in 0..stringLength(s)
+      bytesPush(edit out, stringByteAt(s, i) as UInt8)
+    end
+  end
+
+  function escapeStyleContent(raw: String) returns String effects [alloc]
+  do
+    let n = stringLength(raw)
+    var out = bytesNew()
+    for i in 0..n
+      let c = stringByteAt(raw, i)
+      if c == 60 and i + 1 < n and stringByteAt(raw, i + 1) == 47
+        pushStr(edit out, "<\\")
+      else
+        bytesPush(edit out, c as UInt8)
+      end
+    end
+    return finishBytes(take out)
+  end
+
+  function fmtHundredths(val: Int) returns String effects [alloc]
+  do
+    var sign = ""
+    var mag = val
+    if val < 0
+      sign = "-"
+      mag = 0 - val
+    end
+    let whole = mag / 100
+    let rem = mag % 100
+    if rem == 0
+      return sign + iStr(whole)
+    else if rem % 10 == 0
+      return sign + iStr(whole) + "." + iStr(rem / 10)
+    else if rem < 10
+      return sign + iStr(whole) + ".0" + iStr(rem)
+    end
+    return sign + iStr(whole) + "." + iStr(rem)
+  end
+
+  private function pushRawDecl(edit out: Bytes, on: Bool, decl: String) effects [alloc]
+  do
+    if not on or stringLength(decl) == 0
+      return
+    end
+    if bytesLength(out) > 0
+      bytesPush(edit out, 59 as UInt8)
+    end
+    pushStr(edit out, decl)
+  end
+
+  private function pushDecl(edit out: Bytes, prop: String, val: String) effects [alloc]
+  do
+    pushRawDecl(edit out, stringLength(val) > 0, prop + ":" + val)
+  end
+
+  private function pushLen(edit out: Bytes, p1: String, p2: String, packed: Int) effects [alloc]
+  do
+    if packed != 0
+      let v = formatLength(unpackLength(packed))
+      pushDecl(edit out, p1, v)
+      pushRawDecl(edit out, stringLength(p2) > 0 and stringLength(v) > 0, p2 + ":" + v)
+    end
+  end
+
+  private function appendTf(cur: String, on: Bool, part: String) returns String effects [alloc]
+  do
+    if not on
+      return cur
+    else if stringLength(cur) > 0
+      return cur + " " + part
+    end
+    return part
+  end
+
+  private function shadowCss(s: UiShadow) returns String
+  do
+    return match s
+      case UiShadow::Unset
+        ""
+      case UiShadow::NoShadow
+        "none"
+      case UiShadow::Xs
+        "0 1px 2px rgba(0,0,0,0.18)"
+      case UiShadow::Sm
+        "0 1px 3px rgba(0,0,0,0.24),0 1px 2px rgba(0,0,0,0.16)"
+      case UiShadow::Md
+        "0 4px 6px -1px rgba(0,0,0,0.28),0 2px 4px -2px rgba(0,0,0,0.2)"
+      case UiShadow::Lg
+        "0 10px 15px -3px rgba(0,0,0,0.34),0 4px 6px -4px rgba(0,0,0,0.22)"
+      case UiShadow::Xl
+        "0 20px 25px -5px rgba(0,0,0,0.42),0 8px 10px -6px rgba(0,0,0,0.26)"
+      case UiShadow::Inner
+        "inset 0 2px 4px 0 rgba(0,0,0,0.3)"
+      case UiShadow::Glow
+        "0 0 24px rgba(59,130,246,0.35),0 0 8px rgba(59,130,246,0.2)"
+    end
+  end
+
+  private function displayCss(d: UiDisplay) returns String
+  do
+    return match d
+      case UiDisplay::Unset
+        ""
+      case UiDisplay::Hidden
+        "display:none"
+      case UiDisplay::Block
+        "display:block"
+      case UiDisplay::FlexRow
+        "display:flex;flex-direction:row"
+      case UiDisplay::FlexCol
+        "display:flex;flex-direction:column"
+      case UiDisplay::Grid
+        "display:grid"
+    end
+  end
+
+  private function transitionCss(t: UiTransition) returns String
+  do
+    return match t
+      case UiTransition::Unset
+        ""
+      case UiTransition::NoTransition
+        "none"
+      case UiTransition::Fast
+        "all 120ms cubic-bezier(0.2,0.7,0.2,1)"
+      case UiTransition::Normal
+        "all 200ms cubic-bezier(0.2,0.7,0.2,1)"
+      case UiTransition::Slow
+        "all 360ms cubic-bezier(0.2,0.7,0.2,1)"
+      case UiTransition::Spring
+        "all 320ms cubic-bezier(0.34,1.56,0.64,1)"
+    end
+  end
+
+  private function animationCss(a: UiAnimation) returns String
+  do
+    return match a
+      case UiAnimation::Unset
+        ""
+      case UiAnimation::FadeIn
+        "spur-fade-in 360ms var(--spur-ease) both"
+      case UiAnimation::SlideUp
+        "spur-slide-up 420ms var(--spur-ease) both"
+      case UiAnimation::SlideDown
+        "spur-slide-down 420ms var(--spur-ease) both"
+      case UiAnimation::ScaleIn
+        "spur-scale-in 320ms var(--spur-ease) both"
+      case UiAnimation::Float
+        "spur-float 3000ms var(--spur-ease) infinite"
+      case UiAnimation::Pulse
+        "spur-pulse 2000ms var(--spur-ease) infinite"
+    end
+  end
+
+  private function mediaQueryPrefix(q: MediaQuery) returns String effects [alloc]
+  do
+    return match q
+      case MediaQuery::MinWidth(px)
+        "@media (min-width:" + iStr(clampRange(px, 1, 10000)) + "px)"
+      case MediaQuery::MaxWidth(px)
+        "@media (max-width:" + iStr(clampRange(px, 1, 10000)) + "px)"
+      case MediaQuery::WidthBetween(minPx, maxPx)
+        let lo = clampRange(minPx, 1, 10000)
+        let hi = clampRange(maxPx, 1, 10000)
+        if lo <= hi
+          "@media (min-width:" + iStr(lo) + "px) and (max-width:" + iStr(hi) + "px)"
+        else
+          ""
+        end
+      case MediaQuery::ContainerMin(px)
+        "@container (min-width:" + iStr(clampRange(px, 1, 10000)) + "px)"
+      case MediaQuery::ContainerMax(px)
+        "@container (max-width:" + iStr(clampRange(px, 1, 10000)) + "px)"
+      case MediaQuery::Touch
+        "@media (pointer:coarse)"
+      case MediaQuery::Mouse
+        "@media (pointer:fine)"
+      case MediaQuery::Portrait
+        "@media (orientation:portrait)"
+      case MediaQuery::Landscape
+        "@media (orientation:landscape)"
+      case MediaQuery::PrefersDark
+        "@media (prefers-color-scheme:dark)"
+      case MediaQuery::PrefersLight
+        "@media (prefers-color-scheme:light)"
+      case MediaQuery::ReducedMotion
+        "@media (prefers-reduced-motion:reduce)"
+      case MediaQuery::HighContrast
+        "@media (prefers-contrast:more)"
+    end
+  end
+
+  function compileStylePatchDecls(p: StylePatch) returns String effects [alloc]
+  do
+    if isPatchEmpty(p)
+      return ""
+    end
+    var out = bytesNew()
+    pushDecl(edit out, "background-color", formatColor(p.bg))
+    pushDecl(edit out, "color", formatColor(p.fg))
+    pushDecl(edit out, "border-color", formatColor(p.borderColor))
+    if p.gradient.hasGradient
+      let g = p.gradient
+      let f = formatColor(g.from)
+      let t = formatColor(g.to)
+      let deg = iStr(clampRange(g.angle, -360, 360))
+      if g.kind == UiGradientKind::Radial
+        pushRawDecl(edit out, stringLength(f) > 0 and stringLength(t) > 0, "background-image:radial-gradient(circle," + f + "," + t + ")")
+      else if g.kind == UiGradientKind::Linear3
+        let v = formatColor(g.via)
+        pushRawDecl(edit out, stringLength(f) > 0 and stringLength(v) > 0 and stringLength(t) > 0, "background-image:linear-gradient(" + deg + "deg," + f + "," + v + "," + t + ")")
+      else if g.kind == UiGradientKind::Linear
+        pushRawDecl(edit out, stringLength(f) > 0 and stringLength(t) > 0, "background-image:linear-gradient(" + deg + "deg," + f + "," + t + ")")
+      end
+    end
+    pushRawDecl(edit out, p.textGradient, "background-clip:text;-webkit-background-clip:text;color:transparent")
+    pushRawDecl(edit out, p.borderW >= 0, "border-width:" + iStr(clampRange(p.borderW, 0, 16)) + "px")
+    pushDecl(edit out, "border-style", borderStyleName(p.borderStyle))
+    pushDecl(edit out, "box-shadow", shadowCss(p.shadow))
+    pushRawDecl(edit out, p.opacity >= 0, "opacity:" + fmtHundredths(clampRange(p.opacity, 0, 100)))
+    pushRawDecl(edit out, p.blur >= 0, "filter:blur(" + iStr(clampRange(p.blur, 0, 40)) + "px)")
+    pushRawDecl(edit out, p.backdropBlur >= 0, "-webkit-backdrop-filter:blur(" + iStr(clampRange(p.backdropBlur, 0, 40)) + "px);backdrop-filter:blur(" + iStr(clampRange(p.backdropBlur, 0, 40)) + "px)")
+    pushRawDecl(edit out, p.radiusPx >= 0, "border-radius:" + iStr(clampRange(p.radiusPx, 0, 999)) + "px")
+    pushLen(edit out, "width", "", p.w)
+    pushLen(edit out, "height", "", p.h)
+    pushLen(edit out, "min-width", "", p.minW)
+    pushLen(edit out, "max-width", "", p.maxW)
+    pushLen(edit out, "min-height", "", p.minH)
+    pushLen(edit out, "max-height", "", p.maxH)
+    pushLen(edit out, "padding-left", "padding-right", p.padX)
+    pushLen(edit out, "padding-top", "padding-bottom", p.padY)
+    pushLen(edit out, "padding-top", "", p.padT)
+    pushLen(edit out, "padding-right", "", p.padR)
+    pushLen(edit out, "padding-bottom", "", p.padB)
+    pushLen(edit out, "padding-left", "", p.padL)
+    pushLen(edit out, "margin", "", p.m)
+    pushLen(edit out, "margin-left", "margin-right", p.mX)
+    pushLen(edit out, "margin-top", "margin-bottom", p.mY)
+    pushLen(edit out, "margin-top", "", p.mT)
+    pushLen(edit out, "margin-right", "", p.mR)
+    pushLen(edit out, "margin-bottom", "", p.mB)
+    pushLen(edit out, "margin-left", "", p.mL)
+    pushLen(edit out, "top", "", p.top)
+    pushLen(edit out, "right", "", p.right)
+    pushLen(edit out, "bottom", "", p.bottom)
+    pushLen(edit out, "left", "", p.left)
+    pushDecl(edit out, "aspect-ratio", aspectName(p.aspect))
+    pushRawDecl(edit out, p.gapPx >= 0, "gap:" + iStr(clampRange(p.gapPx, 0, 256)) + "px")
+    pushRawDecl(edit out, true, displayCss(p.display))
+    pushRawDecl(edit out, p.cols > 0, "grid-template-columns:repeat(" + iStr(clampRange(p.cols, 1, 12)) + ",minmax(0,1fr))")
+    pushRawDecl(edit out, p.colSpan > 0, "grid-column:span " + iStr(clampRange(p.colSpan, 1, 12)) + " / span " + iStr(clampRange(p.colSpan, 1, 12)))
+    pushRawDecl(edit out, p.rowSpan > 0, "grid-row:span " + iStr(clampRange(p.rowSpan, 1, 12)) + " / span " + iStr(clampRange(p.rowSpan, 1, 12)))
+    pushDecl(edit out, "position", positionName(p.pos))
+    pushRawDecl(edit out, p.hasZ, "z-index:" + iStr(clampRange(p.z, -10, 9999)))
+    pushDecl(edit out, "overflow", overflowName(p.overflow))
+    pushRawDecl(edit out, p.shrink == 0 or p.shrink == 1, "flex-shrink:" + iStr(p.shrink))
+    pushRawDecl(edit out, p.container, "container-type:inline-size")
+    pushDecl(edit out, "text-align", textAlignName(p.textAlign))
+    pushRawDecl(edit out, p.fontPx > 0, "font-size:" + iStr(clampRange(p.fontPx, 8, 144)) + "px")
+    pushRawDecl(edit out, p.lineH > 0, "line-height:" + fmtHundredths(clampRange(p.lineH, 80, 300)))
+    pushRawDecl(edit out, p.hasTrack, "letter-spacing:" + fmtHundredths(clampRange(p.track, -20, 50)) + "em")
+    pushRawDecl(edit out, p.lineClamp > 0, "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:" + iStr(clampRange(p.lineClamp, 1, 12)) + ";overflow:hidden")
+    pushRawDecl(edit out, p.italic, "font-style:italic")
+    pushRawDecl(edit out, p.underline, "text-decoration:underline")
+    pushRawDecl(edit out, p.uppercase, "text-transform:uppercase")
+    pushRawDecl(edit out, p.truncate, "overflow:hidden;text-overflow:ellipsis;white-space:nowrap")
+    pushDecl(edit out, "cursor", cursorName(p.cursor))
+    pushDecl(edit out, "transition", transitionCss(p.transition))
+    pushDecl(edit out, "animation", animationCss(p.anim))
+    pushRawDecl(edit out, p.animDelayMs >= 0, "animation-delay:" + iStr(clampRange(p.animDelayMs, 0, 5000)) + "ms")
+    var tf = appendTf("", p.hasTx, "translateX(" + iStr(clampRange(p.tx, -2000, 2000)) + "px)")
+    tf = appendTf(tf, p.hasTy, "translateY(" + iStr(clampRange(p.ty, -2000, 2000)) + "px)")
+    tf = appendTf(tf, p.hasRot, "rotate(" + iStr(clampRange(p.rot, -360, 360)) + "deg)")
+    tf = appendTf(tf, p.scale > 0, "scale(" + fmtHundredths(clampRange(p.scale, 50, 200)) + ")")
+    pushDecl(edit out, "transform", tf)
+    return finishBytes(take out)
+  end
+
+  private function fnv1a32Hex(s: String) returns String effects [alloc]
+  do
+    var h: UInt32 = 2166136261
+    for i in 0..stringLength(s)
+      h = wrappingMul(h ^ stringByteAt(s, i) as UInt32, 16777619 as UInt32)
+    end
+    var out = bytesNew()
+    for j in 0..8
+      let nib = (h >> ((7 - j) * 4) as UInt32 & 15 as UInt32) as Int
+      bytesPush(edit out, stringByteAt("0123456789abcdef", nib) as UInt8)
+    end
+    return finishBytes(take out)
+  end
+
+  private function findStr(xs: List<String>, target: String) returns Int
+  do
+    for i in 0..listLength(xs)
+      if listGet(xs, i) == target
+        return i
+      end
+    end
+    return -1
+  end
+
+  private function pushRule(edit out: Bytes, open: String, decls: String, close: String) effects [alloc]
+  do
+    if stringLength(decls) > 0
+      pushStr(edit out, open + decls + close)
+    end
+  end
+
+  function collectResponsiveStyle(edit col: SsrCssCollector, rs: ResponsiveStyle) returns String effects [alloc]
+  do
+    if isResponsiveEmpty(rs)
+      return ""
+    end
+    let dBase = compileStylePatchDecls(rs.base)
+    let dHover = compileStylePatchDecls(rs.hover)
+    let dFocus = compileStylePatchDecls(rs.focus)
+    let dActive = compileStylePatchDecls(rs.active)
+    let dSm = compileStylePatchDecls(rs.sm)
+    let dMd = compileStylePatchDecls(rs.md)
+    let dLg = compileStylePatchDecls(rs.lg)
+    let dXl = compileStylePatchDecls(rs.xl)
+    var rPrefixes: List<String> = listNew()
+    var rDecls: List<String> = listNew()
+    for i in 0..clampRange(listLength(rs.rules), 0, 128)
+      if listLength(rPrefixes) < 32
+        let entry = listGet(rs.rules, i)
+        let pref = mediaQueryPrefix(entry.query)
+        if stringLength(pref) > 0
+          let decls = compileStylePatchDecls(entry.patch)
+          if stringLength(decls) > 0
+            listPush(edit rPrefixes, pref)
+            listPush(edit rDecls, decls)
+          end
+        end
+      end
+    end
+    let coreKey = dBase + "|" + dHover + "|" + dFocus + "|" + dActive + "|" + dSm + "|" + dMd + "|" + dLg + "|" + dXl
+    var cls = ""
+    if coreKey != "|||||||" or listLength(rPrefixes) > 0
+      var keyBuf = bytesNew()
+      pushStr(edit keyBuf, coreKey)
+      for i in 0..listLength(rPrefixes)
+        pushStr(edit keyBuf, "|" + listGet(rPrefixes, i) + "=" + listGet(rDecls, i))
+      end
+      let canonicalKey = finishBytes(take keyBuf)
+      let hit = findStr(col.keys, canonicalKey)
+      if hit >= 0
+        cls = listGet(col.classes, hit)
+      else
+        let baseCls = "spur-x-" + fnv1a32Hex(canonicalKey)
+        cls = baseCls
+        var suffix = 1
+        while findStr(col.classes, cls) >= 0
+          cls = baseCls + "-" + iStr(suffix)
+          suffix = suffix + 1
+        end
+        listPush(edit col.keys, canonicalKey)
+        listPush(edit col.classes, cls)
+        pushRule(edit col.css, "." + cls + "{", dBase, "}\n")
+        pushRule(edit col.css, "." + cls + ":hover{", dHover, "}\n")
+        pushRule(edit col.css, "." + cls + ":focus-visible{", dFocus, "}\n")
+        pushRule(edit col.css, "." + cls + ":active{", dActive, "}\n")
+        pushRule(edit col.css, "@media (min-width:640px){." + cls + "{", dSm, "}}\n")
+        pushRule(edit col.css, "@media (min-width:768px){." + cls + "{", dMd, "}}\n")
+        pushRule(edit col.css, "@media (min-width:1024px){." + cls + "{", dLg, "}}\n")
+        pushRule(edit col.css, "@media (min-width:1280px){." + cls + "{", dXl, "}}\n")
+        for i in 0..listLength(rPrefixes)
+          pushRule(edit col.css, listGet(rPrefixes, i) + "{." + cls + "{", listGet(rDecls, i), "}}\n")
+        end
+      end
+    end
+    let _ = listDrop(take rPrefixes)
+    let _ = listDrop(take rDecls)
+    return cls
+  end
+end

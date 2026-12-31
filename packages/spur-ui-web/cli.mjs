@@ -10,10 +10,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createDevServer } from "./dev_server.mjs";
+import { prerenderWasmRoutes } from "./ssr.mjs";
 
 const PACKAGE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PREVIOUS_BUNDLE_MARKER = "web-manifest.json";
-const NODE_ONLY_FILES = new Set(["cli.mjs", "dev_server.mjs"]);
+const NODE_ONLY_FILES = new Set(["cli.mjs", "dev_server.mjs", "ssr.mjs"]);
 let stagingSeq = 0;
 
 export const RESERVED_OUTPUTS = Object.freeze([
@@ -121,6 +122,36 @@ function faviconMimeType(relPath) {
   return "image/x-icon";
 }
 
+function escapeStyleText(raw) {
+  return String(raw).replaceAll("</", "<\\/");
+}
+
+function normalizePrerenderRoute(rawRoute) {
+  if (typeof rawRoute !== "string" || rawRoute.length === 0 || rawRoute.length > 256) {
+    throw new Error(`prerender route must be a non-empty string up to 256 characters: ${rawRoute}`);
+  }
+  if (!rawRoute.startsWith("/")) {
+    throw new Error(`prerender route must start with \`/\`: ${rawRoute}`);
+  }
+  if (hasControlChars(rawRoute) || /[\s"'`<>\\?#]/.test(rawRoute)) {
+    throw new Error(`prerender route contains disallowed characters: ${rawRoute}`);
+  }
+  const trimmed = rawRoute.replace(/^\/+|\/+$/g, "");
+  if (trimmed === "") {
+    return { route: "/", relPath: "" };
+  }
+  const segs = trimmed.split("/");
+  for (const seg of segs) {
+    if (seg === "" || seg === "." || seg === "..") {
+      throw new Error(`prerender route contains invalid path segment \`${seg}\`: ${rawRoute}`);
+    }
+  }
+  if (isReservedOutputName(segs[0])) {
+    throw new Error(`prerender route collides with reserved output \`${segs[0].toLowerCase()}\`: ${rawRoute}`);
+  }
+  return { route: `/${segs.join("/")}`, relPath: `${segs.join("/")}/index.html` };
+}
+
 export function renderIndexHtml({
   title = "Spur App",
   base = "/",
@@ -129,6 +160,7 @@ export function renderIndexHtml({
   fullscreen = false,
   stylesheets = [],
   prerenderHtml = "",
+  prerenderCss = "",
 } = {}) {
   const descLine = description
     ? `<meta name="description" content="${escapeHtmlText(description)}">\n`
@@ -139,6 +171,10 @@ export function renderIndexHtml({
   const extraSheets = stylesheets
     .map((sheet) => `<link rel="stylesheet" href="./${escapeHtmlText(sheet)}">\n`)
     .join("");
+  const ssrCss = typeof prerenderCss === "string" ? prerenderCss : "";
+  const ssrStyleLine = ssrCss.length > 0
+    ? `<style data-spur-ssr-sheet="1">${escapeStyleText(ssrCss)}</style>\n`
+    : "";
   const viewport = fullscreen
     ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     : "width=device-width, initial-scale=1";
@@ -155,7 +191,7 @@ export function renderIndexHtml({
 <meta name="viewport" content="${viewport}">
 ${descLine}<title>${escapeHtmlText(title)}</title>
 ${iconLine}<link rel="stylesheet" href="./spur-ui-web/apollo.css">
-${extraSheets}<link rel="modulepreload" href="./spur-ui-web/app.mjs">
+${extraSheets}${ssrStyleLine}<link rel="modulepreload" href="./spur-ui-web/app.mjs">
 <link rel="modulepreload" href="./app.wasm.mjs">
 </head>
 ${bodyTag}
@@ -326,6 +362,8 @@ export function stageWebDist({
   stylesheets = [],
   appEntries = [],
   prerenderHtml = "",
+  prerenderCss = "",
+  prerenderRoutes = null,
 } = {}) {
   if (typeof outDir !== "string" || outDir.trim() === "") {
     throw new Error("stageWebDist requires outDir");
@@ -339,6 +377,40 @@ export function stageWebDist({
   }
   if (typeof prerenderHtml !== "string") {
     throw new Error("prerenderHtml must be a string");
+  }
+  if (typeof prerenderCss !== "string") {
+    throw new Error("prerenderCss must be a string");
+  }
+
+  // Validate prerenderRoutes upfront before touching disk.
+  let rootRouteEntry = null;
+  const extraRoutePages = [];
+  if (prerenderRoutes !== null && prerenderRoutes !== undefined) {
+    const entries = prerenderRoutes instanceof Map
+      ? Array.from(prerenderRoutes.entries())
+      : (typeof prerenderRoutes === "object" && !Array.isArray(prerenderRoutes)
+        ? Object.entries(prerenderRoutes)
+        : null);
+    if (entries === null) {
+      throw new Error("prerenderRoutes must be a Map or plain object");
+    }
+    const seenRoutes = new Set();
+    for (const [rawRoute, payload] of entries) {
+      const { route, relPath } = normalizePrerenderRoute(rawRoute);
+      if (seenRoutes.has(route.toLowerCase())) {
+        throw new Error(`duplicate prerender route: ${route}`);
+      }
+      seenRoutes.add(route.toLowerCase());
+      const entry = {
+        route,
+        relPath,
+        title: typeof payload?.title === "string" && payload.title.length > 0 ? payload.title : title,
+        html: typeof payload?.html === "string" ? payload.html : "",
+        css: typeof payload?.css === "string" ? payload.css : "",
+      };
+      if (route === "/") rootRouteEntry = entry;
+      else extraRoutePages.push(entry);
+    }
   }
 
   const normalizedFavicon = favicon ? validateLinkPath(favicon, FAVICON_EXTS, "favicon") : "";
@@ -437,18 +509,41 @@ export function stageWebDist({
     }
     copiedAssets.sort();
 
+    const rootTitle = rootRouteEntry ? rootRouteEntry.title : title;
+    const rootHtml = prerenderHtml.length > 0 ? prerenderHtml : (rootRouteEntry?.html ?? "");
+    const rootCss = prerenderCss.length > 0 ? prerenderCss : (rootRouteEntry?.css ?? "");
+
     const indexHtml = renderIndexHtml({
-      title,
+      title: rootTitle,
       base,
       description,
       favicon: normalizedFavicon,
       fullscreen: Boolean(fullscreen),
       stylesheets: normalizedSheets,
-      prerenderHtml,
+      prerenderHtml: rootHtml,
+      prerenderCss: rootCss,
     });
     fs.writeFileSync(path.join(stagingDir, "index.html"), indexHtml, "utf8");
     fs.writeFileSync(path.join(stagingDir, "404.html"), indexHtml, "utf8");
     fs.writeFileSync(path.join(stagingDir, "_redirects"), renderRedirects(base), "utf8");
+
+    const prerenderedRoutes = rootRouteEntry ? ["/"] : [];
+    for (const page of extraRoutePages) {
+      const routeHtml = renderIndexHtml({
+        title: page.title,
+        base,
+        description,
+        favicon: normalizedFavicon,
+        fullscreen: Boolean(fullscreen),
+        stylesheets: normalizedSheets,
+        prerenderHtml: page.html,
+        prerenderCss: page.css,
+      });
+      const destPath = path.join(stagingDir, page.relPath);
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      fs.writeFileSync(destPath, routeHtml, "utf8");
+      prerenderedRoutes.push(page.route);
+    }
 
     const manifestJson = renderWebManifestJson({
       title,
@@ -489,6 +584,7 @@ export function stageWebDist({
       outDir: absOut,
       runtimeFiles,
       assets: copiedAssets,
+      prerenderedRoutes,
       manifest: JSON.parse(manifestJson),
     };
   } finally {
@@ -604,6 +700,8 @@ export function parseArgs(argv) {
     assets: [],
     stylesheets: [],
     prerenderHtml: "",
+    prerender: false,
+    routes: [],
     stageOnly: false,
     spurBin: process.env.SPUR_BIN || "spur3",
     stdlib: process.env.SPUR_STDLIB || "",
@@ -673,6 +771,18 @@ export function parseArgs(argv) {
       case "--prerender-html":
         opts.prerenderHtml = nextVal(token);
         break;
+      case "--prerender":
+        opts.prerender = true;
+        i += 1;
+        break;
+      case "--routes": {
+        const raw = nextVal(token);
+        for (const part of raw.split(",")) {
+          const trimmed = part.trim();
+          if (trimmed.length > 0) opts.routes.push(trimmed);
+        }
+        break;
+      }
       case "--stage-only":
         opts.stageOnly = true;
         i += 1;
@@ -730,6 +840,8 @@ Common options:
   --asset PATH         Additional static asset file or directory (repeatable)
   --stylesheet PATH    Additional .css stylesheet path (repeatable)
   --prerender-html F   HTML fragment file to inject inside #app (data-spur-ssr=1)
+  --prerender          Automatically prerender compiled WASM routes into Zero-FOUC HTML+CSS
+  --routes LIST        Comma-separated routes for --prerender (default: /)
   --stage-only         Skip invoking spur3 compiler during \`build\`
   --spur-bin PATH      Path to spur3 binary (default: spur3)
   --stdlib DIR         Path to Spur stdlib directory
@@ -787,6 +899,22 @@ async function runCli(argv) {
       const prerenderHtml = opts.prerenderHtml
         ? fs.readFileSync(path.resolve(opts.prerenderHtml), "utf8")
         : "";
+      let prerenderRoutes = null;
+      if (opts.prerender) {
+        const absWasm = wasmPath ? path.resolve(wasmPath) : "";
+        const resolvedLoader = loaderPath
+          ? path.resolve(loaderPath)
+          : (absWasm && fs.existsSync(`${absWasm}.mjs`) ? `${absWasm}.mjs` : "");
+        if (!absWasm || !resolvedLoader || !fs.existsSync(absWasm) || !fs.existsSync(resolvedLoader)) {
+          throw new Error("--prerender requires compiled app.wasm and app.wasm.mjs");
+        }
+        const routeList = opts.routes.length > 0 ? opts.routes : ["/"];
+        prerenderRoutes = await prerenderWasmRoutes({
+          wasmPath: absWasm,
+          loaderPath: resolvedLoader,
+          routes: routeList,
+        });
+      }
       const staged = stageWebDist({
         outDir: opts.outDir,
         title: opts.title,
@@ -800,6 +928,7 @@ async function runCli(argv) {
         assets: opts.assets,
         stylesheets: opts.stylesheets,
         prerenderHtml,
+        prerenderRoutes,
       });
       console.log(
         `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s))`,

@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { mountSpurApp } from "../app.mjs";
 import { resolveSpurApp } from "../app_boot.mjs";
+import { KIND_BY_ID, OP } from "../binary_patch.mjs";
+import { fire, mount } from "./dom_shim.mjs";
 import { mockFetch, mockStorage, settle, win } from "./cmds_mocks.mjs";
 
 export const cases = [];
@@ -256,4 +258,288 @@ test("resolveSpurApp marshals JS strings <-> Spur WASM heap blocks with zero lea
   assert.ok(JSON.parse(frameStr).v === 1);
   assert.equal(live.size, 0);
   app.destroy();
+});
+
+const binEnc = new TextEncoder();
+const KIND_ID = Object.fromEntries(KIND_BY_ID.map((k, i) => [k, i]));
+
+function encodeTestPatch(ops) {
+  const chunks = [];
+  const pushU8 = (v) => chunks.push(Uint8Array.of(v & 0xff));
+  const pushU16 = (v) => chunks.push(Uint8Array.of(v & 0xff, (v >>> 8) & 0xff));
+  const pushU32 = (v) => chunks.push(Uint8Array.of(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff));
+  const pushStr = (s) => {
+    const b = binEnc.encode(s ?? "");
+    pushU32(b.byteLength);
+    if (b.byteLength > 0) chunks.push(b);
+  };
+  chunks.push(Uint8Array.of(0x53, 0x50, 0x42, 0x50));
+  pushU16(1);
+  pushU16(0);
+  pushU32(ops.length);
+  for (const op of ops) {
+    pushU8(op.op);
+    if (op.op === OP.CREATE_NODE) {
+      pushU32(op.nodeId);
+      pushU8(op.kindId);
+      for (const s of [op.key, op.id, op.text, op.href, op.src, op.alt, op.placeholder, op.value]) pushStr(s);
+      pushU8(op.flags ?? 0);
+      pushU8(op.level ?? 0);
+      pushStr(op.aria);
+      pushStr(op.styleJson);
+    } else if (op.op === OP.SET_TEXT) {
+      pushU32(op.nodeId);
+      pushStr(op.text);
+    } else if (op.op === OP.SET_SX) {
+      pushU32(op.nodeId);
+      pushStr(op.sxJson);
+    } else if (op.op === OP.APPEND_CHILD) {
+      pushU32(op.parentId);
+      pushU32(op.childId);
+    } else if (op.op === OP.SET_ROOT) {
+      pushU32(op.rootId);
+    }
+  }
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
+}
+
+function encodeTestFrame({ title = "", hasState = false, state = "", cmds = [], ops = [] }) {
+  const patch = encodeTestPatch(ops);
+  const chunks = [];
+  const pushU16 = (v) => chunks.push(Uint8Array.of(v & 0xff, (v >>> 8) & 0xff));
+  const pushU32 = (v) => chunks.push(Uint8Array.of(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff));
+  const pushStr = (s) => {
+    const b = binEnc.encode(s ?? "");
+    pushU32(b.byteLength);
+    if (b.byteLength > 0) chunks.push(b);
+  };
+  chunks.push(Uint8Array.of(0x53, 0x50, 0x42, 0x46));
+  pushU16(1);
+  pushU16(hasState ? 1 : 0);
+  pushStr(title);
+  pushStr(hasState ? state : "");
+  pushStr(JSON.stringify(cmds));
+  pushU32(patch.byteLength);
+  chunks.push(patch);
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
+}
+
+test("mountSpurApp runs live SPBF/SPBP binary patch transport with WASM heap Bytes ABI and zero leaks", async () => {
+  const dec = new TextDecoder();
+  const memory = { buffer: new ArrayBuffer(65536) };
+  let nextAddr = 1024;
+  const live = new Set();
+
+  function spur_allocate(size, managed, length) {
+    const ptr = nextAddr;
+    nextAddr += (16 + size + 15) & ~15;
+    const view = new DataView(memory.buffer);
+    view.setInt32(ptr, 1, true);
+    view.setUint32(ptr + 4, 0, true);
+    view.setUint32(ptr + 8, managed, true);
+    view.setUint32(ptr + 12, length, true);
+    live.add(ptr);
+    return ptr;
+  }
+  function spur_release(ptr) {
+    if (ptr === 0) return;
+    const view = new DataView(memory.buffer);
+    const rc = view.getInt32(ptr, true);
+    if (rc <= 0) return;
+    view.setInt32(ptr, rc - 1, true);
+    if (rc === 1) live.delete(ptr);
+  }
+  function readStr(ptr) {
+    if (ptr === 0) return "";
+    const len = new DataView(memory.buffer).getUint32(ptr + 12, true);
+    return dec.decode(new Uint8Array(memory.buffer, ptr + 16, len));
+  }
+  function allocBytes(bytes) {
+    if (bytes.byteLength === 0) return 0;
+    const ptr = spur_allocate(bytes.byteLength, 0, bytes.byteLength);
+    new Uint8Array(memory.buffer, ptr + 16, bytes.byteLength).set(bytes);
+    return ptr;
+  }
+
+  const seen = [];
+  const rawWasm = {
+    memory,
+    spur_allocate,
+    spur_release,
+    "demo::bin::spurAppInitBin": (pathPtr) => {
+      const path = readStr(pathPtr);
+      seen.push(["initBin", path]);
+      return allocBytes(encodeTestFrame({
+        title: "Bin Init",
+        hasState: true,
+        state: "0",
+        ops: [
+          { op: OP.CREATE_NODE, nodeId: 0, kindId: KIND_ID.col },
+          { op: OP.CREATE_NODE, nodeId: 1, kindId: KIND_ID.text, text: `Path ${path}` },
+          { op: OP.SET_SX, nodeId: 1, sxJson: '{"base":{"fg":"#10b981"}}' },
+          { op: OP.CREATE_NODE, nodeId: 2, kindId: KIND_ID.button, id: "inc", text: "Count 0" },
+          { op: OP.APPEND_CHILD, parentId: 0, childId: 1 },
+          { op: OP.APPEND_CHILD, parentId: 0, childId: 2 },
+          { op: OP.SET_ROOT, rootId: 0 },
+        ],
+      }));
+    },
+    "demo::bin::spurAppEventBin": (statePtr, evPtr) => {
+      const st = readStr(statePtr);
+      const ev = JSON.parse(readStr(evPtr));
+      seen.push(["eventBin", st, ev.kind, ev.id]);
+      if (ev.kind === "click" && ev.id === "inc") {
+        const next = String(Number(st) + 1);
+        return allocBytes(encodeTestFrame({
+          title: `Bin Count ${next}`,
+          hasState: true,
+          state: next,
+          cmds: [{ k: "kv_set", id: "save", key: "n", value: next }],
+          ops: [{ op: OP.SET_TEXT, nodeId: 2, text: `Count ${next}` }],
+        }));
+      }
+      return 0;
+    },
+  };
+
+  const { doc, root } = mount();
+  const storage = mockStorage();
+  const app = await mountSpurApp({
+    root,
+    spur: rawWasm,
+    doc,
+    win: win(),
+    router: { navigate() {}, currentPath: () => "/bin" },
+    cmdOptions: { storage },
+  });
+
+  assert.equal(app.transport, "binary");
+  assert.equal(doc.title, "Bin Init");
+  assert.equal(app.appState, "0");
+  assert.equal(live.size, 0, "all WASM heap handles released after initBin");
+  const col = root.firstChild;
+  assert.equal(col.childNodes[0].textContent, "Path /bin");
+  assert.ok(col.childNodes[0].className.includes("spur-x-"));
+  const btn = col.childNodes[1];
+  assert.equal(btn.textContent, "Count 0");
+
+  // Trigger real delegated click event -> O(1) SetText patch + kv_set cmd + state threading
+  fire(btn, "click");
+  await settle(4);
+  assert.equal(col.childNodes[1], btn, "element identity preserved across binary patch");
+  assert.equal(btn.textContent, "Count 1");
+  assert.equal(doc.title, "Bin Count 1");
+  assert.equal(app.appState, "1");
+  assert.equal(storage.map.get("spur:n"), "1", "cmds from SPBF binary frame executed");
+  assert.equal(live.size, 0, "all WASM heap handles released after eventBin");
+  assert.deepEqual(seen.slice(0, 2), [["initBin", "/bin"], ["eventBin", "0", "click", "inc"]]);
+  app.destroy();
+
+  // Explicit transport: "json" forces JSON mode even when *Bin exports exist
+  const dualApp = {
+    spurAppInit: () => JSON.stringify({ v: 1, title: "JSON Forced", tree: { k: "text", text: "json-ok" }, cmds: [] }),
+    spurAppEvent: () => "",
+    spurAppInitBin: () => { throw new Error("must not call initBin when transport === json"); },
+    spurAppEventBin: () => { throw new Error("must not call eventBin when transport === json"); },
+  };
+  const { doc: jDoc, root: jRoot } = mount();
+  const forced = await mountSpurApp({
+    root: jRoot,
+    spur: dualApp,
+    transport: "json",
+    doc: jDoc,
+    win: win(),
+    router: { navigate() {}, currentPath: () => "/" },
+  });
+  assert.equal(forced.transport, "json");
+  assert.equal(jDoc.title, "JSON Forced");
+  assert.equal(jRoot.firstChild.textContent, "json-ok");
+  forced.destroy();
+});
+
+test("zero-flicker hydration removes <style data-spur-ssr-sheet=\"1\"> after live sheet renders", async () => {
+  // 1) JSON mode handoff
+  {
+    const { doc, root } = mount();
+    const ssrStyle = doc.createElement("style");
+    ssrStyle.setAttribute("data-spur-ssr-sheet", "1");
+    ssrStyle.appendChild(doc.createTextNode(".spur-x-ssr{color:#fff}"));
+    doc.head.appendChild(ssrStyle);
+    root.setAttribute("data-spur-ssr", "1");
+    const placeholder = doc.createElement("p");
+    placeholder.textContent = "SSR";
+    root.appendChild(placeholder);
+
+    const spur = {
+      spurAppInit: () => JSON.stringify({
+        v: 1,
+        title: "Hydrated JSON",
+        tree: { k: "box", sx: { base: { bg: "#112233" } }, c: [{ k: "text", text: "Live" }] },
+        cmds: [],
+      }),
+      spurAppEvent: () => "",
+    };
+
+    const app = await mountSpurApp({
+      root,
+      spur,
+      doc,
+      win: win(),
+      router: { navigate() {}, currentPath: () => "/" },
+    });
+
+    assert.equal(root.hasAttribute("data-spur-ssr"), false);
+    assert.equal(root.getAttribute("data-spur-hydrated"), "1");
+    assert.equal(doc.head.querySelector('style[data-spur-ssr-sheet="1"]'), null, "SSR sheet removed after live patchTree");
+    const liveSheet = doc.head.querySelector('style[data-spur-custom-styles="1"]');
+    assert.ok(liveSheet, "live custom style sheet populated before SSR sheet removal");
+    assert.match(liveSheet.textContent, /background-color:#112233/);
+    app.destroy();
+  }
+
+  // 2) Binary mode handoff
+  {
+    const { doc, root } = mount();
+    const ssrStyle = doc.createElement("style");
+    ssrStyle.setAttribute("data-spur-ssr-sheet", "1");
+    ssrStyle.appendChild(doc.createTextNode(".spur-x-ssr{color:#fff}"));
+    doc.head.appendChild(ssrStyle);
+    root.setAttribute("data-spur-ssr", "1");
+    root.appendChild(doc.createElement("div"));
+
+    const spur = {
+      spurAppInitBin: () => encodeTestFrame({
+        title: "Hydrated Bin",
+        ops: [
+          { op: OP.CREATE_NODE, nodeId: 0, kindId: KIND_ID.box },
+          { op: OP.SET_SX, nodeId: 0, sxJson: '{"base":{"bg":"#334455"}}' },
+          { op: OP.SET_ROOT, rootId: 0 },
+        ],
+      }),
+      spurAppEventBin: () => new Uint8Array(0),
+    };
+
+    const app = await mountSpurApp({
+      root,
+      spur,
+      doc,
+      win: win(),
+      router: { navigate() {}, currentPath: () => "/" },
+    });
+
+    assert.equal(app.transport, "binary");
+    assert.equal(root.hasAttribute("data-spur-ssr"), false);
+    assert.equal(root.getAttribute("data-spur-hydrated"), "1");
+    assert.equal(doc.head.querySelector('style[data-spur-ssr-sheet="1"]'), null, "SSR sheet removed after live applyBinaryPatch");
+    const liveSheet = doc.head.querySelector('style[data-spur-custom-styles="1"]');
+    assert.ok(liveSheet, "live custom style sheet populated in binary mode");
+    assert.match(liveSheet.textContent, /background-color:#334455/);
+    app.destroy();
+  }
 });

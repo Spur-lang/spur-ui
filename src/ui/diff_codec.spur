@@ -1,0 +1,421 @@
+namespace spur.ui.diff
+  use spur::ui
+
+  private function writeTagId(edit w: stdlib::bytes::ByteWriter, tag: Int, id: Int) effects [alloc]
+  do
+    stdlib::bytes::writeU8(edit w, tag as UInt8)
+    stdlib::bytes::writeU32Le(edit w, id as UInt32)
+  end
+
+  private function writeU16Le(edit w: stdlib::bytes::ByteWriter, v: Int) effects [alloc]
+  do
+    stdlib::bytes::writeU8(edit w, (v % 256) as UInt8)
+    stdlib::bytes::writeU8(edit w, (v / 256 % 256) as UInt8)
+  end
+
+  private function writeStr(edit w: stdlib::bytes::ByteWriter, s: String) effects [alloc]
+  do
+    stdlib::bytes::writeU32Le(edit w, stringLength(s) as UInt32)
+    stdlib::bytes::bytesPushString(edit w.data, s)
+  end
+
+  function encodePatchBinary(batch: PatchBatch) returns Bytes effects [alloc]
+  do
+    var w = stdlib::bytes::writerNew()
+    stdlib::bytes::bytesPushString(edit w.data, "SPBP")
+    stdlib::bytes::writeU32Le(edit w, 1 as UInt32)
+    stdlib::bytes::writeU32Le(edit w, listLength(batch.ops) as UInt32)
+    for i in 0..listLength(batch.ops)
+      match listGet(batch.ops, i)
+        case PatchOp::CreateNode(nodeId, kind, key, id, text, href, src, alt, placeholder, value, flags, level, aria, styleJson)
+          writeTagId(edit w, 1, nodeId)
+          stdlib::bytes::writeU8(edit w, nodeKindToId(kind) as UInt8)
+          let ss = [key, id, text, href, src, alt, placeholder, value]
+          for s in 0..8
+            writeStr(edit w, arrayGet(ss, s))
+          end
+          stdlib::bytes::writeU8(edit w, flags as UInt8)
+          stdlib::bytes::writeU8(edit w, level as UInt8)
+          writeStr(edit w, aria)
+          writeStr(edit w, styleJson)
+        case PatchOp::SetText(nodeId, text)
+          writeTagId(edit w, 2, nodeId)
+          writeStr(edit w, text)
+        case PatchOp::SetValue(nodeId, value)
+          writeTagId(edit w, 3, nodeId)
+          writeStr(edit w, value)
+        case PatchOp::SetFlags(nodeId, flags)
+          writeTagId(edit w, 4, nodeId)
+          stdlib::bytes::writeU8(edit w, flags as UInt8)
+        case PatchOp::SetAttr(nodeId, attrId, val)
+          writeTagId(edit w, 5, nodeId)
+          stdlib::bytes::writeU8(edit w, attrId as UInt8)
+          writeStr(edit w, val)
+        case PatchOp::SetStyle(nodeId, styleJson)
+          writeTagId(edit w, 6, nodeId)
+          writeStr(edit w, styleJson)
+        case PatchOp::AppendChild(parentId, childId)
+          writeTagId(edit w, 7, parentId)
+          stdlib::bytes::writeU32Le(edit w, childId as UInt32)
+        case PatchOp::InsertBefore(parentId, childId, beforeId)
+          writeTagId(edit w, 8, parentId)
+          stdlib::bytes::writeU32Le(edit w, childId as UInt32)
+          stdlib::bytes::writeU32Le(edit w, beforeId as UInt32)
+        case PatchOp::RemoveNode(nodeId)
+          writeTagId(edit w, 9, nodeId)
+        case PatchOp::SetRoot(rootId)
+          writeTagId(edit w, 10, rootId)
+        case PatchOp::SetSx(nodeId, sxJson)
+          writeTagId(edit w, 11, nodeId)
+          writeStr(edit w, sxJson)
+        case PatchOp::SetA11y(nodeId, a11yJson)
+          writeTagId(edit w, 12, nodeId)
+          writeStr(edit w, a11yJson)
+        case PatchOp::SetSvg(nodeId, viewBox, svgPath, shapesJson)
+          writeTagId(edit w, 13, nodeId)
+          writeStr(edit w, viewBox)
+          writeStr(edit w, svgPath)
+          writeStr(edit w, shapesJson)
+        case PatchOp::SetEvMask(nodeId, eventMask)
+          writeTagId(edit w, 14, nodeId)
+          stdlib::bytes::writeU8(edit w, clampEventMask(eventMask) as UInt8)
+      end
+    end
+    return stdlib::bytes::writerFinish(take w)
+  end
+
+  private function rdByte(data: Bytes, edit pos: Int, lo: Int, hi: Int) returns Result<Int, String>
+  do
+    if pos >= bytesLength(data)
+      return Err("truncated")
+    end
+    let v = bytesGet(data, pos) as Int
+    pos = pos + 1
+    if v < lo or v > hi
+      return Err("byte out of range")
+    end
+    return Ok(v)
+  end
+
+  private function rdU16(data: Bytes, edit pos: Int) returns Result<Int, String>
+  do
+    if pos + 2 > bytesLength(data)
+      return Err("truncated")
+    end
+    let v = bytesGet(data, pos) as Int + bytesGet(data, pos + 1) as Int * 256
+    pos = pos + 2
+    return Ok(v)
+  end
+
+  private function rdU32(data: Bytes, edit pos: Int) returns Result<Int, String>
+  do
+    if pos + 4 > bytesLength(data)
+      return Err("truncated")
+    end
+    let v = bytesGet(data, pos) as Int + bytesGet(data, pos + 1) as Int * 256 + bytesGet(data, pos + 2) as Int * 65536 + bytesGet(data, pos + 3) as Int * 16777216
+    pos = pos + 4
+    return Ok(v)
+  end
+
+  private function rdStr(data: Bytes, edit pos: Int) returns Result<String, String> effects [alloc]
+  do
+    let len = try rdU32(data, edit pos)
+    if len < 0 or pos + len > bytesLength(data)
+      return Err("truncated string")
+    end
+    var raw = bytesSlice(data, pos, pos + len)
+    pos = pos + len
+    if isErr(stdlib::utf8::validate(raw))
+      let _ = bytesDrop(take raw)
+      return Err("invalid utf8")
+    end
+    return Ok(stdlib::bytes::bytesIntoString(take raw))
+  end
+
+  private function decodeOp(data: Bytes, edit pos: Int) returns Result<PatchOp, String> effects [alloc]
+  do
+    let tag = try rdByte(data, edit pos, 1, 14)
+    let id = try rdU32(data, edit pos)
+    return match tag
+      case 1
+        Ok(PatchOp::CreateNode(
+          nodeId: id,
+          kind: arrayGet(kindTable(), try rdByte(data, edit pos, 0, 26)),
+          key: try rdStr(data, edit pos),
+          id: try rdStr(data, edit pos),
+          text: try rdStr(data, edit pos),
+          href: try rdStr(data, edit pos),
+          src: try rdStr(data, edit pos),
+          alt: try rdStr(data, edit pos),
+          placeholder: try rdStr(data, edit pos),
+          value: try rdStr(data, edit pos),
+          flags: try rdByte(data, edit pos, 0, 15),
+          level: try rdByte(data, edit pos, 0, 255),
+          aria: try rdStr(data, edit pos),
+          styleJson: try rdStr(data, edit pos),
+        ))
+      case 2
+        Ok(PatchOp::SetText(nodeId: id, text: try rdStr(data, edit pos)))
+      case 3
+        Ok(PatchOp::SetValue(nodeId: id, value: try rdStr(data, edit pos)))
+      case 4
+        Ok(PatchOp::SetFlags(nodeId: id, flags: try rdByte(data, edit pos, 0, 15)))
+      case 5
+        Ok(PatchOp::SetAttr(nodeId: id, attrId: try rdByte(data, edit pos, 1, 8), val: try rdStr(data, edit pos)))
+      case 6
+        Ok(PatchOp::SetStyle(nodeId: id, styleJson: try rdStr(data, edit pos)))
+      case 7
+        Ok(PatchOp::AppendChild(parentId: id, childId: try rdU32(data, edit pos)))
+      case 8
+        Ok(PatchOp::InsertBefore(parentId: id, childId: try rdU32(data, edit pos), beforeId: try rdU32(data, edit pos)))
+      case 9
+        Ok(PatchOp::RemoveNode(nodeId: id))
+      case 10
+        Ok(PatchOp::SetRoot(rootId: id))
+      case 11
+        Ok(PatchOp::SetSx(nodeId: id, sxJson: try rdStr(data, edit pos)))
+      case 12
+        Ok(PatchOp::SetA11y(nodeId: id, a11yJson: try rdStr(data, edit pos)))
+      case 13
+        Ok(PatchOp::SetSvg(
+          nodeId: id,
+          viewBox: try rdStr(data, edit pos),
+          svgPath: try rdStr(data, edit pos),
+          shapesJson: try rdStr(data, edit pos),
+        ))
+      else
+        Ok(PatchOp::SetEvMask(nodeId: id, eventMask: try rdByte(data, edit pos, 0, 15)))
+    end
+  end
+
+  function decodePatchBinary(data: Bytes) returns Result<PatchBatch, String> effects [alloc]
+  do
+    if bytesLength(data) < 12 or bytesGet(data, 0) != 83 or bytesGet(data, 1) != 80 or bytesGet(data, 2) != 66 or bytesGet(data, 3) != 80 or bytesGet(data, 4) != 1 or bytesGet(data, 5) != 0 or bytesGet(data, 6) != 0 or bytesGet(data, 7) != 0
+      return Err("invalid patch header")
+    end
+    var pos = 8
+    let count = try rdU32(data, edit pos)
+    if count < 0 or count as Int64 * 5 > (bytesLength(data) - pos) as Int64
+      return Err("op count exceeds payload")
+    end
+    var ops: List<PatchOp> = listNew()
+    for i in 0..count
+      match decodeOp(data, edit pos)
+        case Ok(op)
+          listPush(edit ops, op)
+        case Err(msg)
+          let _ = listDrop(take ops)
+          return Err(msg)
+      end
+    end
+    if pos != bytesLength(data)
+      let _ = listDrop(take ops)
+      return Err("trailing bytes")
+    end
+    return Ok(PatchBatch(ops: ops))
+  end
+
+  private function cmdStr(edit doc: stdlib::json::JsonDoc, o: Int, k: String, v: String) effects [alloc]
+  do
+    let id = stdlib::json::addString(edit doc, v)
+    let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: k, valueId: id))
+  end
+
+  private function cmdInt(edit doc: stdlib::json::JsonDoc, o: Int, k: String, v: Int) effects [alloc]
+  do
+    let id = stdlib::json::addInt(edit doc, v as Int64)
+    let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: k, valueId: id))
+  end
+
+  private function cmdBool(edit doc: stdlib::json::JsonDoc, o: Int, k: String, v: Bool) effects [alloc]
+  do
+    let id = stdlib::json::addBool(edit doc, v)
+    let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: k, valueId: id))
+  end
+
+  private function cmdK1(edit doc: stdlib::json::JsonDoc, o: Int, k: String, k1: String, v1: String) effects [alloc]
+  do
+    cmdStr(edit doc, o, "k", k)
+    cmdStr(edit doc, o, k1, v1)
+  end
+
+  private function cmdK2(edit doc: stdlib::json::JsonDoc, o: Int, k: String, k1: String, v1: String, k2: String, v2: String)
+    effects [alloc]
+  do
+    cmdK1(edit doc, o, k, k1, v1)
+    cmdStr(edit doc, o, k2, v2)
+  end
+
+  private function encodeFrameCmdExt(edit doc: stdlib::json::JsonDoc, o: Int, cmd: AppCmd) effects [alloc]
+  do
+    match cmd
+      case AppCmd::SetTheme(theme)
+        cmdK1(edit doc, o, "set_theme", "value", theme)
+      case AppCmd::SetThemeTokens(value)
+        cmdK1(edit doc, o, "set_theme_tokens", "value", value)
+      case AppCmd::SetTimeout(id, ms)
+        cmdK1(edit doc, o, "set_timeout", "id", id)
+        cmdInt(edit doc, o, "ms", ms)
+      case AppCmd::CancelTimer(id)
+        cmdK1(edit doc, o, "cancel_timer", "id", id)
+      case AppCmd::Focus(id)
+        cmdK1(edit doc, o, "focus", "id", id)
+      case AppCmd::ScrollTo(target, behavior)
+        cmdK2(edit doc, o, "scroll_to", "target", target, "value", behavior)
+      case AppCmd::SetMeta(key, value)
+        cmdK2(edit doc, o, "set_meta", "key", key, "value", value)
+      case AppCmd::ShortcutAdd(id, combo)
+        cmdK2(edit doc, o, "shortcut_add", "id", id, "value", combo)
+      case AppCmd::ShortcutDel(id)
+        cmdK1(edit doc, o, "shortcut_del", "id", id)
+      case AppCmd::WsConnect(id, url)
+        cmdK2(edit doc, o, "ws_connect", "id", id, "url", url)
+      case AppCmd::WsSend(id, value)
+        cmdK2(edit doc, o, "ws_send", "id", id, "value", value)
+      case AppCmd::WsClose(id)
+        cmdK1(edit doc, o, "ws_close", "id", id)
+      case AppCmd::SseConnect(id, url)
+        cmdK2(edit doc, o, "sse_connect", "id", id, "url", url)
+      case AppCmd::SseClose(id)
+        cmdK1(edit doc, o, "sse_close", "id", id)
+      case AppCmd::PickFile(id, accept)
+        cmdK2(edit doc, o, "pick_file", "id", id, "accept", accept)
+      case AppCmd::DownloadBlob(id, filename, mime, content)
+        cmdK2(edit doc, o, "download_blob", "id", id, "filename", filename)
+        cmdStr(edit doc, o, "mime", mime)
+        cmdStr(edit doc, o, "content", content)
+      else
+        let _ = 0
+    end
+  end
+
+  private function encodeFrameCmd(edit doc: stdlib::json::JsonDoc, cmd: AppCmd) returns Int effects [alloc]
+  do
+    let o = stdlib::json::addObject(edit doc)
+    match cmd
+      case AppCmd::Navigate(path, replace)
+        cmdK1(edit doc, o, "navigate", "path", path)
+        cmdBool(edit doc, o, "replace", replace)
+      case AppCmd::Title(text)
+        cmdK1(edit doc, o, "title", "text", text)
+      case AppCmd::KvGet(id, key)
+        cmdK2(edit doc, o, "kv_get", "id", id, "key", key)
+      case AppCmd::KvSet(id, key, value)
+        cmdK2(edit doc, o, "kv_set", "id", id, "key", key)
+        cmdStr(edit doc, o, "value", value)
+      case AppCmd::KvDel(id, key)
+        cmdK2(edit doc, o, "kv_del", "id", id, "key", key)
+      case AppCmd::DbGet(id, store, key)
+        cmdK2(edit doc, o, "db_get", "id", id, "store", store)
+        cmdStr(edit doc, o, "key", key)
+      case AppCmd::DbPut(id, store, key, value)
+        cmdK2(edit doc, o, "db_put", "id", id, "store", store)
+        cmdStr(edit doc, o, "key", key)
+        cmdStr(edit doc, o, "value", value)
+      case AppCmd::DbDel(id, store, key)
+        cmdK2(edit doc, o, "db_del", "id", id, "store", store)
+        cmdStr(edit doc, o, "key", key)
+      case AppCmd::DbList(id, store)
+        cmdK2(edit doc, o, "db_list", "id", id, "store", store)
+      case AppCmd::HttpFetch(id, method, url, body)
+        cmdK2(edit doc, o, "http_fetch", "id", id, "method", method)
+        cmdStr(edit doc, o, "url", url)
+        cmdStr(edit doc, o, "body", body)
+      case AppCmd::CookieGet(id, name)
+        cmdK2(edit doc, o, "cookie_get", "id", id, "name", name)
+      case AppCmd::CookieSet(id, name, value, maxAge)
+        cmdK2(edit doc, o, "cookie_set", "id", id, "name", name)
+        cmdStr(edit doc, o, "value", value)
+        if maxAge >= 0
+          cmdInt(edit doc, o, "maxAge", maxAge)
+        end
+      case AppCmd::PrefetchChunk(chunk)
+        cmdK1(edit doc, o, "prefetch_chunk", "chunk", chunk)
+      case AppCmd::ClipboardCopy(id, text)
+        cmdK2(edit doc, o, "clipboard_copy", "id", id, "text", text)
+      else
+        encodeFrameCmdExt(edit doc, o, cmd)
+    end
+    return o
+  end
+
+  private function encodeCmdsJson(cmds: List<AppCmd>) returns String effects [alloc]
+  do
+    if listLength(cmds) == 0
+      return "[]"
+    end
+    var doc = stdlib::json::docNew()
+    let arr = stdlib::json::addArray(edit doc)
+    for i in 0..listLength(cmds)
+      let c = encodeFrameCmd(edit doc, listGet(cmds, i))
+      let _ = stdlib::json::arrayPush(edit doc, arr, c)
+    end
+    let _ = stdlib::json::setRoot(edit doc, arr)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  function encodeBinaryFrame(prevTree: UiTree, prevRoot: Int, nextFrame: UiFrame) returns Bytes effects [alloc]
+  do
+    var batch = diffTrees(prevTree, prevRoot, nextFrame.tree, nextFrame.root)
+    var patchBytes = encodePatchBinary(batch)
+    let PatchBatch(ops) = take batch
+    let _ = listDrop(take ops)
+    var w = stdlib::bytes::writerNew()
+    stdlib::bytes::bytesPushString(edit w.data, "SPBF")
+    writeU16Le(edit w, 1)
+    let flags = if nextFrame.hasState
+      1
+    else
+      0
+    end
+    writeU16Le(edit w, flags)
+    writeStr(edit w, nextFrame.title)
+    let stateVal = if nextFrame.hasState
+      nextFrame.state
+    else
+      ""
+    end
+    writeStr(edit w, stateVal)
+    writeStr(edit w, encodeCmdsJson(nextFrame.cmds))
+    stdlib::bytes::writeU32Le(edit w, bytesLength(patchBytes) as UInt32)
+    for i in 0..bytesLength(patchBytes)
+      bytesPush(edit w.data, bytesGet(patchBytes, i))
+    end
+    let _ = bytesDrop(take patchBytes)
+    return stdlib::bytes::writerFinish(take w)
+  end
+
+  function decodeBinaryFrameHeader(data: Bytes) returns Result<BinaryFrameHeader, String> effects [alloc]
+  do
+    if bytesLength(data) < 8 or bytesGet(data, 0) != 83 or bytesGet(data, 1) != 80 or bytesGet(data, 2) != 66 or bytesGet(data, 3) != 70
+      return Err("invalid binary frame magic")
+    end
+    var pos = 4
+    let version = try rdU16(data, edit pos)
+    if version != 1
+      return Err("unsupported binary frame version")
+    end
+    let flags = try rdU16(data, edit pos)
+    if flags < 0 or flags > 1
+      return Err("unsupported binary frame flags")
+    end
+    let title = try rdStr(data, edit pos)
+    let state = try rdStr(data, edit pos)
+    let cmdsJson = try rdStr(data, edit pos)
+    let patchLen = try rdU32(data, edit pos)
+    if patchLen < 0 or pos + patchLen != bytesLength(data)
+      return Err("invalid binary frame patch length")
+    end
+    let patchBytes = bytesSlice(data, pos, pos + patchLen)
+    return Ok(BinaryFrameHeader(
+      version: version,
+      hasState: flags == 1,
+      title: title,
+      state: state,
+      cmdsJson: cmdsJson,
+      patchBytes: patchBytes,
+    ))
+  end
+end

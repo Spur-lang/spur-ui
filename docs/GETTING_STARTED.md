@@ -18,7 +18,7 @@ Every `spur-ui` app is a pure state machine implementing two exported functions:
          └── user & async UiEvents ──► spurAppEvent(state, rawEvent) ──► UiFrame JSON
 ```
 
-- **`spurAppInit(route: String) returns String`** — initializes state for the starting path and returns an encoded `UiFrame` JSON string (or, in custom hosts, a compact `SPURBP01` binary patch via `spur::ui::diff`).
+- **`spurAppInit(route: String) returns String`** — initializes state for the starting path and returns an encoded `UiFrame` JSON string (or export `spurAppInitBin(route: String) returns Bytes` + `spurAppEventBin(state: String, rawEvent: String) returns Bytes` with `encodeBinaryFrame` from `spur::ui::diff` so `mountSpurApp` automatically uses compact `SPBF`/`SPURBP01` binary patching).
 - **`spurAppEvent(state: String, rawEvent: String) returns String`** — receives the previous `frame.state` string and a `UiEvent` JSON string, computes the next state, builds a fresh `UiTree` arena, attaches any side-effect `AppCmd`s, and returns the next `UiFrame`.
 - **No mutable globals required:** `mountSpurApp` automatically threads `frame.state` back into the next `spurAppEvent` call, making your entire UI deterministic, serializable, and trivially testable under `spur3 test --native`.
 
@@ -107,7 +107,15 @@ node packages/spur-ui-web/cli.mjs build \
   --out ./dist \
   --title "My Spur App"
 
-# Optional SSR: inject pre-rendered HTML into #app (sets data-spur-ssr="1")
+# Zero-FOUC SSR: execute compiled WASM at build time to prerender HTML + scoped <style data-spur-ssr-sheet="1">
+node packages/spur-ui-web/cli.mjs build \
+  --entry ./my-app/app.spur \
+  --stdlib /path/to/spur/stdlib \
+  --prerender --routes /,/docs \
+  --out ./dist \
+  --title "My Spur App"
+
+# Or inject a prebuilt SSR HTML fragment into #app (sets data-spur-ssr="1")
 node packages/spur-ui-web/cli.mjs build \
   --entry ./my-app/app.spur \
   --stdlib /path/to/spur/stdlib \

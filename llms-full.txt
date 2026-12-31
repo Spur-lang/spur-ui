@@ -1,6 +1,6 @@
 # Spur UI — Complete LLM Reference (`llms-full.txt`)
 
-> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (49 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
+> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (51 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
 
 ---
 
@@ -19,8 +19,8 @@
    - **Optional starter kits**: `spur::ui::kit`, `spur::ui::components`, `spur::ui::layout`, `spur::ui::theme`, `spur::ui::icons`.
 4. **Multiple Rendering Targets from One `UiTree`**:
    - **Web SPA (JSON)**: `encodeFrame` → `packages/spur-ui-web/app.mjs` (`mountSpurApp` + `patchTree`).
-   - **Web SPA (Binary Patch)**: `diffTrees` + `encodePatchBinary` (`SPURBP01`) → `binary_patch.mjs` (`createBinaryPatcher`).
-   - **SSR Pre-render**: `prerenderFrameHtml` / `prerenderDocumentHtml` → static HTML (`data-spur-ssr="1"`) hydrated by `mountSpurApp`.
+   - **Web SPA (Binary Patch)**: `diffTrees` + `encodePatchBinary` / `encodeBinaryFrame` (`SPURBP01` + `SPBF`) → automatic `spurAppInitBin`/`spurAppEventBin` transport in `mountSpurApp` (`binary_patch.mjs` `decodeBinaryFrame` + `createBinaryPatcher`).
+   - **Zero-FOUC SSR Pre-render**: `prerenderFrame` (`PrerenderResult`) / `prerenderDocumentHtml` / `ssr.mjs` (`prerenderWasmRoutes`) + `cli.mjs build --prerender [--routes /,/docs]` → static `#app` HTML (`data-spur-ssr="1"`) + `<style data-spur-ssr-sheet="1">` hydrated seamlessly by `mountSpurApp`.
    - **Cross-Platform Pure-Spur Engine**: `computeLayout` + `hitTestInteractive` + `buildDrawList` (`spur::ui::engine`) → `List<DrawOp>` for Metal, Vulkan, WebGPU, or software renderers.
 
 ### Spur3 Compiler & Syntax Checklist (Zero-Error Rules)
@@ -1846,9 +1846,9 @@ function timelineImportJson(raw: String) returns Result<DevTimeline, String> eff
 
 ### `spur.ui.diff` (`use spur::ui::diff`)
 
-Source files: `src/ui/diff.spur`
+Source files: `src/ui/diff.spur`, `src/ui/diff_codec.spur`
 
-#### `src/ui/diff.spur`
+#### `src/ui/diff.spur` & `src/ui/diff_codec.spur`
 
 ```spur
 choice PatchOp
@@ -1862,27 +1862,55 @@ choice PatchOp
   InsertBefore(parentId: Int, childId: Int, beforeId: Int)
   RemoveNode(nodeId: Int)
   SetRoot(rootId: Int)
+  SetSx(nodeId: Int, sxJson: String)
+  SetA11y(nodeId: Int, a11yJson: String)
+  SetSvg(nodeId: Int, viewBox: String, svgPath: String, shapesJson: String)
+  SetEvMask(nodeId: Int, eventMask: Int)
 end
 record PatchBatch
   ops: List<PatchOp>
 end
+record BinaryFrameHeader
+  version: Int
+  hasState: Bool
+  title: String
+  state: String
+  cmdsJson: String
+  patchBytes: Bytes
+end
 function diffTrees(prevTree: UiTree, prevRoot: Int, nextTree: UiTree, nextRoot: Int) returns PatchBatch effects [alloc]
 function encodePatchBinary(batch: PatchBatch) returns Bytes effects [alloc]
 function decodePatchBinary(data: Bytes) returns Result<PatchBatch, String> effects [alloc]
+function encodeBinaryFrame(prevTree: UiTree, prevRoot: Int, nextFrame: UiFrame) returns Bytes effects [alloc]
+function decodeBinaryFrameHeader(data: Bytes) returns Result<BinaryFrameHeader, String> effects [alloc]
 ```
 
 ### `spur.ui.prerender` (`use spur::ui::prerender`)
 
-Source files: `src/ui/prerender.spur`
+Source files: `src/ui/prerender.spur`, `src/ui/prerender_css.spur`
 
-#### `src/ui/prerender.spur`
+#### `src/ui/prerender.spur` & `src/ui/prerender_css.spur`
 
 ```spur
+record PrerenderResult
+  html: String
+  css: String
+end
+record SsrCssCollector
+  keys: List<String>
+  classes: List<String>
+  css: Bytes
+end
 function escapeHtml(text: String) returns String effects [alloc]
 function computeClassList(node: UiNodeRec) returns String effects [alloc]
 function renderNodeHtml(tree: UiTree, nodeId: Int) returns String effects [alloc]
+function prerenderFrame(frame: UiFrame) returns PrerenderResult effects [alloc]
 function prerenderFrameHtml(frame: UiFrame) returns String effects [alloc]
 function prerenderDocumentHtml(frame: UiFrame, baseHref: String, description: String) returns String effects [alloc]
+function cssCollectorNew() returns SsrCssCollector effects [alloc]
+function cssCollectorFinish(take col: SsrCssCollector) returns String effects [alloc]
+function compileStylePatchDecls(p: StylePatch) returns String effects [alloc]
+function collectResponsiveStyle(edit col: SsrCssCollector, rs: ResponsiveStyle) returns String effects [alloc]
 ```
 
 ### `spur.ui.testing` (`use spur::ui::testing`)
@@ -2092,6 +2120,7 @@ Source files: `packages/spur-ui-web/bundler.spur`
 #### `packages/spur-ui-web/bundler.spur`
 
 ```spur
+function renderIndexHtmlWithSsr(config: WebAppConfig, prerenderInnerHtml: String, ssrCss: String) returns String effects [alloc]
 function renderIndexHtmlWithPrerender(config: WebAppConfig, prerenderInnerHtml: String) returns String effects [alloc]
 function renderIndexHtml(config: WebAppConfig) returns String effects [alloc]
 function renderRedirects(config: WebAppConfig) returns String effects [alloc]
@@ -2191,9 +2220,9 @@ Zero-dependency ES2022 browser & Node 22 runtime. Strictly zero `innerHTML`, all
 
 #### `packages/spur-ui-web/app.mjs`
 - `export async function mountSpurApp(options = {})`
-  - Drives a Spur WASM app over the `spur-ui/v1` wire contract. Exports resolved from WASM/bridge: `spurAppInit(path)` and `spurAppEvent(state, eventJson)` (or 1-arg `spurAppEvent(eventJson)`), supporting bare or `<ns>::spurApp*` names.
-  - **Options**: `root` (Element or CSS selector; receives class `spur-root`), `spur` | `wasmUrl` (+ `bridgeUrl`, default `<wasmUrl>.mjs`), `initialPath`, `islands` (registry or handler map), `router` (custom `{ navigate, currentPath?, destroy? }` or default `createSpaRouter`), `chunks` (loader or `{ name: { wasm, bridge } }`), `manifestUrl`, `cmdOptions`, `win`, `doc`, `dom`, `createRouter`, `fetchImpl`, `importImpl`, `onPrefetch`, `onError`.
-  - **Returns**: `{ dispatch, navigate, destroy, islands, chunks, spur, sal, tree, trapped, appState }`.
+  - Drives a Spur WASM app over the `spur-ui/v1` JSON or `SPBF`/`SPURBP01` compact binary wire contract. Exports resolved from WASM/bridge: `spurAppInit(path)` and `spurAppEvent(state, eventJson)` (or 1-arg `spurAppEvent(eventJson)`), plus optional `spurAppInitBin` / `spurAppEventBin` returning `"SPBF"` binary frames (automatically selected unless `transport: "json"` is passed). Removes `<style data-spur-ssr-sheet="1">` only after the first live paint for zero-flicker SSR hydration.
+  - **Options**: `root` (Element or CSS selector; receives class `spur-root`), `spur` | `wasmUrl` (+ `bridgeUrl`, default `<wasmUrl>.mjs`), `transport` (`"json"` to force JSON when `*Bin` exports exist), `initialPath`, `islands` (registry or handler map), `router` (custom `{ navigate, currentPath?, destroy? }` or default `createSpaRouter`), `chunks` (loader or `{ name: { wasm, bridge } }`), `manifestUrl`, `cmdOptions`, `win`, `doc`, `dom`, `createRouter`, `fetchImpl`, `importImpl`, `onPrefetch`, `onError`.
+  - **Returns**: `{ dispatch, navigate, destroy, islands, chunks, spur, sal, tree, trapped, appState, transport }`.
 - Re-exports: `normalizeEvent`, `parseFrame` (from `app_loop.mjs`), `createViewportWatcher`, `readViewport` (from `viewport.mjs`).
 
 #### `packages/spur-ui-web/dom.mjs` (+ `dom_custom_style.mjs`, `dom_a11y.mjs`, `dom_events.mjs`, `dom_style.mjs`)
@@ -2211,13 +2240,18 @@ Zero-dependency ES2022 browser & Node 22 runtime. Strictly zero `innerHTML`, all
 - `dom_style.mjs` exports: `UI_KINDS`, `CONTAINERS`, `isSafeUrl(url)`, `normalizeKind(k)`, `headingLevel(node)`, `computeClassName(node)`.
 
 #### `packages/spur-ui-web/binary_patch.mjs`
-- `export const OP = Object.freeze({ CREATE_NODE: 1, SET_TEXT: 2, SET_VALUE: 3, SET_FLAGS: 4, SET_ATTR: 5, SET_STYLE: 6, APPEND_CHILD: 7, INSERT_BEFORE: 8, REMOVE_NODE: 9, SET_ROOT: 10 })`
-- `export const ATTR = Object.freeze({ ID: 1, HREF: 2, SRC: 3, ALT: 4, PLACEHOLDER: 5, ARIA: 6 })`
-- `export const KIND_BY_ID` — ordered `UI_KINDS` table matching `diff.spur`.
-- `export function decodeBinaryPatch(bytesOrBuffer)` — zero-copy `DataView` decoder for `SPURBP01` (`"SPBP"` magic, u16 LE version=1, u16 LE flags=0, u32 LE opCount). Fails closed on bad magic, invalid opcodes/kinds/attrs, invalid UTF-8, truncated buffers, or trailing bytes.
+- `export const OP = Object.freeze({ CREATE_NODE: 1, SET_TEXT: 2, SET_VALUE: 3, SET_FLAGS: 4, SET_ATTR: 5, SET_STYLE: 6, APPEND_CHILD: 7, INSERT_BEFORE: 8, REMOVE_NODE: 9, SET_ROOT: 10, SET_SX: 11, SET_A11Y: 12, SET_SVG: 13, SET_EV_MASK: 14 })`
+- `export const ATTR = Object.freeze({ ID: 1, HREF: 2, SRC: 3, ALT: 4, PLACEHOLDER: 5, ARIA: 6, INPUT_TYPE: 7, DIR: 8 })`
+- `export const KIND_BY_ID` — ordered 27-entry `UI_KINDS` table matching `diff.spur`.
+- `export function decodeBinaryFrame(bytesOrBuffer)` — zero-copy `DataView` decoder for `SPBF` v1 binary frame envelopes (`"SPBF"` magic, u16 LE version=1, u16 LE flags bit0=`hasState`, `title`, `state`, `cmdsJson`, u32 `patchLen` + `<SPBP>`). Returns `{ version, title, hasState, state, cmds, patchBytes }`.
+- `export function decodeBinaryPatch(bytesOrBuffer)` — zero-copy `DataView` decoder for `SPURBP01` (`"SPBP"` magic, u16 LE version=1, u16 LE flags=0, u32 LE opCount). Fails closed on bad magic, invalid opcodes/kinds/attrs/masks, invalid UTF-8, truncated buffers, or trailing bytes.
 - `export function createBinaryPatcher(rootEl, opts = {})`
-  - O(1) `Map<nodeId, Element>` DOM patcher enforcing `isSafeUrl`, allowlisted `computeClassName`, `<dialog>` sync, and zero `innerHTML`.
+  - O(1) `Map<nodeId, Element>` DOM patcher enforcing `isSafeUrl`, allowlisted `computeClassName`, scoped `sx` CSS, WAI-ARIA, SVG shapes, `<dialog>` sync, and zero `innerHTML`.
   - **Returns**: `{ applyBinaryPatch(bytesOrBuffer), getNode(id), nodeCount }`.
+
+#### `packages/spur-ui-web/ssr.mjs`
+- `export function renderFrameToSsr(frameOrJson)` — renders a `spur-ui/v1` `UiFrame` (or JSON string) into Zero-FOUC SSR `{ title, html, css }` with exact parity to browser hydration.
+- `export async function prerenderWasmRoutes({ wasmPath, loaderPath = "", routes = ["/"] } = {})` — loads a compiled Spur `.wasm` + `.wasm.mjs` module and prerenders each route into a `Map<route, { title, html, css }>`.
 
 #### `packages/spur-ui-web/viewport.mjs`
 - `export function readViewport(win = globalThis.window)`
@@ -2247,9 +2281,9 @@ Zero-dependency ES2022 browser & Node 22 runtime. Strictly zero `innerHTML`, all
 - `export async function createDevServer({ rootDir, port = 4173, host = "127.0.0.1", liveReload = true } = {})` (`dev_server.mjs`)
   - Zero-dependency static SPA dev server with path-traversal protection, extensionless `index.html` fallback, and `/__spur_reload` (`RELOAD_ENDPOINT`) SSE live-reload injection.
   - **Returns**: `{ server, url, host, port, notifyReload(reason), close() }`.
-- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml } = {})` (`cli.mjs`)
-  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional `prerenderHtml` SSR body). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
-  - **Returns**: `{ outDir, runtimeFiles, assets, manifest }`.
+- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml, prerenderCss, prerenderRoutes } = {})` (`cli.mjs`)
+  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional Zero-FOUC SSR HTML/CSS and per-route `index.html` pages via `--prerender [--routes /,/docs]`). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
+  - **Returns**: `{ outDir, runtimeFiles, assets, prerenderedRoutes, manifest }`.
 - `export function scaffoldApp(targetDir, { title = "Spur Starter App" } = {})` (`cli.mjs`) — creates a clean starter `app.spur` in `targetDir`.
 - Supporting `cli.mjs` exports: `RESERVED_OUTPUTS`, `escapeHtmlText`, `isReservedOutputName`, `validateBasePath`, `validateRelativeAssetPath`, `renderIndexHtml`, `renderRedirects`, `renderWebManifestJson`, `parseArgs`.
 

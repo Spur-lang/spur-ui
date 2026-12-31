@@ -5,23 +5,9 @@ namespace spur.ui.prerender
 
   use stdlib::text
 
-  private function finishBytes(take out: Bytes) returns String effects [alloc]
-  do
-    let res = bytesToString(out)
-    let _ = bytesDrop(take out)
-    return res
-  end
-
-  private function iStr(v: Int) returns String effects [alloc]
-  do
-    return formatInt64(v as Int64)
-  end
-
-  private function pushStr(edit out: Bytes, s: String) effects [alloc]
-  do
-    for i in 0..stringLength(s)
-      bytesPush(edit out, stringByteAt(s, i) as UInt8)
-    end
+  record PrerenderResult
+    html: String
+    css: String
   end
 
   private function pushEscaped(edit out: Bytes, s: String) effects [alloc]
@@ -94,9 +80,7 @@ namespace spur.ui.prerender
 
   private function pushClass(edit out: Bytes, prefix: String, val: String) effects [alloc]
   do
-    if stringLength(val) > 0
-      pushStr(edit out, " " + prefix + val)
-    end
+    pushFlag(edit out, prefix + val, stringLength(val) > 0)
   end
 
   function computeClassList(node: UiNodeRec) returns String effects [alloc]
@@ -153,6 +137,7 @@ namespace spur.ui.prerender
     pushCondAttr(edit out, a.busy, "aria-busy", "true")
     pushAttr(edit out, "aria-live", ariaLiveName(a.live))
     pushAttr(edit out, "aria-haspopup", ariaPopupName(a.hasPopup))
+    pushAttr(edit out, "aria-sort", ariaSortName(a.sort))
     pushCondAttr(edit out, isValidAriaId(a.controls), "aria-controls", a.controls)
     pushCondAttr(edit out, isValidAriaId(a.activeDescendant), "aria-activedescendant", a.activeDescendant)
     pushCondAttr(edit out, isValidAriaIdList(a.describedBy), "aria-describedby", a.describedBy)
@@ -163,11 +148,19 @@ namespace spur.ui.prerender
     pushCondAttr(edit out, isValidAriaId(node.id), "id", node.id)
   end
 
-  private function pushCommonAttrs(edit out: Bytes, node: UiNodeRec) effects [alloc]
+  private function pushCommonAttrs(edit out: Bytes, node: UiNodeRec, edit col: SsrCssCollector) effects [alloc]
   do
-    pushCondAttr(edit out, true, "class", computeClassList(node))
+    var cls = computeClassList(node)
+    if node.hasSx
+      let sx = collectResponsiveStyle(edit col, node.sx)
+      if stringLength(sx) > 0
+        cls = cls + " " + sx
+      end
+    end
+    pushCondAttr(edit out, true, "class", cls)
     pushAttr(edit out, "data-spur-id", node.id)
     pushAttr(edit out, "data-spur-key", node.key)
+    pushAttr(edit out, "dir", textDirName(node.dir))
     var label = node.ariaLabel
     if stringLength(label) == 0 and (node.kind == NodeKind::Input or node.kind == NodeKind::Textarea)
       label = node.placeholder
@@ -214,18 +207,7 @@ namespace spur.ui.prerender
     pushAttr(edit out, "fill", fill)
     pushAttr(edit out, "stroke", formatColor(sh.stroke))
     pushCondAttr(edit out, sh.strokeWidth > 0, "stroke-width", iStr(clampRange(sh.strokeWidth, 0, 32)))
-    let op = sh.opacity
-    if op >= 0 and op < 100
-      var opStr = "0." + iStr(op)
-      if op == 0
-        opStr = "0"
-      else if op % 10 == 0
-        opStr = "0." + iStr(op / 10)
-      else if op < 10
-        opStr = "0.0" + iStr(op)
-      end
-      pushAttr(edit out, "opacity", opStr)
-    end
+    pushCondAttr(edit out, sh.opacity >= 0 and sh.opacity < 100, "opacity", fmtHundredths(sh.opacity))
   end
 
   private function pushSvgShape(edit out: Bytes, sh: SvgShape) effects [alloc]
@@ -251,7 +233,7 @@ namespace spur.ui.prerender
     end
   end
 
-  private function pushSvgElement(edit out: Bytes, node: UiNodeRec) effects [alloc]
+  private function pushSvgElement(edit out: Bytes, node: UiNodeRec, edit col: SsrCssCollector) effects [alloc]
   do
     let hasShapes = listLength(node.shapes) > 0
     var vb = "0 0 24 24"
@@ -259,7 +241,7 @@ namespace spur.ui.prerender
       vb = node.viewBox
     end
     pushStr(edit out, "<svg xmlns=\"http://www.w3.org/2000/svg\"")
-    pushCommonAttrs(edit out, node)
+    pushCommonAttrs(edit out, node, edit col)
     pushStr(edit out, " viewBox=\"" + vb + "\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"")
     pushFlag(edit out, "stroke=\"currentColor\" stroke-width=\"2\"", not hasShapes)
     pushFlag(edit out, "aria-hidden=\"true\"", stringLength(node.ariaLabel) == 0)
@@ -301,19 +283,22 @@ namespace spur.ui.prerender
     return nodeKindName(k)
   end
 
-  private function pushOpenNode(edit out: Bytes, tree: UiTree, id: Int, edit stack: List<Int>) effects [alloc]
+  private function pushOpenNode(edit out: Bytes, tree: UiTree, id: Int, edit stack: List<Int>, edit col: SsrCssCollector)
+    effects [alloc]
   do
     let n = listGet(tree.nodes, id)
     let k = n.kind
     if k == NodeKind::Svg
-      pushSvgElement(edit out, n)
+      pushSvgElement(edit out, n, edit col)
       return
     end
     let tag = tagForKind(n)
     pushStr(edit out, "<" + tag)
     pushFlag(edit out, "type=\"button\"", k == NodeKind::Button)
-    pushFlag(edit out, "type=\"text\"", k == NodeKind::Input)
-    pushCommonAttrs(edit out, n)
+    let rawIt = inputTypeName(n.inputType)
+    pushCondAttr(edit out, k == NodeKind::Input and stringLength(rawIt) == 0, "type", "text")
+    pushCondAttr(edit out, k == NodeKind::Input and stringLength(rawIt) > 0, "type", rawIt)
+    pushCommonAttrs(edit out, n, edit col)
     if k == NodeKind::Input or k == NodeKind::Textarea
       pushCondAttr(edit out, k == NodeKind::Input and stringLength(n.value) > 0, "value", n.value)
       pushAttr(edit out, "placeholder", n.placeholder)
@@ -372,7 +357,7 @@ namespace spur.ui.prerender
     let _ = listDrop(take kids)
   end
 
-  function renderNodeHtml(tree: UiTree, nodeId: Int) returns String effects [alloc]
+  private function renderNodeHtmlWithCss(tree: UiTree, nodeId: Int, edit col: SsrCssCollector) returns String effects [alloc]
   do
     if not isNodeId(tree, nodeId)
       return ""
@@ -386,7 +371,7 @@ namespace spur.ui.prerender
       let top = listGet(stack, listLength(stack) - 1)
       let _ = listPop(edit stack)
       if top >= 0
-        pushOpenNode(edit out, tree, top, edit stack)
+        pushOpenNode(edit out, tree, top, edit stack, edit col)
       else
         let n = listGet(tree.nodes, -1 - top)
         if n.kind == NodeKind::Code
@@ -400,9 +385,25 @@ namespace spur.ui.prerender
     return finishBytes(take out)
   end
 
+  function renderNodeHtml(tree: UiTree, nodeId: Int) returns String effects [alloc]
+  do
+    var col = cssCollectorNew()
+    let html = renderNodeHtmlWithCss(tree, nodeId, edit col)
+    let _ = cssCollectorFinish(take col)
+    return html
+  end
+
+  function prerenderFrame(frame: UiFrame) returns PrerenderResult effects [alloc]
+  do
+    var col = cssCollectorNew()
+    let inner = renderNodeHtmlWithCss(frame.tree, frame.root, edit col)
+    let css = cssCollectorFinish(take col)
+    return PrerenderResult(html: "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">" + inner + "</div>", css: css)
+  end
+
   function prerenderFrameHtml(frame: UiFrame) returns String effects [alloc]
   do
-    return "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">" + renderNodeHtml(frame.tree, frame.root) + "</div>"
+    return prerenderFrame(frame).html
   end
 
   function prerenderDocumentHtml(frame: UiFrame, baseHref: String, description: String) returns String effects [alloc]
@@ -411,10 +412,17 @@ namespace spur.ui.prerender
     if isSafeHref(baseHref)
       base = baseHref
     end
-    var desc = ""
-    if stringLength(description) > 0
-      desc = "<meta name=\"description\" content=\"" + escapeHtml(description) + "\">\n"
+    let rendered = prerenderFrame(frame)
+    let desc = if stringLength(description) > 0
+      "<meta name=\"description\" content=\"" + escapeHtml(description) + "\">\n"
+    else
+      ""
     end
-    return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + escapeHtml(base) + "\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" + desc + "<title>" + escapeHtml(frame.title) + "</title>\n<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n</head>\n<body>\n" + prerenderFrameHtml(frame) + "\n</body>\n</html>\n"
+    let sheet = if stringLength(rendered.css) > 0
+      "<style data-spur-ssr-sheet=\"1\">" + escapeStyleContent(rendered.css) + "</style>\n"
+    else
+      ""
+    end
+    return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + escapeHtml(base) + "\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" + desc + "<title>" + escapeHtml(frame.title) + "</title>\n<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + sheet + "</head>\n<body>\n" + rendered.html + "\n</body>\n</html>\n"
   end
 end

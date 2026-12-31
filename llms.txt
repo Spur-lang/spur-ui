@@ -70,8 +70,8 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - [src/ui/search.spur](src/ui/search.spur) (`spur.ui.search`): Pure-Spur fuzzy/prefix/category search & ranking (`searchAndRank`).
 - [src/ui/rpc.spur](src/ui/rpc.spur) (`spur.ui.rpc`): Typed request/cache/invalidation client over `HttpFetch` (`RpcClient`, `rpcFetch`, `rpcHandleHttp`, `rpcInvalidate`, `rpcData`).
 - [src/ui/devtools.spur](src/ui/devtools.spur) (`spur.ui.devtools`): Time-travel trace recorder (`TraceLog`, `traceRecord`, `traceStepBack`, `traceStepForward`, `devtoolsPanel`).
-- [src/ui/diff.spur](src/ui/diff.spur) (`spur.ui.diff`): Tree differ (`diffTrees`) and `SPURBP01` binary patch codec (`encodePatchBinary`, `decodePatchBinary`).
-- [src/ui/prerender.spur](src/ui/prerender.spur) (`spur.ui.prerender`): Pure-Spur SSR HTML renderer (`renderNodeHtml`, `prerenderFrameHtml`, `prerenderDocumentHtml`).
+- [src/ui/diff.spur](src/ui/diff.spur), [src/ui/diff_codec.spur](src/ui/diff_codec.spur) (`spur.ui.diff`): Full 27-kind tree differ (`diffTrees`), `SPURBP01` binary patch codec (`encodePatchBinary`, `decodePatchBinary`, opcodes `1..14` incl. `SetSx`/`SetA11y`/`SetSvg`/`SetEvMask`), and `SPBF` binary frame envelope codec (`encodeBinaryFrame`, `decodeBinaryFrameHeader`).
+- [src/ui/prerender.spur](src/ui/prerender.spur), [src/ui/prerender_css.spur](src/ui/prerender_css.spur) (`spur.ui.prerender`): Pure-Spur Zero-FOUC SSR HTML + scoped `.spur-x-` CSS renderer (`PrerenderResult`, `prerenderFrame`, `renderNodeHtml`, `prerenderFrameHtml`, `prerenderDocumentHtml`).
 - [src/ui/testing.spur](src/ui/testing.spur) (`spur.ui.testing`): Headless UI tree assertions (`findById`, `hasText`, `hasCmdKind`) and synthetic event JSON builders.
 
 ### Pure-Spur Cross-Platform Engine (`src/ui/engine/`)
@@ -82,13 +82,14 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 
 ### Web SPA Host, Bundler & CLI (`packages/spur-ui-web/`)
 
-- [packages/spur-ui-web/types.spur](packages/spur-ui-web/types.spur) (`spur.ui.web`), [manifest.spur](packages/spur-ui-web/manifest.spur) (`packages.spur_ui_web.manifest`), [bundler.spur](packages/spur-ui-web/bundler.spur) (`packages.spur_ui_web.bundler`): Pure-Spur web SPA manifest validation and deterministic bundle emission.
-- [packages/spur-ui-web/app.mjs](packages/spur-ui-web/app.mjs) (`app_boot.mjs`, `app_loop.mjs`): `mountSpurApp` WASM bridge, leak-free string marshaling, and bounded FIFO event loop.
+- [packages/spur-ui-web/types.spur](packages/spur-ui-web/types.spur) (`spur.ui.web`), [manifest.spur](packages/spur-ui-web/manifest.spur) (`packages.spur_ui_web.manifest`), [bundler.spur](packages/spur-ui-web/bundler.spur) (`packages.spur_ui_web.bundler`): Pure-Spur web SPA manifest validation, Zero-FOUC `renderIndexHtmlWithSsr`, and deterministic bundle emission.
+- [packages/spur-ui-web/app.mjs](packages/spur-ui-web/app.mjs) (`app_boot.mjs`, `app_loop.mjs`): `mountSpurApp` WASM bridge with automatic `spurAppInitBin`/`spurAppEventBin` binary transport, zero-flicker SSR hydration (`removeSsrSheets`), leak-free string/Bytes marshaling, and bounded FIFO event loop.
 - [packages/spur-ui-web/dom.mjs](packages/spur-ui-web/dom.mjs) (`dom_build.mjs`, `dom_style.mjs`, `dom_custom_style.mjs`, `dom_a11y.mjs`, `dom_events.mjs`, `dom_forms.mjs`, `dom_util.mjs`): Zero-`innerHTML` keyed DOM patcher (`patchTree`), scoped `CSSStyleSheet` compiler (`applyCustomStyle`), WAI-ARIA applier (`applyA11y`), and delegated events.
-- [packages/spur-ui-web/binary_patch.mjs](packages/spur-ui-web/binary_patch.mjs): Zero-copy `SPURBP01` decoder (`decodeBinaryPatch`) and O(1) `Map`-backed DOM patcher (`createBinaryPatcher`).
+- [packages/spur-ui-web/binary_patch.mjs](packages/spur-ui-web/binary_patch.mjs): Zero-copy `SPBF` + `SPURBP01` decoders (`decodeBinaryFrame`, `decodeBinaryPatch`) covering all 27 kinds & opcodes `1..14`, plus O(1) `Map`-backed DOM patcher (`createBinaryPatcher`).
+- [packages/spur-ui-web/ssr.mjs](packages/spur-ui-web/ssr.mjs): Zero-dep Node build-time SSR prerenderer (`renderFrameToSsr`, `prerenderWasmRoutes`) emitting `#app` HTML + scoped `.spur-x-` CSS.
 - [packages/spur-ui-web/cmds.mjs](packages/spur-ui-web/cmds.mjs) (`cmds_*.mjs`), [router.mjs](packages/spur-ui-web/router.mjs), [viewport.mjs](packages/spur-ui-web/viewport.mjs), [chunks.mjs](packages/spur-ui-web/chunks.mjs), [islands.mjs](packages/spur-ui-web/islands.mjs): 30-command host runner, History API SPA router, viewport watcher, lazy chunk loader, and island registry.
 - [packages/spur-ui-web/gpu.mjs](packages/spur-ui-web/gpu.mjs) (`gpu_*.mjs`), [island_gfx.mjs](packages/spur-ui-web/island_gfx.mjs), [spur_web.mjs](packages/spur-ui-web/spur_web.mjs): Built-in `"spur-gpu"` (WebGPU/WebGL2) and `"spur-gfx"` islands plus 2D canvas/WebAudio host.
-- [packages/spur-ui-web/cli.mjs](packages/spur-ui-web/cli.mjs), [dev_server.mjs](packages/spur-ui-web/dev_server.mjs), [apollo.css](packages/spur-ui-web/apollo.css): Zero-dep CLI (`init`, `build`, `dev`), SPA dev server with SSE live-reload (`/__spur_reload`), and neutral/Apollo stylesheets.
+- [packages/spur-ui-web/cli.mjs](packages/spur-ui-web/cli.mjs), [dev_server.mjs](packages/spur-ui-web/dev_server.mjs), [apollo.css](packages/spur-ui-web/apollo.css): Zero-dep CLI (`init`, `build --prerender [--routes /,/docs]`, `dev`), SPA dev server with SSE live-reload (`/__spur_reload`), and neutral/Apollo stylesheets.
 
 ### Mobile Bundlers & Native Shells (`packages/spur-mobile/`)
 
@@ -113,19 +114,21 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - **22 `UiEventKind`s**: `click`, `input`, `toggle`, `submit`, `route`, `kv`, `db`, `http`, `cookie`, `clipboard`, `timer`, `key`, `close`, `ws`, `sse`, `file`, `viewport`, `back`, `scroll`, `hover`, `focus`, `pointer`.
 - **Event Masks** (node opt-in bitmask): `1=scroll`, `2=hover`, `4=focus`, `8=pointer`.
 
-### `SPURBP01` Binary Patch Wire Format (`diff.spur` ↔ `binary_patch.mjs`)
+### `SPURBP01` + `SPBF` Binary Patch & Frame Wire Format (`diff.spur` / `diff_codec.spur` ↔ `binary_patch.mjs`)
 
-- **Header (12 bytes)**: 4-byte ASCII magic `"SPBP"` (`0x53 0x50 0x42 0x50`), `u16 LE` version=`1`, `u16 LE` flags=`0`, `u32 LE` opCount.
-- **Opcodes**: `1=CreateNode`, `2=SetText`, `3=SetValue`, `4=SetFlags` (bit 0 `checked`, bit 1 `disabled`, bit 2 `open`), `5=SetAttr`, `6=SetStyle`, `7=AppendChild`, `8=InsertBefore`, `9=RemoveNode`, `10=SetRoot`.
-- **`SetAttr` IDs**: `1=id`, `2=href`, `3=src`, `4=alt`, `5=placeholder`, `6=aria`.
+- **`SPBF` v1 Frame Envelope**: `"SPBF"` magic, `u16 LE` version=`1`, `u16 LE` flags (bit 0 `hasState`), `title`, `state`, `cmdsJson`, `u32 LE` patchLen + `<SPBP>`. Automatically used by `mountSpurApp` when WASM exports `spurAppInitBin`/`spurAppEventBin`.
+- **`SPBP` Header (12 bytes)**: 4-byte ASCII magic `"SPBP"` (`0x53 0x50 0x42 0x50`), `u16 LE` version=`1`, `u16 LE` flags=`0`, `u32 LE` opCount.
+- **Opcodes (`1..14`, all 27 `NodeKind`s)**: `1=CreateNode`, `2=SetText`, `3=SetValue`, `4=SetFlags` (bit 0 `checked`, bit 1 `disabled`, bit 2 `open`, bit 3 `readOnly`), `5=SetAttr`, `6=SetStyle`, `7=AppendChild`, `8=InsertBefore`, `9=RemoveNode`, `10=SetRoot`, `11=SetSx`, `12=SetA11y`, `13=SetSvg`, `14=SetEvMask`.
+- **`SetAttr` IDs (`1..8`)**: `1=id`, `2=href`, `3=src`, `4=alt`, `5=placeholder`, `6=aria`, `7=inputType`, `8=dir`.
 
 ## Web Host JS Entrypoints (`packages/spur-ui-web/`)
 
-- `mountSpurApp(options)` (`app.mjs`): Boot WASM app, attach delegated events, SPA router, viewport watcher, islands, and 30-command runner.
+- `mountSpurApp(options)` (`app.mjs`): Boot WASM app (auto-detecting `spurAppInitBin`/`spurAppEventBin` binary transport or JSON fallback, zero-flicker SSR hydration), attach delegated events, SPA router, viewport watcher, islands, and 30-command runner.
 - `patchTree(container, prevNode, nextNode, ctx)` (`dom.mjs`): Keyed zero-`innerHTML` DOM patcher with `<dialog>` sync and island lifecycle hooks.
 - `applyCustomStyle(doc, el, sx)` (`dom_custom_style.mjs`): Compile validated `ResponsiveStyle` (`sx`) into deduplicated scoped `.spur-x-<hash>` CSS rules.
 - `applyA11y(el, node)` (`dom_a11y.mjs`): Apply validated WAI-ARIA roles, tri-state flags, live regions, `navKeys`, and outside-click dismissal.
-- `createBinaryPatcher(rootEl, opts)` & `decodeBinaryPatch(bytes)` (`binary_patch.mjs`): Zero-copy `SPURBP01` decoder and O(1) `Map`-backed DOM patcher.
+- `decodeBinaryFrame(bytes)`, `decodeBinaryPatch(bytes)` & `createBinaryPatcher(rootEl, opts)` (`binary_patch.mjs`): Zero-copy `SPBF`/`SPURBP01` decoders and O(1) `Map`-backed DOM patcher.
+- `renderFrameToSsr(frameOrJson)` & `prerenderWasmRoutes({ wasmPath, loaderPath, routes })` (`ssr.mjs`): Build-time Zero-FOUC SSR HTML + scoped `.spur-x-` CSS prerenderer.
 - `createViewportWatcher(opts)` & `readViewport(win)` (`viewport.mjs`): Debounced resize & `matchMedia` watcher emitting `viewport` events.
 - `mountSpurGpu(el, ctx)` (`gpu.mjs`) & `mountSpurGfx(el, props, ctx)` (`island_gfx.mjs`): Built-in WebGPU/WebGL2 and `spur-gfx` island mounters.
 - `createDevServer(opts)` (`dev_server.mjs`), `stageWebDist(opts)` & `scaffoldApp(dir, opts)` (`cli.mjs`): Zero-dep SPA dev server, atomic static bundler, and app scaffolder.
@@ -133,9 +136,9 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 ## CLI & Verification Commands
 
 ```bash
-# Scaffold, build, and serve a web SPA
+# Scaffold, build (with optional Zero-FOUC --prerender), and serve a web SPA
 node packages/spur-ui-web/cli.mjs init ./my-app --title "My Spur App"
-node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --out ./dist --title "My Spur App"
+node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --prerender --routes /,/docs --out ./dist --title "My Spur App"
 node packages/spur-ui-web/cli.mjs dev ./dist --port 4173
 
 # Spur3 format, typecheck, and native unit tests (run from Spur compiler repo dir)
@@ -154,6 +157,7 @@ node packages/spur-ui-web/tests/binary_patch_test.mjs
 node packages/spur-ui-web/tests/gpu_test.mjs
 node packages/spur-ui-web/tests/island_gfx_test.mjs
 node packages/spur-ui-web/tests/dev_server_test.mjs
+node packages/spur-ui-web/tests/wasm_smoke_test.mjs
 ```
 
 ## Optional

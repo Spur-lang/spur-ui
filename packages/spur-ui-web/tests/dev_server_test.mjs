@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createDevServer, RELOAD_ENDPOINT } from "../dev_server.mjs";
 import { parseArgs, scaffoldApp, stageWebDist } from "../cli.mjs";
+import { prerenderWasmRoutes, renderFrameToSsr } from "../ssr.mjs";
 import { mountSpurApp } from "../app.mjs";
 import { FakeNode, mount } from "./dom_shim.mjs";
 
@@ -324,6 +325,10 @@ const cases = [
 
       const ssrOpts = parseArgs(["build", "--stage-only", "--prerender-html", "ssr.html"]);
       assert.equal(ssrOpts.prerenderHtml, "ssr.html");
+
+      const autoSsrOpts = parseArgs(["build", "--entry", "app.spur", "--prerender", "--routes", "/,/docs,/about"]);
+      assert.equal(autoSsrOpts.prerender, true);
+      assert.deepEqual(autoSsrOpts.routes, ["/", "/docs", "/about"]);
     },
   },
   {
@@ -398,6 +403,150 @@ const cases = [
       assert.equal(root.firstChild.childNodes[1].textContent, "Click");
       assert.equal(doc.title, "Hydrated App");
       app.destroy();
+    },
+  },
+  {
+    name: "renderFrameToSsr emits Zero-FOUC HTML+CSS with dedup, XSS safety, inputType, dir, aria-sort, and synced a11y IDs",
+    async fn() {
+      const cardSx = {
+        base: { bg: "#0f172a", radiusPx: 12, gradient: { angle: 135, from: "#3b82f6", to: "#8b5cf6" } },
+        hover: { ty: -4, scale: 105 },
+        md: { cols: 3 },
+        rules: [{ q: { k: "cq_min", px: 480 }, p: { fontPx: 18 } }],
+      };
+      const frame = {
+        v: 1,
+        title: "Zero-FOUC <SSR>",
+        tree: {
+          k: "col",
+          dir: "rtl",
+          sx: { base: { container: true } },
+          c: [
+            { k: "box", sx: cardSx, c: [{ k: "text", text: "Card <1> & \"quote\"" }] },
+            { k: "box", sx: cardSx, c: [{ k: "text", text: "Card 2" }] },
+            { k: "input", id: "pw", inputType: "password", placeholder: "Secret", readOnly: true, disabled: true, a11y: { describedBy: "pw-help", busy: true } },
+            { k: "text", id: "pw-help", text: "Must be 12+ chars" },
+            { k: "button", id: "sort-btn", text: "Name", a11y: { role: "columnheader", sort: "ascending" } },
+            { k: "link", href: "javascript:alert(1)", text: "Evil" },
+            { k: "link", href: "https://spur.dev/docs", text: "Docs" },
+            {
+              k: "svg",
+              viewBox: "0 0 24 24",
+              aria: "Badge",
+              shapes: [
+                { t: "circle", x: 12, y: 12, r: 8, fill: "#22c55e" },
+                { t: "path", d: 'M0 0"><script>alert(1)</script>', fill: "#fff" },
+              ],
+            },
+          ],
+        },
+      };
+      const res = renderFrameToSsr(JSON.stringify(frame));
+      assert.equal(res.title, "Zero-FOUC <SSR>");
+      assert.match(res.html, /<div class="spur-col spur-x-[a-z0-9]+" dir="rtl">/);
+      assert.ok(res.html.includes("Card &lt;1&gt; &amp; &quot;quote&quot;"));
+      assert.match(res.html, /<input type="password" class="spur-input" data-spur-id="pw" aria-label="Secret" aria-busy="true" aria-describedby="pw-help" id="pw" placeholder="Secret" disabled readonly>/);
+      assert.match(res.html, /<p class="spur-text" data-spur-id="pw-help" id="pw-help">Must be 12\+ chars<\/p>/);
+      assert.match(res.html, /role="columnheader"/);
+      assert.match(res.html, /aria-sort="ascending"/);
+      assert.ok(!res.html.includes("javascript:"));
+      assert.ok(!res.html.includes("<script>"));
+      assert.match(res.html, /<a class="spur-link" href="https:\/\/spur\.dev\/docs" rel="noopener noreferrer">Docs<\/a>/);
+      assert.match(res.html, /<circle cx="12" cy="12" r="8" fill="#22c55e"><\/circle>/);
+      assert.ok(res.css.includes("container-type:inline-size"));
+      assert.ok(res.css.includes("linear-gradient(135deg,#3b82f6,#8b5cf6)"));
+      assert.ok(res.css.includes("@media (min-width:768px)"));
+      assert.ok(res.css.includes("@container (min-width:480px)"));
+      // Deduplication across the two identical cards
+      const matches = res.css.match(/linear-gradient\(135deg,#3b82f6,#8b5cf6\)/g) ?? [];
+      assert.equal(matches.length, 1, "identical card styles must emit exactly one CSS rule");
+    },
+  },
+  {
+    name: "prerenderWasmRoutes loads via loadSpur + resolveSpurApp and stageWebDist writes prerenderCss + multi-route HTML",
+    async fn() {
+      const tmp = makeTempDir();
+      try {
+        const fakeWasm = path.join(tmp, "app.wasm");
+        const fakeLoader = path.join(tmp, "app.wasm.mjs");
+        fs.writeFileSync(fakeWasm, Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+        fs.writeFileSync(
+          fakeLoader,
+          `export async function instantiateSpur() {
+            return {
+              spurAppInit(route) {
+                if (route === "/docs") {
+                  return JSON.stringify({
+                    v: 1,
+                    title: "Docs Page",
+                    tree: { k: "col", sx: { base: { bg: "#1e293b" } }, c: [{ k: "heading", level: 1, text: "Docs" }] },
+                  });
+                }
+                return JSON.stringify({
+                  v: 1,
+                  title: "Home Page",
+                  tree: { k: "col", sx: { base: { bg: "#0f172a" } }, c: [{ k: "heading", level: 1, text: "Home" }] },
+                });
+              },
+              spurAppEvent() { return ""; },
+            };
+          }\n`,
+        );
+
+        const routeMap = await prerenderWasmRoutes({
+          wasmPath: fakeWasm,
+          loaderPath: fakeLoader,
+          routes: ["/", "/docs"],
+        });
+        assert.equal(routeMap.size, 2);
+        assert.equal(routeMap.get("/").title, "Home Page");
+        assert.equal(routeMap.get("/docs").title, "Docs Page");
+
+        const outDir = path.join(tmp, "dist");
+        const staged = stageWebDist({
+          outDir,
+          title: "Fallback Title",
+          wasmPath: fakeWasm,
+          loaderPath: fakeLoader,
+          prerenderRoutes: routeMap,
+        });
+        assert.deepEqual(staged.prerenderedRoutes, ["/", "/docs"]);
+        assert.ok(!staged.runtimeFiles.includes("ssr.mjs"), "ssr.mjs is Node-only and must not be copied to browser runtime");
+
+        const indexHtml = fs.readFileSync(path.join(outDir, "index.html"), "utf8");
+        const fallbackHtml = fs.readFileSync(path.join(outDir, "404.html"), "utf8");
+        const docsHtml = fs.readFileSync(path.join(outDir, "docs", "index.html"), "utf8");
+        assert.equal(fallbackHtml, indexHtml, "404.html must match root index.html");
+        assert.match(indexHtml, /<title>Home Page<\/title>/);
+        assert.match(indexHtml, /<style data-spur-ssr-sheet="1">[\s\S]*#0f172a[\s\S]*<\/style>/);
+        assert.match(indexHtml, /data-spur-ssr="1"[^>]*>.*Home/);
+        assert.match(docsHtml, /<title>Docs Page<\/title>/);
+        assert.match(docsHtml, /<style data-spur-ssr-sheet="1">[\s\S]*#1e293b[\s\S]*<\/style>/);
+        assert.match(docsHtml, /data-spur-ssr="1"[^>]*>.*Docs/);
+
+        // Escape </style> breakout in prerenderCss and reject unsafe prerenderRoutes
+        const safeOut = path.join(tmp, "dist-safe");
+        stageWebDist({
+          outDir: safeOut,
+          title: "Safe CSS",
+          prerenderCss: ".a{color:red}</style><script>alert(1)</script>",
+        });
+        const safeHtml = fs.readFileSync(path.join(safeOut, "index.html"), "utf8");
+        assert.ok(!safeHtml.includes("</style><script>"));
+        assert.ok(safeHtml.includes("<\\/style>"));
+        assert.ok(safeHtml.includes("<\\/script>"));
+
+        assert.throws(
+          () => stageWebDist({ outDir: path.join(tmp, "bad1"), prerenderRoutes: { "/../escape": { html: "x" } } }),
+          /invalid path segment/i,
+        );
+        assert.throws(
+          () => stageWebDist({ outDir: path.join(tmp, "bad2"), prerenderRoutes: { "/spur-ui-web": { html: "x" } } }),
+          /reserved output/i,
+        );
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
     },
   },
 ];

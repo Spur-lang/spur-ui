@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mountSpurApp } from "../app.mjs";
 import { stageWebDist } from "../cli.mjs";
+import { prerenderWasmRoutes } from "../ssr.mjs";
 import { FakeNode, fire, mount } from "./dom_shim.mjs";
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -343,6 +344,214 @@ async function runCustomStudioSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir 
   assertZeroLiveBlocks(app, "custom_studio_app");
 }
 
+async function runZeroFoucSsrHydrationSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+  const entryFile = path.join(EXAMPLES_DIR, "custom_studio_app.spur");
+  const outWasmPath = path.join(tmpDir, "custom_studio_ssr.wasm");
+  const { wasmPath, loaderPath } = buildWasm({
+    spur3Bin,
+    stdlibDir,
+    libFiles,
+    entryFile,
+    outWasmPath,
+  });
+
+  const prerenderRoutes = await prerenderWasmRoutes({
+    wasmPath,
+    loaderPath,
+    routes: ["/"],
+  });
+  const rootSsr = prerenderRoutes.get("/");
+  assert.ok(rootSsr && rootSsr.html.length > 0, "expected non-empty SSR HTML for /");
+  assert.ok(rootSsr.css.length > 0, "expected non-empty SSR scoped CSS for /");
+
+  const distDir = path.join(tmpDir, "custom-studio-ssr-dist");
+  const staged = stageWebDist({
+    outDir: distDir,
+    title: "Spur Studio SSR",
+    wasmPath,
+    loaderPath,
+    prerenderRoutes,
+  });
+  assert.deepEqual(staged.prerenderedRoutes, ["/"]);
+
+  const indexHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
+  assert.ok(indexHtml.includes('<style data-spur-ssr-sheet="1">'), "expected SSR <style> tag in index.html");
+  assert.ok(indexHtml.includes(".spur-x-"), "expected scoped .spur-x- CSS rules in index.html");
+  assert.ok(indexHtml.includes('data-spur-ssr="1"'), 'expected data-spur-ssr="1" on #app in index.html');
+  assert.ok(indexHtml.includes("<svg"), "expected pre-rendered <svg elements in index.html");
+
+  // Simulate pre-rendered SSR DOM root + <style data-spur-ssr-sheet="1"> in document.head.
+  const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
+  root.setAttribute("data-spur-ssr", "1");
+  const dummySsrChild = doc.createElement("div");
+  dummySsrChild.setAttribute("data-ssr-static-dummy", "1");
+  dummySsrChild.textContent = "Static SSR Placeholder";
+  root.appendChild(dummySsrChild);
+
+  const ssrStyleEl = doc.createElement("style");
+  ssrStyleEl.setAttribute("data-spur-ssr-sheet", "1");
+  ssrStyleEl.textContent = rootSsr.css;
+  doc.head.appendChild(ssrStyleEl);
+
+  const { fetchImpl, importImpl } = createDiskLoader(
+    new Map([
+      ["/app.wasm", path.join(distDir, "app.wasm")],
+      ["/app.wasm.mjs", path.join(distDir, "app.wasm.mjs")],
+    ]),
+  );
+
+  const errors = [];
+  const app = await mountSpurApp({
+    root,
+    doc,
+    win,
+    wasmUrl: "./app.wasm",
+    bridgeUrl: "./app.wasm.mjs",
+    fetchImpl,
+    importImpl,
+    onError: (err) => errors.push(err),
+  });
+
+  try {
+    await flushMicrotasks();
+    assert.equal(app.trapped, false, "SSR custom_studio app must not trap on hydration");
+    assert.deepEqual(errors, [], `unexpected runtime errors on hydration: ${errors.map(String).join("; ")}`);
+    assert.equal(root.getAttribute("data-spur-hydrated"), "1", 'expected data-spur-hydrated="1" after hydration');
+    assert.equal(root.getAttribute("data-spur-ssr"), null, "expected data-spur-ssr attribute removed after hydration");
+    assert.equal(root.querySelector('[data-ssr-static-dummy="1"]'), null, "expected static SSR child removed");
+    assert.equal(root.children.length, 1, "expected zero duplicate SSR children after hydration");
+
+    const remainingSsrSheets = doc.head.querySelectorAll('style[data-spur-ssr-sheet="1"]');
+    assert.equal(remainingSsrSheets.length, 0, "expected <style data-spur-ssr-sheet=\"1\"> removed after first live paint");
+
+    const liveStyleEls = doc.head.children.filter((el) => el.tagName === "STYLE");
+    assert.ok(liveStyleEls.length >= 1, "expected live custom <style> element in document.head");
+    assert.match(liveStyleEls.map((el) => el.textContent).join("\n"), /\.spur-x-[a-z0-9]+\{/);
+    assert.ok(root.querySelectorAll("svg").length >= 6, "expected live <svg> icons rendered after hydration");
+  } finally {
+    app.destroy();
+  }
+
+  assertZeroLiveBlocks(app, "custom_studio_ssr");
+}
+
+async function runBinaryPatchTransportSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+  const entryFile = path.join(tmpDir, "bin_counter_app.spur");
+  const binAppSource = `namespace smoke.bin_counter
+  use spur::ui
+  use spur::ui::app
+  use spur::ui::diff
+
+  private function parseCount(state: String) returns Int
+  do
+    return match stdlib::text::parseInt64(state)
+      case Ok(n)
+        n as Int
+      case Err(_)
+        0
+    end
+  end
+
+  private function buildCounterFrame(count: Int) returns UiFrame effects [alloc]
+  do
+    let countStr = stdlib::text::formatInt64(count as Int64)
+    var page = pageNew("Binary Counter")
+    pageWithState(edit page, countStr)
+    let root = col(edit page.tree, defaultStyle())
+    let label = text(edit page.tree, countStr, defaultStyle())
+    let incBtn = button(edit page.tree, "inc", "+1", buttonPrimaryStyle())
+    let _ = addChild(edit page.tree, root, label)
+    let _ = addChild(edit page.tree, root, incBtn)
+    return pageFinish(take page, root)
+  end
+
+  function spurAppInitBin(route: String) returns Bytes effects [alloc]
+  do
+    let _ = route
+    let empty = uiTreeNew()
+    let frame = buildCounterFrame(0)
+    return encodeBinaryFrame(empty, -1, frame)
+  end
+
+  function spurAppEventBin(state: String, rawEvent: String) returns Bytes effects [alloc]
+  do
+    let prevCount = parseCount(state)
+    var nextCount = prevCount
+    match decodeEvent(rawEvent)
+      case Ok(ev)
+        if isClick(ev, "inc")
+          nextCount = prevCount + 1
+        end
+      case Err(_)
+        let _ = 0
+    end
+    let prevFrame = buildCounterFrame(prevCount)
+    let nextFrame = buildCounterFrame(nextCount)
+    return encodeBinaryFrame(prevFrame.tree, prevFrame.root, nextFrame)
+  end
+end
+`;
+  fs.writeFileSync(entryFile, binAppSource, "utf8");
+
+  const outWasmPath = path.join(tmpDir, "bin_counter.wasm");
+  const { wasmPath, loaderPath } = buildWasm({
+    spur3Bin,
+    stdlibDir,
+    libFiles,
+    entryFile,
+    outWasmPath,
+  });
+
+  const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
+  const { fetchImpl, importImpl } = createDiskLoader(
+    new Map([
+      ["/bin_counter.wasm", wasmPath],
+      ["/bin_counter.wasm.mjs", loaderPath],
+    ]),
+  );
+
+  const errors = [];
+  const app = await mountSpurApp({
+    root,
+    doc,
+    win,
+    wasmUrl: "./bin_counter.wasm",
+    bridgeUrl: "./bin_counter.wasm.mjs",
+    fetchImpl,
+    importImpl,
+    onError: (err) => errors.push(err),
+  });
+
+  try {
+    await flushMicrotasks();
+    assert.equal(app.transport, "binary", "mountSpurApp must auto-select binary transport for spurAppInitBin/spurAppEventBin");
+    assert.equal(app.trapped, false, "binary counter app must not trap on init");
+    assert.deepEqual(errors, [], `unexpected runtime errors on binary init: ${errors.map(String).join("; ")}`);
+    assert.equal(app.appState, "0");
+    assert.ok(hasExactTextNode(root, "0"), 'initial binary counter DOM should display "0"');
+
+    const incBtn = () => root.querySelector('[data-spur-id="inc"]');
+    assert.ok(incBtn(), 'expected button with data-spur-id="inc"');
+
+    fire(incBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "1");
+    assert.ok(hasExactTextNode(root, "1"), 'after first inc click, binary DOM should display "1"');
+
+    fire(incBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "2");
+    assert.ok(hasExactTextNode(root, "2"), 'after second inc click, binary DOM should display "2"');
+
+    assert.equal(app.trapped, false, "binary counter app must not trap after clicks");
+    assert.deepEqual(errors, [], `unexpected runtime errors on binary clicks: ${errors.map(String).join("; ")}`);
+  } finally {
+    app.destroy();
+  }
+
+  assertZeroLiveBlocks(app, "binary_counter_app");
+}
+
 const spur3Bin = resolveSpur3Bin();
 const stdlibDir = resolveStdlibDir();
 const libFiles = collectUiLibFiles();
@@ -350,6 +559,8 @@ const libFiles = collectUiLibFiles();
 const tests = [
   ["examples/counter_app.spur WASM + stageWebDist + mountSpurApp", runCounterSmokeTest],
   ["examples/custom_studio_app.spur WASM + mountSpurApp", runCustomStudioSmokeTest],
+  ["examples/custom_studio_app.spur Zero-FOUC SSR prerender + hydration", runZeroFoucSsrHydrationSmokeTest],
+  ["SPURBP01 + SPBF live binary patch transport (spurAppInitBin/spurAppEventBin)", runBinaryPatchTransportSmokeTest],
 ];
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "spur-wasm-smoke-"));

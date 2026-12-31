@@ -314,5 +314,109 @@ namespace spur.ui.prerender_tests
     assert(contains(safeDoc, "<base href=\"/\">"))
     assert(not contains(safeDoc, "javascript:"))
     assert(not contains(safeDoc, "meta name=\"description\""))
+    assert(not contains(safeDoc, "data-spur-ssr-sheet"))
+  end
+
+  test "renderNodeHtml emits allowlisted inputType, dir, and aria-sort attributes" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let _ = setDir(edit t, root, TextDir::Rtl)
+
+    let pw = inputOf(edit t, InputType::Password, "Password", "", defaultStyle())
+    let _ = setId(edit t, pw, "pw")
+    let em = inputOf(edit t, InputType::Email, "Email", "a@b.co", defaultStyle())
+    let _ = setId(edit t, em, "em")
+    let rg = inputOf(edit t, InputType::Range, "Vol", "50", defaultStyle())
+    let _ = setId(edit t, rg, "rg")
+    let tx = input(edit t, "plain", "", "Plain", defaultStyle())
+
+    let hdr = button(edit t, "sort-col", "Name", defaultStyle())
+    let _ = setDir(edit t, hdr, TextDir::Auto)
+    var a = a11yRole(a11yEmpty(), AriaRole::Columnheader)
+    a = a11ySort(a, AriaSort::Ascending)
+    a = a11yBusy(a, true)
+    let _ = setA11y(edit t, hdr, a)
+
+    let _ = addChild(edit t, root, pw)
+    let _ = addChild(edit t, root, em)
+    let _ = addChild(edit t, root, rg)
+    let _ = addChild(edit t, root, tx)
+    let _ = addChild(edit t, root, hdr)
+
+    let html = renderNodeHtml(t, root)
+    assert(contains(html, "<div class=\"spur-col\" dir=\"rtl\">"))
+    assert(contains(html, "<input type=\"password\" class=\"spur-input\" data-spur-id=\"pw\""))
+    assert(contains(html, "<input type=\"email\" class=\"spur-input\" data-spur-id=\"em\""))
+    assert(contains(html, "<input type=\"range\" class=\"spur-input\" data-spur-id=\"rg\""))
+    assert(contains(html, "<input type=\"text\" class=\"spur-input\" data-spur-id=\"plain\""))
+    assert(contains(html, "dir=\"auto\""))
+    assert(contains(html, "role=\"columnheader\""))
+    assert(contains(html, "aria-busy=\"true\""))
+    assert(contains(html, "aria-sort=\"ascending\""))
+    uiTreeDrop(take t)
+  end
+
+  test "prerenderFrame compiles deduplicated scoped CSS and prerenderDocumentHtml injects SSR sheet" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let _ = setCustomStyle(edit t, root, rsOf(sxContainer(sxBg(sxEmpty(), colorHex("#0f172a")))))
+
+    var baseP = sxEmpty()
+    baseP = sxGradient(baseP, 135, colorHex("#3b82f6"), colorHex("#8b5cf6"))
+    baseP = sxTextGradient(baseP)
+    baseP = sxAnimate(baseP, UiAnimation::FadeIn)
+    baseP = sxStagger(baseP, 2, 75)
+    baseP = sxRadiusPx(baseP, 12)
+
+    var hoverP = sxEmpty()
+    hoverP = sxTranslate(hoverP, 0, -4)
+    hoverP = sxScale(hoverP, 105)
+
+    var mdP = sxEmpty()
+    mdP = sxCols(mdP, 3)
+
+    var cqP = sxEmpty()
+    cqP = sxFontPx(cqP, 20)
+
+    var cardSx = rsOf(baseP)
+    cardSx = rsHover(cardSx, hoverP)
+    cardSx = rsMd(cardSx, mdP)
+    cardSx = rsContainerMin(cardSx, 480, cqP)
+    cardSx = rsPrefersDark(cardSx, sxBg(sxEmpty(), colorHex("#111827")))
+
+    -- 20 identical cards must deduplicate to a single CSS class + rule set
+    for i in 0..20
+      let c = box(edit t, cardStyle())
+      let _ = setCustomStyle(edit t, c, cardSx)
+      let _ = addChild(edit t, root, c)
+    end
+
+    let frame = frameNew("Styled SSR", t, root)
+    let res = prerenderFrame(frame)
+    assert(contains(res.html, "spur-x-"))
+    assert(contains(res.css, "container-type:inline-size"))
+    assert(contains(res.css, "background-image:linear-gradient(135deg,#3b82f6,#8b5cf6)"))
+    assert(contains(res.css, "background-clip:text;-webkit-background-clip:text;color:transparent"))
+    assert(contains(res.css, "animation:spur-fade-in 360ms var(--spur-ease) both"))
+    assert(contains(res.css, "animation-delay:150ms"))
+    assert(contains(res.css, ":hover{transform:translateX(0px) translateY(-4px) scale(1.05)}"))
+    assert(contains(res.css, "@media (min-width:768px){."))
+    assert(contains(res.css, "grid-template-columns:repeat(3,minmax(0,1fr))"))
+    assert(contains(res.css, "@container (min-width:480px){."))
+    assert(contains(res.css, "font-size:20px"))
+    assert(contains(res.css, "@media (prefers-color-scheme:dark){."))
+
+    -- Verify deduplication: linear-gradient appears exactly once despite 20 cards
+    let firstIdx = unwrapOr(indexOf(res.css, "linear-gradient(135deg,#3b82f6,#8b5cf6)"), -1)
+    assert(firstIdx >= 0)
+    let rest = stringSlice(res.css, firstIdx + 10, stringLength(res.css))
+    assert(not contains(rest, "linear-gradient(135deg,#3b82f6,#8b5cf6)"))
+
+    let doc = prerenderDocumentHtml(frame, "/", "Zero-FOUC")
+    assert(contains(doc, "<style data-spur-ssr-sheet=\"1\">"))
+    assert(contains(doc, "container-type:inline-size"))
+    assert(contains(doc, res.html))
   end
 end

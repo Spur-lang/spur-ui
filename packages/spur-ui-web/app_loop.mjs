@@ -43,10 +43,14 @@ export function parseFrame(raw) {
  * (and reports once per burst). A `WebAssembly.RuntimeError` (trap) stops the loop for good
  * (`trapped === true`).
  */
-export function createEventLoop({ spur, sal, applyFrame, onError, setTimeoutImpl = globalThis.setTimeout }) {
+export function createEventLoop({ spur, sal, applyFrame, onError, setTimeoutImpl = globalThis.setTimeout, binary = false }) {
   const app = spur ?? sal;
-  const initFn = () => app.spurAppInit ?? app.salAppInit;
-  const eventFn = () => app.spurAppEvent ?? app.salAppEvent;
+  const initFn = () => (binary
+    ? (app.spurAppInitBin ?? app.initBin)
+    : (app.spurAppInit ?? app.salAppInit));
+  const eventFn = () => (binary
+    ? (app.spurAppEventBin ?? app.eventBin)
+    : (app.spurAppEvent ?? app.salAppEvent));
   const queue = [];
   const state = { pumping: false, scheduled: false, stopped: false, trapped: false, dropping: false, appState: "" };
   const Trap = globalThis.WebAssembly?.RuntimeError;

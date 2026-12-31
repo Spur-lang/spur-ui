@@ -410,4 +410,25 @@ namespace packages.spur_ui_web.tests
     assert(contains(plainHtml, "<div id=\"app\" class=\"spur-root\"></div>"))
     assert(not contains(plainHtml, "data-spur-ssr"))
   end
+
+  test "packages.spur_ui_web renderIndexHtmlWithSsr injects data-spur-ssr-sheet CSS and escapes style breakout" effects [alloc]
+  do
+    let config = defaultWebAppConfig("Zero-FOUC App")
+    let inner = "<div class=\"spur-col spur-x-deadbeef\"><h1>Fast</h1></div>"
+    let css = ".spur-x-deadbeef{background-color:#0f172a}\n"
+    let fullHtml = renderIndexHtmlWithSsr(config, inner, css)
+    assert(contains(fullHtml, "<style data-spur-ssr-sheet=\"1\">" + css + "</style>\n"))
+    assert(contains(fullHtml, "<div id=\"app\" class=\"spur-root\" data-spur-ssr=\"1\">" + inner + "</div>"))
+    assert(contains(fullHtml, "mountSpurApp({"))
+
+    -- Empty CSS matches renderIndexHtmlWithPrerender exactly
+    assertEq(renderIndexHtmlWithSsr(config, inner, ""), renderIndexHtmlWithPrerender(config, inner))
+    assert(not contains(renderIndexHtmlWithPrerender(config, inner), "data-spur-ssr-sheet"))
+
+    -- Hostile </style> breakout inside ssrCss is neutralized
+    let hostile = renderIndexHtmlWithSsr(config, inner, ".a{color:red}</style><script>alert(1)</script>")
+    assert(not contains(hostile, "</style><script>"))
+    assert(contains(hostile, "<\\/style>"))
+    assert(contains(hostile, "<\\/script>"))
+  end
 end

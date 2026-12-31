@@ -38,7 +38,26 @@ namespace packages.spur_ui_web.bundler
     return out
   end
 
-  function renderIndexHtmlWithPrerender(config: WebAppConfig, prerenderInnerHtml: String) returns String effects [alloc]
+  private function escapeStyleContent(raw: String) returns String effects [alloc]
+  do
+    let n = stringLength(raw)
+    var out = bytesNew()
+    for i in 0..n
+      let c = stringByteAt(raw, i)
+      if c == 60 and i + 1 < n and stringByteAt(raw, i + 1) == 47
+        bytesPush(edit out, 60 as UInt8)
+        bytesPush(edit out, 92 as UInt8)
+      else
+        bytesPush(edit out, c as UInt8)
+      end
+    end
+    let res = bytesToString(out)
+    let _ = bytesDrop(take out)
+    return res
+  end
+
+  function renderIndexHtmlWithSsr(config: WebAppConfig, prerenderInnerHtml: String, ssrCss: String) returns String
+    effects [alloc]
   do
     let base = escapeHtmlText(config.base)
     let title = escapeHtmlText(config.title)
@@ -58,6 +77,11 @@ namespace packages.spur_ui_web.bundler
       let sheetPath = normalizeRelativeAssetPath(listGet(config.stylesheets, index))
       extraSheets = extraSheets + "<link rel=\"stylesheet\" href=\"./" + escapeHtmlText(sheetPath) + "\">\n"
     end
+    let ssrStyleLine = if stringLength(ssrCss) > 0
+      "<style data-spur-ssr-sheet=\"1\">" + escapeStyleContent(ssrCss) + "</style>\n"
+    else
+      ""
+    end
     let viewport = if config.fullscreen
       "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     else
@@ -73,9 +97,14 @@ namespace packages.spur_ui_web.bundler
     else
       "<div id=\"app\" class=\"spur-root\"></div>"
     end
-    let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + base + "\">\n<meta name=\"viewport\" content=\"" + viewport + "\">\n" + descLine + "<title>" + title + "</title>\n" + iconLine + "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + extraSheets + "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">\n<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">\n</head>\n"
+    let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + base + "\">\n<meta name=\"viewport\" content=\"" + viewport + "\">\n" + descLine + "<title>" + title + "</title>\n" + iconLine + "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + extraSheets + ssrStyleLine + "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">\n<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">\n</head>\n"
     let body = bodyTag + "\n" + appMount + "\n<script type=\"module\">\nimport { mountSpurApp } from \"./spur-ui-web/app.mjs\";\nmountSpurApp({\n  root: \"#app\",\n  wasmUrl: new URL(\"./app.wasm\", document.baseURI).href,\n  bridgeUrl: new URL(\"./app.wasm.mjs\", document.baseURI).href,\n  manifestUrl: new URL(\"./web-manifest.json\", document.baseURI).href,\n}).catch((err) => console.error(\"[spur-ui-web]\", err));\n</script>\n</body>\n</html>\n"
     return head + body
+  end
+
+  function renderIndexHtmlWithPrerender(config: WebAppConfig, prerenderInnerHtml: String) returns String effects [alloc]
+  do
+    return renderIndexHtmlWithSsr(config, prerenderInnerHtml, "")
   end
 
   function renderIndexHtml(config: WebAppConfig) returns String effects [alloc]

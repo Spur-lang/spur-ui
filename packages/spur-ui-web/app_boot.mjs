@@ -35,12 +35,14 @@ function findExport(raw, name) {
 function findAppFns(bag) {
   const init = findExport(bag, "spurAppInit") ?? findExport(bag, "salAppInit");
   const event = findExport(bag, "spurAppEvent") ?? findExport(bag, "salAppEvent");
-  return { init, event };
+  const initBin = findExport(bag, "spurAppInitBin");
+  const eventBin = findExport(bag, "spurAppEventBin");
+  return { init, event, initBin, eventBin };
 }
 
 /**
- * Detect Spur's WASM heap-block string ABI (`memory` + `spur_allocate` + `spur_release`).
- * Spur WASM blocks lay out: +0 refcount, +4 size class, +8 managed map, +12 byte length, +16 UTF-8 payload.
+ * Detect Spur's WASM heap-block ABI (`memory` + `spur_allocate` + `spur_release`).
+ * Spur WASM String & Bytes blocks lay out: +0 refcount, +4 size class, +8 managed map, +12 byte length, +16 raw payload.
  */
 function findHeapAbi(raw) {
   const mem = raw?.memory ?? raw?.exports?.memory;
@@ -79,7 +81,34 @@ function readSpurString(abi, ptr) {
   return textDecoder.decode(new Uint8Array(buf, addr + 16, len));
 }
 
-function callWithSpurStrings(fn, abi, target, strArgs) {
+function readSpurBytes(abi, ptr) {
+  if (ptr === 0) return new Uint8Array(0);
+  const addr = ptr >>> 0;
+  const buf = abi.mem.buffer;
+  if (addr + 16 > buf.byteLength) {
+    throw new Error(`spur-ui-web: bytes handle out of bounds (${addr})`);
+  }
+  const view = new DataView(buf);
+  const managed = view.getUint32(addr + 8, true);
+  const len = view.getUint32(addr + 12, true);
+  if (len === 0) return new Uint8Array(0);
+  if (managed !== 0) {
+    if (addr + 20 > buf.byteLength) {
+      throw new Error(`spur-ui-web: bytes header out of bounds (${addr})`);
+    }
+    const dataPtr = view.getUint32(addr + 16, true) >>> 0;
+    if (dataPtr === 0 || dataPtr + 16 + len > buf.byteLength) {
+      throw new Error(`spur-ui-web: bytes backing buffer out of bounds (${dataPtr} + ${len})`);
+    }
+    return new Uint8Array(buf, dataPtr + 16, len).slice();
+  }
+  if (addr + 16 + len > buf.byteLength) {
+    throw new Error(`spur-ui-web: bytes slice out of bounds (${addr} + ${len})`);
+  }
+  return new Uint8Array(buf, addr + 16, len).slice();
+}
+
+function callWithSpurHeap(fn, abi, target, strArgs, readResult) {
   const ptrs = [];
   let resultPtr = 0;
   let threw = false;
@@ -88,7 +117,7 @@ function callWithSpurStrings(fn, abi, target, strArgs) {
     const res = fn.apply(target, ptrs);
     if (typeof res === "number") {
       resultPtr = res;
-      return readSpurString(abi, res);
+      return readResult(abi, res);
     }
     return res;
   } catch (err) {
@@ -108,39 +137,78 @@ function callWithSpurStrings(fn, abi, target, strArgs) {
 
 function wrapStringFn(fn, abi, target) {
   const wrapped = fn.length >= 2
-    ? (state, eventJson) => callWithSpurStrings(fn, abi, target, [state, eventJson])
-    : (arg) => callWithSpurStrings(fn, abi, target, [arg]);
+    ? (state, eventJson) => callWithSpurHeap(fn, abi, target, [state, eventJson], readSpurString)
+    : (arg) => callWithSpurHeap(fn, abi, target, [arg], readSpurString);
+  wrapped[SPUR_STRINGS_WRAPPED] = true;
+  return wrapped;
+}
+
+function wrapBytesFn(fn, abi, target) {
+  const wrapped = fn.length >= 2
+    ? (state, eventJson) => callWithSpurHeap(fn, abi, target, [state, eventJson], readSpurBytes)
+    : (arg) => callWithSpurHeap(fn, abi, target, [arg], readSpurBytes);
   wrapped[SPUR_STRINGS_WRAPPED] = true;
   return wrapped;
 }
 
 /**
- * Normalize a Spur export bag so namespaced `<ns>::spurAppInit`/`spurAppEvent` (and `salAppInit`/
- * `salAppEvent` fallback) work transparently, marshaling JS strings <-> Spur WASM heap-block
- * handles whenever the module exposes Spur's WASM heap ABI (`memory`, `spur_allocate`,
- * `spur_release`). `spur3`'s `instantiateSpur` puts wrapped JS functions at top level while
- * `loaded.exports` holds raw unwrapped WASM exports, so inspect top level first and fall back to
- * `raw.exports` only when top level does not contain them.
+ * Normalize a Spur export bag so namespaced `<ns>::spurAppInit`/`spurAppEvent` (plus optional
+ * `spurAppInitBin`/`spurAppEventBin` and `salAppInit`/`salAppEvent` fallback) work transparently,
+ * marshaling JS strings <-> Spur WASM heap-block handles (and Spur Bytes -> copied Uint8Array)
+ * whenever the module exposes Spur's WASM heap ABI (`memory`, `spur_allocate`, `spur_release`).
+ * `spur3`'s `instantiateSpur` puts wrapped JS functions at top level while `loaded.exports` holds
+ * raw unwrapped WASM exports, so inspect top level first and fall back to `raw.exports` only when
+ * top level does not contain them.
  */
 export function resolveSpurApp(raw) {
   let source = raw;
-  let { init, event } = findAppFns(raw);
-  if ((!init || !event) && raw?.exports && typeof raw.exports === "object") {
-    const inner = findAppFns(raw.exports);
-    if (inner.init && inner.event) {
-      source = raw.exports;
-      init = inner.init;
-      event = inner.event;
-    }
+  let { init, event, initBin, eventBin } = findAppFns(raw);
+  const inner = raw?.exports && typeof raw.exports === "object" ? findAppFns(raw.exports) : null;
+  if ((!init || !event) && inner?.init && inner?.event) {
+    source = raw.exports;
+    init = inner.init;
+    event = inner.event;
   }
-  if (!init || !event) throw new Error("Spur app must export spurAppInit and spurAppEvent");
+  let binTarget = raw;
+  if ((!initBin || !eventBin) && inner?.initBin && inner?.eventBin) {
+    binTarget = raw.exports;
+    initBin = inner.initBin;
+    eventBin = inner.eventBin;
+    if (!init || !event) source = raw.exports;
+  }
+  const hasJson = Boolean(init && event);
+  const hasBin = Boolean(initBin && eventBin);
+  if (!hasJson && !hasBin) throw new Error("Spur app must export spurAppInit and spurAppEvent");
+
   const abi = findHeapAbi(raw) ?? findHeapAbi(source);
   if (abi) {
-    if (!init[SPUR_STRINGS_WRAPPED]) init = wrapStringFn(init, abi, source);
-    if (!event[SPUR_STRINGS_WRAPPED]) event = wrapStringFn(event, abi, source);
+    if (hasJson) {
+      if (!init[SPUR_STRINGS_WRAPPED]) init = wrapStringFn(init, abi, source);
+      if (!event[SPUR_STRINGS_WRAPPED]) event = wrapStringFn(event, abi, source);
+    }
+    if (hasBin) {
+      if (!initBin[SPUR_STRINGS_WRAPPED]) initBin = wrapBytesFn(initBin, abi, binTarget);
+      if (!eventBin[SPUR_STRINGS_WRAPPED]) eventBin = wrapBytesFn(eventBin, abi, binTarget);
+    }
   }
-  if (source.spurAppInit === init && source.spurAppEvent === event) return source;
-  return Object.assign(Object.create(null), source, { spurAppInit: init, spurAppEvent: event });
+
+  const unchanged = (!hasJson || (source.spurAppInit === init && source.spurAppEvent === event))
+    && (!hasBin || (source.spurAppInitBin === initBin && source.spurAppEventBin === eventBin
+      && source.initBin === initBin && source.eventBin === eventBin));
+  if (unchanged) return source;
+
+  const extras = {};
+  if (hasJson) {
+    extras.spurAppInit = init;
+    extras.spurAppEvent = event;
+  }
+  if (hasBin) {
+    extras.spurAppInitBin = initBin;
+    extras.spurAppEventBin = eventBin;
+    extras.initBin = initBin;
+    extras.eventBin = eventBin;
+  }
+  return Object.assign(Object.create(null), source, extras);
 }
 
 /**
@@ -159,7 +227,7 @@ export async function loadSpur({ wasmUrl, bridgeUrl, fetchImpl, importImpl, wasm
   if (typeof instantiate !== "function") throw new Error(`${bridge} does not export instantiateSpur or instantiateSal`);
   const loaded = await instantiate(new Uint8Array(await resp.arrayBuffer()), wasmImports);
   const top = findAppFns(loaded);
-  if (top.init || top.event) return loaded;
+  if (top.init || top.event || top.initBin || top.eventBin) return loaded;
   return loaded?.exports ?? loaded;
 }
 

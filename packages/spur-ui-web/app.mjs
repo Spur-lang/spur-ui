@@ -1,23 +1,32 @@
-// `mountSpurApp`: drives a Spur WASM app over the spur-ui/v1 wire contract. Spur exports
-// `spurAppInit(path)` and `spurAppEvent(eventJson)` or pure-functional `spurAppEvent(state, eventJson)`
-// (bare or `<ns>::spurApp*`, with `salAppInit`/`salAppEvent` fallback), returning `SpurFrame` JSON
-// whose optional `state` is threaded back in.
+// `mountSpurApp`: drives a Spur WASM app over the spur-ui/v1 JSON or SPBF/SPBP compact binary wire
+// contract. Spur exports `spurAppInit(path)` and `spurAppEvent(eventJson)` (or pure-functional
+// `spurAppEvent(state, eventJson)`), plus optional `spurAppInitBin` / `spurAppEventBin` returning
+// `"SPBF"` binary frames for zero-JSON O(1) DOM patching.
 
 import { asRegistry, baseHref, chunkLoaderFor, loadSpur, locationPath, resolveSpurApp } from "./app_boot.mjs";
 import { createEventLoop, parseFrame } from "./app_loop.mjs";
+import { createBinaryPatcher, decodeBinaryFrame } from "./binary_patch.mjs";
 import { createCommandRunner, runFrameCmds } from "./cmds.mjs";
 import { createViewportWatcher } from "./viewport.mjs";
 
 export { normalizeEvent, parseFrame } from "./app_loop.mjs";
 export { createViewportWatcher, readViewport } from "./viewport.mjs";
 
+function isEmptyBinary(raw) {
+  if (raw === null || raw === undefined || raw === "") return true;
+  if (raw instanceof ArrayBuffer) return raw.byteLength === 0;
+  if (ArrayBuffer.isView(raw)) return raw.byteLength === 0;
+  return false;
+}
+
 /**
  * Options: `root` (gets class `spur-root`), `spur` | `sal` | `wasmUrl` (+ `bridgeUrl`, default `<wasmUrl>.mjs`;
- * both relative to the page), `initialPath`, `islands` (registry or handler map), `router` (existing
- * `{ navigate, currentPath?, destroy? }`, else `createSpaRouter`), `chunks` (loader or
- * `{ name: { wasm, bridge } }` map), `manifestUrl`, `cmdOptions`, `win`, `doc`, plus seams `dom`,
- * `createRouter`, `fetchImpl`, `importImpl`, `onPrefetch`, `onError`. A WASM trap stops the app.
- * Returns `{ dispatch, navigate, destroy, islands, chunks, spur, sal, tree, trapped, appState }`.
+ * both relative to the page), `transport` (`"json"` to force JSON when `*Bin` exports exist), `initialPath`,
+ * `islands` (registry or handler map), `router` (existing `{ navigate, currentPath?, destroy? }`, else
+ * `createSpaRouter`), `chunks` (loader or `{ name: { wasm, bridge } }` map), `manifestUrl`, `cmdOptions`,
+ * `win`, `doc`, plus seams `dom`, `createRouter`, `fetchImpl`, `importImpl`, `onPrefetch`, `onError`.
+ * A WASM trap stops the app. Returns `{ dispatch, navigate, destroy, islands, chunks, spur, sal, tree,
+ * trapped, appState, transport }`.
  */
 export async function mountSpurApp(options = {}) {
   const win = options.win ?? globalThis.window;
@@ -34,7 +43,11 @@ export async function mountSpurApp(options = {}) {
   const dom = options.dom ?? await import("./dom.mjs");
   const chunks = chunkLoaderFor(options, fetchImpl, importImpl, base);
   const islands = asRegistry(options.islands, chunks, onError);
-  let prevTree = null, destroyed = false, router = null;
+  const useBinary = options.transport !== "json"
+    && typeof (spur.spurAppInitBin ?? spur.initBin) === "function"
+    && typeof (spur.spurAppEventBin ?? spur.eventBin) === "function";
+  const binaryPatcher = useBinary ? createBinaryPatcher(root, { doc }) : null;
+  let prevTree = null, hasMounted = false, ssrSheetCleaned = false, destroyed = false, router = null;
 
   const ctx = {
     dispatch: (ev) => loop.dispatch(ev),
@@ -50,7 +63,7 @@ export async function mountSpurApp(options = {}) {
   });
 
   function clearSsrIfNeeded() {
-    if (prevTree !== null) return;
+    if (hasMounted) return;
     const isSsr = typeof root.getAttribute === "function" && root.getAttribute("data-spur-ssr") === "1";
     const children = root.childNodes ? Array.from(root.childNodes) : [];
     const owned = typeof dom.nodeOf === "function" ? dom.nodeOf : () => undefined;
@@ -65,7 +78,26 @@ export async function mountSpurApp(options = {}) {
     if (typeof root.setAttribute === "function") root.setAttribute("data-spur-hydrated", "1");
   }
 
-  function applyFrame(raw) {
+  /** Zero-flicker handoff: remove SSR `<style data-spur-ssr-sheet="1">` ONLY after the live sheet is populated. */
+  function removeSsrSheets() {
+    if (ssrSheetCleaned) return;
+    ssrSheetCleaned = true;
+    const head = doc?.head;
+    if (!head) return;
+    if (typeof head.querySelectorAll === "function") {
+      for (const el of Array.from(head.querySelectorAll('style[data-spur-ssr-sheet="1"]'))) {
+        el.parentNode?.removeChild?.(el);
+      }
+    } else if (head.childNodes) {
+      for (const el of Array.from(head.childNodes)) {
+        if (el?.tagName === "STYLE" && el.getAttribute?.("data-spur-ssr-sheet") === "1") {
+          head.removeChild?.(el);
+        }
+      }
+    }
+  }
+
+  function applyJsonFrame(raw) {
     if (destroyed) return;
     const frame = parseFrame(raw);
     if (!frame) return;
@@ -74,9 +106,30 @@ export async function mountSpurApp(options = {}) {
     clearSsrIfNeeded();
     dom.patchTree(root, prevTree, frame.tree, ctx);
     prevTree = frame.tree;
+    hasMounted = true;
+    removeSsrSheets();
     runFrameCmds(frame.cmds ?? [], { runner, dispatch: (ev) => loop.dispatch(ev), isLive: () => !destroyed, onError });
   }
-  const loop = createEventLoop({ spur, applyFrame, onError, setTimeoutImpl: win?.setTimeout?.bind(win) });
+
+  function applyBinaryFrame(raw) {
+    if (destroyed || isEmptyBinary(raw)) return;
+    const frame = decodeBinaryFrame(raw);
+    if (frame.hasState) loop.setState(frame.state);
+    if (typeof frame.title === "string" && frame.title !== "" && doc) doc.title = frame.title.slice(0, 512);
+    clearSsrIfNeeded();
+    binaryPatcher.applyBinaryPatch(frame.patchBytes);
+    hasMounted = true;
+    removeSsrSheets();
+    runFrameCmds(frame.cmds ?? [], { runner, dispatch: (ev) => loop.dispatch(ev), isLive: () => !destroyed, onError });
+  }
+
+  const loop = createEventLoop({
+    spur,
+    binary: useBinary,
+    applyFrame: useBinary ? applyBinaryFrame : applyJsonFrame,
+    onError,
+    setTimeoutImpl: win?.setTimeout?.bind(win),
+  });
 
   if (options.router && typeof options.router.navigate === "function") router = options.router;
   else {
@@ -114,6 +167,7 @@ export async function mountSpurApp(options = {}) {
   return {
     dispatch: loop.dispatch, navigate, destroy, islands, chunks, spur, sal: spur,
     viewportWatcher, emitViewport: () => viewportWatcher.emitNow(),
+    transport: useBinary ? "binary" : "json",
     get tree() { return prevTree; }, get trapped() { return loop.trapped; }, get appState() { return loop.appState; },
   };
 }

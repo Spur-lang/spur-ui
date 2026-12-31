@@ -12,21 +12,34 @@ namespace spur.ui.diff
     InsertBefore(parentId: Int, childId: Int, beforeId: Int)
     RemoveNode(nodeId: Int)
     SetRoot(rootId: Int)
+    SetSx(nodeId: Int, sxJson: String)
+    SetA11y(nodeId: Int, a11yJson: String)
+    SetSvg(nodeId: Int, viewBox: String, svgPath: String, shapesJson: String)
+    SetEvMask(nodeId: Int, eventMask: Int)
   end
 
   record PatchBatch
     ops: List<PatchOp>
   end
 
-  private function kindTable() returns Array<NodeKind, 23>
+  record BinaryFrameHeader
+    version: Int
+    hasState: Bool
+    title: String
+    state: String
+    cmdsJson: String
+    patchBytes: Bytes
+  end
+
+  private function kindTable() returns Array<NodeKind, 27>
   do
-    return [NodeKind::Row, NodeKind::Col, NodeKind::Stack, NodeKind::Scroll, NodeKind::Grid, NodeKind::Box, NodeKind::Text, NodeKind::Heading, NodeKind::Button, NodeKind::Input, NodeKind::Toggle, NodeKind::Link, NodeKind::Code, NodeKind::Badge, NodeKind::Image, NodeKind::Island, NodeKind::Spacer, NodeKind::Textarea, NodeKind::Select, NodeKind::SelectOption, NodeKind::Dialog, NodeKind::Divider, NodeKind::Svg]
+    return [NodeKind::Row, NodeKind::Col, NodeKind::Stack, NodeKind::Scroll, NodeKind::Grid, NodeKind::Box, NodeKind::Text, NodeKind::Heading, NodeKind::Button, NodeKind::Input, NodeKind::Toggle, NodeKind::Link, NodeKind::Code, NodeKind::Badge, NodeKind::Image, NodeKind::Island, NodeKind::Spacer, NodeKind::Textarea, NodeKind::Select, NodeKind::SelectOption, NodeKind::Dialog, NodeKind::Divider, NodeKind::Svg, NodeKind::Span, NodeKind::Strong, NodeKind::Em, NodeKind::InlineCode]
   end
 
   private function nodeKindToId(k: NodeKind) returns Int
   do
     let kinds = kindTable()
-    for i in 0..23
+    for i in 0..27
       if arrayGet(kinds, i) == k
         return i
       end
@@ -46,7 +59,21 @@ namespace spur.ui.diff
     if n.open
       f = f + 4
     end
+    if n.readOnly
+      f = f + 8
+    end
     return f
+  end
+
+  private function clampEventMask(m: Int) returns Int
+  do
+    if m < 0
+      return 0
+    end
+    if m > 15
+      return 15
+    end
+    return m
   end
 
   private function styleEq(a: UiStyle, b: UiStyle) returns Bool
@@ -93,9 +120,91 @@ namespace spur.ui.diff
     return stdlib::bytes::bytesIntoString(take out)
   end
 
+  private function encodeSxJson(hasSx: Bool, rs: ResponsiveStyle) returns String effects [alloc]
+  do
+    if not hasSx or isResponsiveEmpty(rs)
+      return ""
+    end
+    var doc = stdlib::json::docNew()
+    let sxObj = encodeResponsiveStyle(edit doc, rs)
+    if unwrapOr(stdlib::json::objectLen(doc, sxObj), 0) == 0
+      stdlib::json::docDrop(take doc)
+      return ""
+    end
+    let _ = stdlib::json::setRoot(edit doc, sxObj)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  private function encodeA11yJson(hasA11y: Bool, a: UiA11y) returns String effects [alloc]
+  do
+    if not hasA11y or isA11yEmpty(a)
+      return ""
+    end
+    var doc = stdlib::json::docNew()
+    let a11yObj = encodeA11y(edit doc, a)
+    if unwrapOr(stdlib::json::objectLen(doc, a11yObj), 0) == 0
+      stdlib::json::docDrop(take doc)
+      return ""
+    end
+    let _ = stdlib::json::setRoot(edit doc, a11yObj)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  private function encodeShapesJson(shapes: List<SvgShape>) returns String effects [alloc]
+  do
+    if listLength(shapes) == 0
+      return ""
+    end
+    var doc = stdlib::json::docNew()
+    let arr = encodeSvgShapes(edit doc, shapes)
+    if not isSome(stdlib::json::arrayGet(doc, arr, 0))
+      stdlib::json::docDrop(take doc)
+      return ""
+    end
+    let _ = stdlib::json::setRoot(edit doc, arr)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
   private record DiffCtx
     ops: List<PatchOp>
     nextFreshId: Int
+  end
+
+  private function emitPostCreateOps(edit ctx: DiffCtx, domId: Int, n: UiNodeRec) effects [alloc]
+  do
+    let it = inputTypeName(n.inputType)
+    if stringLength(it) > 0
+      listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: domId, attrId: 7, val: it))
+    end
+    let d = textDirName(n.dir)
+    if stringLength(d) > 0
+      listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: domId, attrId: 8, val: d))
+    end
+    if n.hasSx
+      let sxJson = encodeSxJson(n.hasSx, n.sx)
+      if stringLength(sxJson) > 0
+        listPush(edit ctx.ops, PatchOp::SetSx(nodeId: domId, sxJson: sxJson))
+      end
+    end
+    if n.hasA11y
+      let a11yJson = encodeA11yJson(n.hasA11y, n.a11y)
+      if stringLength(a11yJson) > 0
+        listPush(edit ctx.ops, PatchOp::SetA11y(nodeId: domId, a11yJson: a11yJson))
+      end
+    end
+    if n.kind == NodeKind::Svg
+      listPush(edit ctx.ops, PatchOp::SetSvg(nodeId: domId, viewBox: n.viewBox, svgPath: n.svgPath, shapesJson: encodeShapesJson(n.shapes)))
+    end
+    let ev = clampEventMask(n.eventMask)
+    if ev > 0
+      listPush(edit ctx.ops, PatchOp::SetEvMask(nodeId: domId, eventMask: ev))
+    end
   end
 
   private function mountSubtree(edit ctx: DiffCtx, tree: UiTree, nodeId: Int, useArenaIds: Bool) returns Int effects [alloc]
@@ -122,6 +231,7 @@ namespace spur.ui.diff
       aria: n.ariaLabel,
       styleJson: encodeStyleJson(n.style),
     ))
+    emitPostCreateOps(edit ctx, domId, n)
     var kids = childIds(tree, nodeId)
     for i in 0..listLength(kids)
       let childDomId = mountSubtree(edit ctx, tree, listGet(kids, i), useArenaIds)
@@ -151,6 +261,36 @@ namespace spur.ui.diff
     return -1
   end
 
+  private function diffNodeExt(edit ctx: DiffCtx, prevId: Int, prev: UiNodeRec, next: UiNodeRec) effects [alloc]
+  do
+    if prev.hasSx or next.hasSx
+      let prevSx = encodeSxJson(prev.hasSx, prev.sx)
+      let nextSx = encodeSxJson(next.hasSx, next.sx)
+      if prevSx != nextSx
+        listPush(edit ctx.ops, PatchOp::SetSx(nodeId: prevId, sxJson: nextSx))
+      end
+    end
+    if prev.hasA11y or next.hasA11y
+      let prevA11y = encodeA11yJson(prev.hasA11y, prev.a11y)
+      let nextA11y = encodeA11yJson(next.hasA11y, next.a11y)
+      if prevA11y != nextA11y
+        listPush(edit ctx.ops, PatchOp::SetA11y(nodeId: prevId, a11yJson: nextA11y))
+      end
+    end
+    if next.kind == NodeKind::Svg
+      let prevShapes = encodeShapesJson(prev.shapes)
+      let nextShapes = encodeShapesJson(next.shapes)
+      if prev.viewBox != next.viewBox or prev.svgPath != next.svgPath or prevShapes != nextShapes
+        listPush(edit ctx.ops, PatchOp::SetSvg(nodeId: prevId, viewBox: next.viewBox, svgPath: next.svgPath, shapesJson: nextShapes))
+      end
+    end
+    let prevEv = clampEventMask(prev.eventMask)
+    let nextEv = clampEventMask(next.eventMask)
+    if prevEv != nextEv
+      listPush(edit ctx.ops, PatchOp::SetEvMask(nodeId: prevId, eventMask: nextEv))
+    end
+  end
+
   private function diffNode(edit ctx: DiffCtx, prevTree: UiTree, prevId: Int, nextTree: UiTree, nextId: Int) effects [alloc]
   do
     let prev = listGet(prevTree.nodes, prevId)
@@ -164,9 +304,9 @@ namespace spur.ui.diff
     if nodeFlags(prev) != nodeFlags(next)
       listPush(edit ctx.ops, PatchOp::SetFlags(nodeId: prevId, flags: nodeFlags(next)))
     end
-    let pa = [prev.id, prev.href, prev.src, prev.alt, prev.placeholder, prev.ariaLabel]
-    let na = [next.id, next.href, next.src, next.alt, next.placeholder, next.ariaLabel]
-    for i in 0..6
+    let pa = [prev.id, prev.href, prev.src, prev.alt, prev.placeholder, prev.ariaLabel, inputTypeName(prev.inputType), textDirName(prev.dir)]
+    let na = [next.id, next.href, next.src, next.alt, next.placeholder, next.ariaLabel, inputTypeName(next.inputType), textDirName(next.dir)]
+    for i in 0..8
       if arrayGet(pa, i) != arrayGet(na, i)
         listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: prevId, attrId: i + 1, val: arrayGet(na, i)))
       end
@@ -174,6 +314,7 @@ namespace spur.ui.diff
     if not styleEq(prev.style, next.style)
       listPush(edit ctx.ops, PatchOp::SetStyle(nodeId: prevId, styleJson: encodeStyleJson(next.style)))
     end
+    diffNodeExt(edit ctx, prevId, prev, next)
     var prevKids = childIds(prevTree, prevId)
     var nextKids = childIds(nextTree, nextId)
     let pLen = listLength(prevKids)
@@ -255,176 +396,5 @@ namespace spur.ui.diff
     let DiffCtx(ops, nextFreshId) = take ctx
     let _ = nextFreshId
     return PatchBatch(ops: ops)
-  end
-
-  private function writeTagId(edit w: stdlib::bytes::ByteWriter, tag: Int, id: Int) effects [alloc]
-  do
-    stdlib::bytes::writeU8(edit w, tag as UInt8)
-    stdlib::bytes::writeU32Le(edit w, id as UInt32)
-  end
-
-  private function writeStr(edit w: stdlib::bytes::ByteWriter, s: String) effects [alloc]
-  do
-    stdlib::bytes::writeU32Le(edit w, stringLength(s) as UInt32)
-    stdlib::bytes::bytesPushString(edit w.data, s)
-  end
-
-  function encodePatchBinary(batch: PatchBatch) returns Bytes effects [alloc]
-  do
-    var w = stdlib::bytes::writerNew()
-    stdlib::bytes::bytesPushString(edit w.data, "SPBP")
-    stdlib::bytes::writeU32Le(edit w, 1 as UInt32)
-    stdlib::bytes::writeU32Le(edit w, listLength(batch.ops) as UInt32)
-    for i in 0..listLength(batch.ops)
-      match listGet(batch.ops, i)
-        case PatchOp::CreateNode(nodeId, kind, key, id, text, href, src, alt, placeholder, value, flags, level, aria, styleJson)
-          writeTagId(edit w, 1, nodeId)
-          stdlib::bytes::writeU8(edit w, nodeKindToId(kind) as UInt8)
-          let ss = [key, id, text, href, src, alt, placeholder, value]
-          for s in 0..8
-            writeStr(edit w, arrayGet(ss, s))
-          end
-          stdlib::bytes::writeU8(edit w, flags as UInt8)
-          stdlib::bytes::writeU8(edit w, level as UInt8)
-          writeStr(edit w, aria)
-          writeStr(edit w, styleJson)
-        case PatchOp::SetText(nodeId, text)
-          writeTagId(edit w, 2, nodeId)
-          writeStr(edit w, text)
-        case PatchOp::SetValue(nodeId, value)
-          writeTagId(edit w, 3, nodeId)
-          writeStr(edit w, value)
-        case PatchOp::SetFlags(nodeId, flags)
-          writeTagId(edit w, 4, nodeId)
-          stdlib::bytes::writeU8(edit w, flags as UInt8)
-        case PatchOp::SetAttr(nodeId, attrId, val)
-          writeTagId(edit w, 5, nodeId)
-          stdlib::bytes::writeU8(edit w, attrId as UInt8)
-          writeStr(edit w, val)
-        case PatchOp::SetStyle(nodeId, styleJson)
-          writeTagId(edit w, 6, nodeId)
-          writeStr(edit w, styleJson)
-        case PatchOp::AppendChild(parentId, childId)
-          writeTagId(edit w, 7, parentId)
-          stdlib::bytes::writeU32Le(edit w, childId as UInt32)
-        case PatchOp::InsertBefore(parentId, childId, beforeId)
-          writeTagId(edit w, 8, parentId)
-          stdlib::bytes::writeU32Le(edit w, childId as UInt32)
-          stdlib::bytes::writeU32Le(edit w, beforeId as UInt32)
-        case PatchOp::RemoveNode(nodeId)
-          writeTagId(edit w, 9, nodeId)
-        case PatchOp::SetRoot(rootId)
-          writeTagId(edit w, 10, rootId)
-      end
-    end
-    return stdlib::bytes::writerFinish(take w)
-  end
-
-  private function rdByte(data: Bytes, edit pos: Int, lo: Int, hi: Int) returns Result<Int, String>
-  do
-    if pos >= bytesLength(data)
-      return Err("truncated")
-    end
-    let v = bytesGet(data, pos) as Int
-    pos = pos + 1
-    if v < lo or v > hi
-      return Err("byte out of range")
-    end
-    return Ok(v)
-  end
-
-  private function rdU32(data: Bytes, edit pos: Int) returns Result<Int, String>
-  do
-    if pos + 4 > bytesLength(data)
-      return Err("truncated")
-    end
-    let v = bytesGet(data, pos) as Int + bytesGet(data, pos + 1) as Int * 256 + bytesGet(data, pos + 2) as Int * 65536 + bytesGet(data, pos + 3) as Int * 16777216
-    pos = pos + 4
-    return Ok(v)
-  end
-
-  private function rdStr(data: Bytes, edit pos: Int) returns Result<String, String> effects [alloc]
-  do
-    let len = try rdU32(data, edit pos)
-    if len < 0 or pos + len > bytesLength(data)
-      return Err("truncated string")
-    end
-    var raw = bytesSlice(data, pos, pos + len)
-    pos = pos + len
-    if isErr(stdlib::utf8::validate(raw))
-      let _ = bytesDrop(take raw)
-      return Err("invalid utf8")
-    end
-    return Ok(stdlib::bytes::bytesIntoString(take raw))
-  end
-
-  private function decodeOp(data: Bytes, edit pos: Int) returns Result<PatchOp, String> effects [alloc]
-  do
-    let tag = try rdByte(data, edit pos, 1, 10)
-    let id = try rdU32(data, edit pos)
-    return match tag
-      case 1
-        Ok(PatchOp::CreateNode(
-          nodeId: id,
-          kind: arrayGet(kindTable(), try rdByte(data, edit pos, 0, 22)),
-          key: try rdStr(data, edit pos),
-          id: try rdStr(data, edit pos),
-          text: try rdStr(data, edit pos),
-          href: try rdStr(data, edit pos),
-          src: try rdStr(data, edit pos),
-          alt: try rdStr(data, edit pos),
-          placeholder: try rdStr(data, edit pos),
-          value: try rdStr(data, edit pos),
-          flags: try rdByte(data, edit pos, 0, 7),
-          level: try rdByte(data, edit pos, 0, 255),
-          aria: try rdStr(data, edit pos),
-          styleJson: try rdStr(data, edit pos),
-        ))
-      case 2
-        Ok(PatchOp::SetText(nodeId: id, text: try rdStr(data, edit pos)))
-      case 3
-        Ok(PatchOp::SetValue(nodeId: id, value: try rdStr(data, edit pos)))
-      case 4
-        Ok(PatchOp::SetFlags(nodeId: id, flags: try rdByte(data, edit pos, 0, 7)))
-      case 5
-        Ok(PatchOp::SetAttr(nodeId: id, attrId: try rdByte(data, edit pos, 1, 6), val: try rdStr(data, edit pos)))
-      case 6
-        Ok(PatchOp::SetStyle(nodeId: id, styleJson: try rdStr(data, edit pos)))
-      case 7
-        Ok(PatchOp::AppendChild(parentId: id, childId: try rdU32(data, edit pos)))
-      case 8
-        Ok(PatchOp::InsertBefore(parentId: id, childId: try rdU32(data, edit pos), beforeId: try rdU32(data, edit pos)))
-      case 9
-        Ok(PatchOp::RemoveNode(nodeId: id))
-      else
-        Ok(PatchOp::SetRoot(rootId: id))
-    end
-  end
-
-  function decodePatchBinary(data: Bytes) returns Result<PatchBatch, String> effects [alloc]
-  do
-    if bytesLength(data) < 12 or bytesGet(data, 0) != 83 or bytesGet(data, 1) != 80 or bytesGet(data, 2) != 66 or bytesGet(data, 3) != 80 or bytesGet(data, 4) != 1 or bytesGet(data, 5) != 0 or bytesGet(data, 6) != 0 or bytesGet(data, 7) != 0
-      return Err("invalid patch header")
-    end
-    var pos = 8
-    let count = try rdU32(data, edit pos)
-    if count < 0 or count as Int64 * 5 > (bytesLength(data) - pos) as Int64
-      return Err("op count exceeds payload")
-    end
-    var ops: List<PatchOp> = listNew()
-    for i in 0..count
-      match decodeOp(data, edit pos)
-        case Ok(op)
-          listPush(edit ops, op)
-        case Err(msg)
-          let _ = listDrop(take ops)
-          return Err(msg)
-      end
-    end
-    if pos != bytesLength(data)
-      let _ = listDrop(take ops)
-      return Err("trailing bytes")
-    end
-    return Ok(PatchBatch(ops: ops))
   end
 end

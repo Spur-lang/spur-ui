@@ -410,4 +410,267 @@ namespace spur.ui.diff_tests
     let _ = bytesDrop(take wire)
     dropBatch(take batch)
   end
+
+  test "all 27 NodeKinds round-trip through binary codec with exact kind IDs" effects [alloc]
+  do
+    let allKinds = [NodeKind::Row, NodeKind::Col, NodeKind::Stack, NodeKind::Scroll, NodeKind::Grid, NodeKind::Box, NodeKind::Text, NodeKind::Heading, NodeKind::Button, NodeKind::Input, NodeKind::Toggle, NodeKind::Link, NodeKind::Code, NodeKind::Badge, NodeKind::Image, NodeKind::Island, NodeKind::Spacer, NodeKind::Textarea, NodeKind::Select, NodeKind::SelectOption, NodeKind::Dialog, NodeKind::Divider, NodeKind::Svg, NodeKind::Span, NodeKind::Strong, NodeKind::Em, NodeKind::InlineCode]
+    var ops: List<PatchOp> = listNew()
+    for i in 0..27
+      listPush(edit ops, PatchOp::CreateNode(
+        nodeId: i,
+        kind: arrayGet(allKinds, i),
+        key: "",
+        id: "",
+        text: "k",
+        href: "",
+        src: "",
+        alt: "",
+        placeholder: "",
+        value: "",
+        flags: 0,
+        level: 0,
+        aria: "",
+        styleJson: "",
+      ))
+    end
+    var batch = PatchBatch(ops: ops)
+    var wire = encodePatchBinary(batch)
+    match decodePatchBinary(wire)
+      case Ok(decoded)
+        assertEq(listLength(decoded.ops), 27)
+        for i in 0..27
+          match listGet(decoded.ops, i)
+            case PatchOp::CreateNode(nodeId, kind, _, _, _, _, _, _, _, _, _, _, _, _)
+              assertEq(nodeId, i)
+              assert(kind == arrayGet(allKinds, i))
+            else
+              assert(false)
+          end
+        end
+        dropBatch(take decoded)
+      case Err(_)
+        assert(false)
+    end
+    let _ = bytesDrop(take wire)
+    dropBatch(take batch)
+  end
+
+  test "readOnly, inputType, dir, SetSx, SetA11y, SetSvg, and SetEvMask emit on mount and delta diff" effects [alloc]
+  do
+    var empty = uiTreeNew()
+    var t1 = uiTreeNew()
+    let r1 = col(edit t1, defaultStyle())
+    let inp1 = inputOf(edit t1, InputType::Email, "you@site", "a@b.c", defaultStyle())
+    let _ = setId(edit t1, inp1, "email")
+    let _ = setReadOnly(edit t1, inp1, true)
+    let _ = setDir(edit t1, inp1, TextDir::Rtl)
+    let _ = setPatch(edit t1, inp1, sxBg(sxEmpty(), colorHex("#112233")))
+    let _ = setA11y(edit t1, inp1, a11yRequired(a11yRole(a11yEmpty(), AriaRole::Combobox), true))
+    let _ = onFocus(edit t1, inp1)
+    let _ = onHover(edit t1, inp1)
+    let ico1 = svg(edit t1, "0 0 24 24", "M4 12h16", defaultStyle())
+    let _ = addChild(edit t1, r1, inp1)
+    let _ = addChild(edit t1, r1, ico1)
+
+    var mountBatch = diffTrees(empty, -1, t1, r1)
+    var sawType = false
+    var sawDir = false
+    var sawSx = false
+    var sawA11y = false
+    var sawSvg = false
+    var sawEv = false
+    var sawRoFlag = false
+    for i in 0..listLength(mountBatch.ops)
+      match listGet(mountBatch.ops, i)
+        case PatchOp::CreateNode(nodeId, _, _, _, _, _, _, _, _, _, flags, _, _, _)
+          if nodeId == inp1
+            assertEq(flags, 8)
+            sawRoFlag = true
+          end
+        case PatchOp::SetAttr(nodeId, attrId, val)
+          if nodeId == inp1 and attrId == 7
+            assertEq(val, "email")
+            sawType = true
+          end
+          if nodeId == inp1 and attrId == 8
+            assertEq(val, "rtl")
+            sawDir = true
+          end
+        case PatchOp::SetSx(nodeId, sxJson)
+          assertEq(nodeId, inp1)
+          assert(stdlib::text::contains(sxJson, "#112233"))
+          sawSx = true
+        case PatchOp::SetA11y(nodeId, a11yJson)
+          assertEq(nodeId, inp1)
+          assert(stdlib::text::contains(a11yJson, "\"role\":\"combobox\""))
+          sawA11y = true
+        case PatchOp::SetSvg(nodeId, vb, path, shapesJson)
+          assertEq(nodeId, ico1)
+          assertEq(vb, "0 0 24 24")
+          assertEq(path, "M4 12h16")
+          assertEq(shapesJson, "")
+          sawSvg = true
+        case PatchOp::SetEvMask(nodeId, mask)
+          assertEq(nodeId, inp1)
+          assertEq(mask, 6)
+          sawEv = true
+        else
+          let _ = 0
+      end
+    end
+    assert(sawRoFlag and sawType and sawDir and sawSx and sawA11y and sawSvg and sawEv)
+
+    var mountWire = encodePatchBinary(mountBatch)
+    match decodePatchBinary(mountWire)
+      case Ok(decoded)
+        assertEq(listLength(decoded.ops), listLength(mountBatch.ops))
+        var reencoded = encodePatchBinary(decoded)
+        assert(stdlib::bytes::bytesEquals(mountWire, reencoded))
+        let _ = bytesDrop(take reencoded)
+        dropBatch(take decoded)
+      case Err(_)
+        assert(false)
+    end
+    let _ = bytesDrop(take mountWire)
+
+    var t2 = uiTreeNew()
+    let r2 = col(edit t2, defaultStyle())
+    let inp2 = inputOf(edit t2, InputType::Password, "you@site", "a@b.c", defaultStyle())
+    let _ = setId(edit t2, inp2, "email")
+    let _ = setDir(edit t2, inp2, TextDir::Ltr)
+    var shapes: List<SvgShape> = listNew()
+    listPush(edit shapes, svgCircleShape(12, 12, 6, colorHex("#ff00aa"), UiColor::Unset, 0))
+    let ico2 = svgMulti(edit t2, "0 0 32 32", shapes, defaultStyle())
+    let _ = addChild(edit t2, r2, inp2)
+    let _ = addChild(edit t2, r2, ico2)
+
+    var delta = diffTrees(t1, r1, t2, r2)
+    assertEq(listLength(delta.ops), 7)
+    match listGet(delta.ops, 0)
+      case PatchOp::SetFlags(nodeId, flags)
+        assertEq(nodeId, inp1)
+        assertEq(flags, 0)
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 1)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, inp1)
+        assertEq(attrId, 7)
+        assertEq(val, "password")
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 2)
+      case PatchOp::SetAttr(nodeId, attrId, val)
+        assertEq(nodeId, inp1)
+        assertEq(attrId, 8)
+        assertEq(val, "ltr")
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 3)
+      case PatchOp::SetSx(nodeId, sxJson)
+        assertEq(nodeId, inp1)
+        assertEq(sxJson, "")
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 4)
+      case PatchOp::SetA11y(nodeId, a11yJson)
+        assertEq(nodeId, inp1)
+        assertEq(a11yJson, "")
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 5)
+      case PatchOp::SetEvMask(nodeId, mask)
+        assertEq(nodeId, inp1)
+        assertEq(mask, 0)
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 6)
+      case PatchOp::SetSvg(nodeId, vb, path, shapesJson)
+        assertEq(nodeId, ico1)
+        assertEq(vb, "0 0 32 32")
+        assertEq(path, "")
+        assert(stdlib::text::contains(shapesJson, "\"t\":\"circle\""))
+      else
+        assert(false)
+    end
+
+    dropBatch(take delta)
+    dropBatch(take mountBatch)
+    uiTreeDrop(take empty)
+    uiTreeDrop(take t1)
+    uiTreeDrop(take t2)
+  end
+
+  test "encodeBinaryFrame and decodeBinaryFrameHeader round-trip SPBF v1 envelope" effects [alloc]
+  do
+    var empty = uiTreeNew()
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let p = text(edit t, "", defaultStyle())
+    let sp = span(edit t, "Hi ", defaultStyle())
+    let st = strong(edit t, "Spur", defaultStyle())
+    let _ = addChild(edit t, p, sp)
+    let _ = addChild(edit t, p, st)
+    let _ = addChild(edit t, root, p)
+    var frame = frameNew("Binary Title", t, root)
+    setFrameState(edit frame, "count=42")
+    pushCmd(edit frame, cmdKvSet("save", "n", "42"))
+    pushCmd(edit frame, cmdNavigate("/next", false))
+
+    var wire = encodeBinaryFrame(empty, -1, frame)
+    assertEq(bytesGet(wire, 0), 83 as UInt8)
+    assertEq(bytesGet(wire, 1), 80 as UInt8)
+    assertEq(bytesGet(wire, 2), 66 as UInt8)
+    assertEq(bytesGet(wire, 3), 70 as UInt8)
+
+    match decodeBinaryFrameHeader(wire)
+      case Ok(hdr)
+        assertEq(hdr.version, 1)
+        assert(hdr.hasState)
+        assertEq(hdr.title, "Binary Title")
+        assertEq(hdr.state, "count=42")
+        assert(stdlib::text::contains(hdr.cmdsJson, "\"k\":\"kv_set\""))
+        assert(stdlib::text::contains(hdr.cmdsJson, "\"k\":\"navigate\""))
+        match decodePatchBinary(hdr.patchBytes)
+          case Ok(batch)
+            assert(listLength(batch.ops) > 0)
+            dropBatch(take batch)
+          case Err(_)
+            assert(false)
+        end
+        let BinaryFrameHeader(version, hasState, title, state, cmdsJson, patchBytes) = take hdr
+        let _ = version
+        let _ = hasState
+        let _ = title
+        let _ = state
+        let _ = cmdsJson
+        let _ = bytesDrop(take patchBytes)
+      case Err(_)
+        assert(false)
+    end
+
+    var badMagic = stdlib::bytes::bytesClone(wire)
+    bytesSet(edit badMagic, 3, 80 as UInt8)
+    assert(isErr(decodeBinaryFrameHeader(badMagic)))
+    let _ = bytesDrop(take badMagic)
+
+    var badFlags = stdlib::bytes::bytesClone(wire)
+    bytesSet(edit badFlags, 6, 2 as UInt8)
+    assert(isErr(decodeBinaryFrameHeader(badFlags)))
+    let _ = bytesDrop(take badFlags)
+
+    var trailing = stdlib::bytes::bytesClone(wire)
+    bytesPush(edit trailing, 0 as UInt8)
+    assert(isErr(decodeBinaryFrameHeader(trailing)))
+    let _ = bytesDrop(take trailing)
+
+    let _ = bytesDrop(take wire)
+    uiTreeDrop(take empty)
+  end
 end
