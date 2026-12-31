@@ -5,24 +5,53 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   spur-ui:
     name: spur-ui format, check, and native tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SPUR3_SEED: ${{ runner.temp }}/spur-seed/spur3
+      SPUR3_SEED_URL: https://github.com/Spur-lang/spur/releases/download/seed-v1/spur3-linux-x86_64
+      SPUR3_SEED_SHA256: a93ca55653fea1888c8ee476885a55d8be802b7457ac38ba2f1af4e63bec444b
     steps:
-      - uses: actions/checkout@v4
-      - name: Verify Spur sources if spur3 toolchain is installed
+      - uses: actions/checkout@v5
+      - name: Install clang and lld
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld
+      - uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/spur-seed
+          key: spur3-seed-${{ runner.os }}-${{ runner.arch }}-${{ env.SPUR3_SEED_SHA256 }}
+      - name: Download and verify spur3 Linux seed
         run: |
-          if ! command -v spur3 >/dev/null 2>&1; then
-            echo "spur3 not preinstalled on runner; skipping native Spur check until release artifact download is configured."
-            exit 0
+          set -euo pipefail
+          mkdir -p "$(dirname "$SPUR3_SEED")"
+          if ! echo "${SPUR3_SEED_SHA256}  ${SPUR3_SEED}" | sha256sum --check --strict - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$SPUR3_SEED" "$SPUR3_SEED_URL"
+            echo "${SPUR3_SEED_SHA256}  ${SPUR3_SEED}" | sha256sum --check --strict -
           fi
-          STDLIB_FLAG=""
-          if [ -n "${SPUR_STDLIB:-}" ]; then
-            STDLIB_FLAG="--stdlib=${SPUR_STDLIB}"
-          fi
-          spur3 fmt --check src/ui/*.spur packages/spur-mobile/*.spur
-          spur3 check ${STDLIB_FLAG} src/ui/*.spur
-          spur3 check ${STDLIB_FLAG} packages/spur-mobile/*.spur
-          spur3 test --native ${STDLIB_FLAG} src/ui/*.spur
-          spur3 test --native ${STDLIB_FLAG} packages/spur-mobile/*.spur
+          chmod +x "$SPUR3_SEED"
+          "$SPUR3_SEED" --version
+      - name: Shallow-clone Spur stdlib and runtime
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/spur"
+          git clone --depth 1 https://github.com/Spur-lang/spur.git "$RUNNER_TEMP/spur"
+      - name: Format, check, and run native tests for src/ui and packages/spur-mobile
+        run: |
+          set -euo pipefail
+          UI_DIR="$GITHUB_WORKSPACE"
+          STD="--stdlib=$RUNNER_TEMP/spur/stdlib"
+          cd "$RUNNER_TEMP/spur"
+          "$SPUR3_SEED" fmt --check "$UI_DIR/src/ui"/*.spur "$UI_DIR/packages/spur-mobile"/*.spur
+          "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/src/ui"/*.spur
+          "$SPUR3_SEED" check --no-hints "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
+          "$SPUR3_SEED" test --native "$STD" "$UI_DIR/src/ui"/*.spur
+          "$SPUR3_SEED" test --native "$STD" "$UI_DIR/packages/spur-mobile"/*.spur
