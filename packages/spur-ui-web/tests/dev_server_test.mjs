@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createDevServer, RELOAD_ENDPOINT } from "../dev_server.mjs";
-import { parseArgs, renderIndexHtml, scaffoldApp, stageWebDist } from "../cli.mjs";
+import { detectSpurAppEntries, parseArgs, renderIndexHtml, scaffoldApp, stageWebDist } from "../cli.mjs";
 import { prerenderWasmRoutes, renderFrameToSsr } from "../ssr.mjs";
 import { mountSpurApp } from "../app.mjs";
 import { FakeNode, mount } from "./dom_shim.mjs";
@@ -343,6 +343,93 @@ const cases = [
       assert.equal(headOpts.preset, "apollo");
       assert.equal(headOpts.themeColor, "#171b20");
       assert.equal(headOpts.headHtml, "extra-head.html");
+
+      // Repeatable --entry <NS::FN> and --no-tree-shake flags
+      const treeShakeOpts = parseArgs([
+        "build",
+        "--entry",
+        "app.spur",
+        "--entry",
+        "examples::counter::spurAppInit",
+        "--entry",
+        "examples::counter::spurAppEvent",
+      ]);
+      assert.equal(treeShakeOpts.entry, "app.spur");
+      assert.deepEqual(treeShakeOpts.appEntries, [
+        "examples::counter::spurAppInit",
+        "examples::counter::spurAppEvent",
+      ]);
+      assert.equal(treeShakeOpts.treeShake, true);
+
+      const noShakeOpts = parseArgs(["build", "app.spur", "--no-tree-shake"]);
+      assert.deepEqual(noShakeOpts.positionals, ["app.spur"]);
+      assert.equal(noShakeOpts.treeShake, false);
+    },
+  },
+  {
+    name: "detectSpurAppEntries extracts qualified entrypoints for standard JSON, binary *Bin, and legacy salApp* apps",
+    async fn() {
+      const jsonApp = `
+namespace examples.counter
+  use spur::ui::app
+  -- function spurAppInit(ignored: String) returns String
+  private function helper() returns Int
+  do
+    return 0
+  end
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    return ""
+  end
+  function spurAppEvent(state: String, raw: String) returns String effects [alloc]
+  do
+    return ""
+  end
+end
+`;
+      assert.deepEqual(detectSpurAppEntries(jsonApp), [
+        "examples::counter::spurAppInit",
+        "examples::counter::spurAppEvent",
+      ]);
+
+      const binApp = `
+namespace smoke.bin_counter
+  function spurAppInitBin(route: String) returns Bytes effects [alloc]
+  do
+    return bytesNew()
+  end
+  function spurAppEventBin(state: String, raw: String) returns Bytes effects [alloc]
+  do
+    return bytesNew()
+  end
+end
+`;
+      assert.deepEqual(detectSpurAppEntries(binApp), [
+        "smoke::bin_counter::spurAppInitBin",
+        "smoke::bin_counter::spurAppEventBin",
+      ]);
+
+      const legacyApp = `
+namespace legacy.sal_demo
+  function salAppInit(route: String) returns String effects [alloc]
+  do
+    return ""
+  end
+  function salAppEvent(state: String, raw: String) returns String effects [alloc]
+  do
+    return ""
+  end
+end
+`;
+      assert.deepEqual(detectSpurAppEntries(legacyApp), [
+        "legacy::sal_demo::salAppInit",
+        "legacy::sal_demo::salAppEvent",
+      ]);
+
+      assert.deepEqual(detectSpurAppEntries("function spurAppInit(r: String) returns String\n"), [
+        "spurAppInit",
+      ]);
+      assert.deepEqual(detectSpurAppEntries(""), []);
     },
   },
   {

@@ -288,7 +288,18 @@ test("apollo_theme.css: neutral modern default palette + opt-in Apollo preset", 
   assert.ok(css.includes('[data-spur-theme="light"]'), "neutral light selector");
   assert.ok(css.includes("--spur-bg: #ffffff;"), "neutral light bg");
   assert.ok(css.includes('[data-spur-preset="apollo"]'), "opt-in Apollo dark selector");
+  assert.ok(css.includes('[data-spur-preset="apollo"][data-spur-theme="dark"]'), "opt-in Apollo dark combined selector");
+  assert.ok(css.includes('[data-spur-preset="apollo"] [data-spur-theme="dark"]'), "opt-in Apollo dark descendant selector");
   assert.ok(css.includes('[data-spur-preset="apollo"][data-spur-theme="light"]'), "opt-in Apollo light selector");
+  assert.ok(css.includes('[data-spur-preset="apollo"] [data-spur-theme="light"]'), "opt-in Apollo light descendant selector");
+  assert.ok(
+    css.indexOf('[data-spur-preset="apollo"] [data-spur-theme="dark"]') > css.indexOf('[data-spur-theme="dark"]'),
+    "Apollo dark descendant rule must follow neutral dark rule",
+  );
+  assert.ok(
+    css.indexOf('[data-spur-preset="apollo"] [data-spur-theme="light"]') > css.indexOf('[data-spur-theme="light"]'),
+    "Apollo light descendant rule must follow neutral light rule",
+  );
 });
 
 test("sx creative kit: 3-stop linear, radial gradients, textGradient, animations, stagger delay and keyframes", () => {

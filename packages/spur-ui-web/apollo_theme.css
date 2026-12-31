@@ -1,7 +1,6 @@
 /* Spur UI design system: neutral modern default palette + opt-in Apollo preset. */
 
-:root,
-[data-spur-theme="dark"] {
+:root {
   /* Legacy Apollo palette constants (kept defined for utility/preset references). */
   --apollo-slate: #171b20;
   --apollo-cream: #f4ebd9;
@@ -9,6 +8,23 @@
   --apollo-ochre: #c99536;
   --apollo-teal: #477f91;
 
+  --spur-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --spur-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --spur-space-0: 0;
+  --spur-space-1: 0.25rem;
+  --spur-space-2: 0.5rem;
+  --spur-space-3: 0.75rem;
+  --spur-space-4: 1rem;
+  --spur-space-5: 1.5rem;
+  --spur-space-6: 2.5rem;
+  --spur-radius-sm: 4px;
+  --spur-radius-md: 8px;
+  --spur-radius-lg: 14px;
+  --spur-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root,
+[data-spur-theme="dark"] {
   /* Neutral modern dark palette (default). */
   --spur-bg: #0b0d10;
   --spur-fg: #f4f4f5;
@@ -28,20 +44,6 @@
   --spur-danger: #ef4444;
   --spur-on-primary: #ffffff;
   --spur-focus: #60a5fa;
-
-  --spur-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --spur-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --spur-space-0: 0;
-  --spur-space-1: 0.25rem;
-  --spur-space-2: 0.5rem;
-  --spur-space-3: 0.75rem;
-  --spur-space-4: 1rem;
-  --spur-space-5: 1.5rem;
-  --spur-space-6: 2.5rem;
-  --spur-radius-sm: 4px;
-  --spur-radius-md: 8px;
-  --spur-radius-lg: 14px;
-  --spur-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   color-scheme: dark;
 }
 
@@ -68,9 +70,12 @@
   color-scheme: light;
 }
 
-/* Opt-in Apollo preset: slate / cream / terracotta / ochre / teal. */
+/* Opt-in Apollo preset: slate / cream / terracotta / ochre / teal.
+   Descendant selectors (specificity 0,2,0) ensure a child carrying [data-spur-theme]
+   (e.g. #app) never shadows <html data-spur-preset="apollo"> with Neutral defaults. */
 [data-spur-preset="apollo"],
-[data-spur-preset="apollo"][data-spur-theme="dark"] {
+[data-spur-preset="apollo"][data-spur-theme="dark"],
+[data-spur-preset="apollo"] [data-spur-theme="dark"] {
   --spur-bg: var(--apollo-slate);
   --spur-fg: var(--apollo-cream);
   --spur-fg-muted: rgb(244 235 217 / 0.64);
@@ -92,7 +97,8 @@
   color-scheme: dark;
 }
 
-[data-spur-preset="apollo"][data-spur-theme="light"] {
+[data-spur-preset="apollo"][data-spur-theme="light"],
+[data-spur-preset="apollo"] [data-spur-theme="light"] {
   --spur-bg: var(--apollo-cream);
   --spur-fg: var(--apollo-slate);
   --spur-fg-muted: rgb(23 27 32 / 0.62);

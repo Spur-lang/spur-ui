@@ -124,7 +124,7 @@ node packages/spur-ui-web/cli.mjs build \
   --title "My Spur App"
 ```
 
-`build` atomically stages `index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, and `spur-ui-web/*`. You can also pass `--wasm ./app.wasm --loader ./app.wasm.mjs` to stage a prebuilt WASM binary, `--base /subpath/`, `--asset ./public`, or `--fullscreen` for GPU apps.
+`build` automatically detects exported Spur UI entrypoints (`spurAppInit`/`spurAppEvent`, `*Bin`, or legacy `salApp*`), passes `--release --size --entry <ns::fn>` to `spur3` for call-graph tree-shaking (~70% smaller WASM), prints raw & gzipped KB sizes, and atomically stages `index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, and `spur-ui-web/*`. Pass repeatable `--entry NS::FN` to override detected entrypoints, `--no-tree-shake` to disable tree-shaking, `--wasm ./app.wasm --loader ./app.wasm.mjs` to stage a prebuilt WASM binary, `--base /subpath/`, `--asset ./public`, or `--fullscreen` for GPU apps.
 
 ### Step 4 — Run the Zero-Dependency Dev Server (SSE Live Reload)
 
@@ -170,27 +170,45 @@ Key helpers in `spur::ui::testing`:
 
 ---
 
-## 4. Local `spur3` Command Cheat Sheet
+## 4. Cross-Repo `package.spur` & Local `spur3` Cheat Sheet
 
-> **CWD & `--stdlib` note:** When invoking `spur3` outside the `spur` compiler repo, always pass `--stdlib=/path/to/spur/stdlib` (and include non-test `src/ui/*.spur` library files when compiling standalone example apps).
+`spur-ui/package.spur` uses valid `spur3` TOML, so downstream projects can depend on `spur-ui` via `[dependencies]` with no manual `spur-ui` file lists—and `spur3` can be invoked directly from the `spur-ui` or downstream project CWD (the old `package.spur` CWD workaround is no longer needed):
+
+```toml
+# my-app/package.spur
+[package]
+name = "my_app"
+version = "0.1.0"
+namespace = "my.app"
+sources = ["src/main.spur"]
+
+[dependencies]
+spur_ui = { path = "../spur-ui" }
+```
 
 ```bash
 STD="--stdlib=/path/to/spur/stdlib"
 
-# Check formatting
+# From a downstream app directory (resolves spur-ui via package.spur [dependencies])
+spur3 check --no-hints "$STD"
+spur3 build --target wasm --release --size "$STD" \
+  --entry my::app::spurAppInit --entry my::app::spurAppEvent \
+  -o dist/app.wasm
+
+# From inside spur-ui: format, typecheck, and VM tests run directly from CWD
 spur3 fmt --check src/ui/*.spur examples/*.spur
-
-# Typecheck & run native tests on core UI library
 spur3 check --no-hints "$STD" src/ui/*.spur src/ui/engine/*.spur
-spur3 test --native "$STD" src/ui/*.spur src/ui/engine/*.spur
+spur3 test --vm "$STD" src/ui/*.spur src/ui/engine/*.spur
+# Note: `spur3 test --native` currently hits a `spur3` forked-emit quirk when `package.spur` is in CWD;
+# run native tests from outside the package dir (e.g. `(cd /tmp && spur3 test --native "$STD" /path/to/spur-ui/src/ui/*.spur)`).
 
-# Typecheck & run a single example app against library sources
+# Typecheck, test, or build a single example app against library sources
 LIB_SRCS=($(ls src/ui/*.spur src/ui/engine/*.spur | grep -v '_tests\.spur$'))
 spur3 check --no-hints "$STD" "${LIB_SRCS[@]}" examples/counter_app.spur
 spur3 test --native "$STD" "${LIB_SRCS[@]}" examples/counter_app.spur
-
-# Compile an app directly to WASM
-spur3 build --target wasm "$STD" -o dist/app.wasm "${LIB_SRCS[@]}" examples/counter_app.spur
+spur3 build --target wasm --release --size "$STD" \
+  --entry examples::counter::spurAppInit --entry examples::counter::spurAppEvent \
+  -o dist/app.wasm "${LIB_SRCS[@]}" examples/counter_app.spur
 ```
 
 ---

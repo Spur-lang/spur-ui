@@ -13,7 +13,7 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 5. **`--` line comments only**: Never use `//`, `/* ... */`, or `#` comments in `.spur` files.
 6. **Keyword blocks, no `{}`, `;`, or `then`**: Functions use `do ... end`; control flow uses `if cond` (newline, no `then`) `... else if ... else ... end`, `match x case ... end`, `for i in 0..n ... end`, `while ... end`. Never write `{}` braces or `;` semicolons.
 7. **No anonymous tuple return types**: `(Int, Int)` is invalid; declare a named `record` instead.
-8. **Run `spur3` from the Spur repo dir with `--stdlib=...`**: Invoke `spur3` from the Spur compiler repository directory with `--stdlib=/path/to/spur/stdlib` (passing paths to `spur-ui` `.spur` files) so stdlib resolves cleanly.
+8. **Valid TOML `package.spur` & `--stdlib=...`**: `spur-ui/package.spur` is valid `spur3` TOML, so `spur3 check`, `spur3 fmt`, `spur3 build`, and `spur3 test --vm` run directly from `spur-ui` (or any downstream project with `[dependencies] spur_ui = { path = "../spur-ui" }`) with `--stdlib=/path/to/spur/stdlib` (note: `spur3 test --native` currently requires a CWD without `package.spur`, e.g. `(cd /tmp && spur3 test --native ...)`).
 
 ## Documentation
 
@@ -131,24 +131,23 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - `renderFrameToSsr(frameOrJson)` & `prerenderWasmRoutes({ wasmPath, loaderPath, routes })` (`ssr.mjs`): Build-time Zero-FOUC SSR HTML + scoped `.spur-x-` CSS prerenderer.
 - `createViewportWatcher(opts)` & `readViewport(win)` (`viewport.mjs`): Debounced resize & `matchMedia` watcher emitting `viewport` events.
 - `mountSpurGpu(el, ctx)` (`gpu.mjs`) & `mountSpurGfx(el, props, ctx)` (`island_gfx.mjs`): Built-in WebGPU/WebGL2 and `spur-gfx` island mounters.
-- `createDevServer(opts)` (`dev_server.mjs`), `stageWebDist(opts)` & `scaffoldApp(dir, opts)` (`cli.mjs`): Zero-dep SPA dev server, atomic static bundler, and app scaffolder.
+- `createDevServer(opts)` (`dev_server.mjs`), `detectSpurAppEntries(sourceText)`, `stageWebDist(opts)` & `scaffoldApp(dir, opts)` (`cli.mjs`): Zero-dep SPA dev server, automatic `--entry` call-graph tree-shaking detector, atomic static bundler, and app scaffolder.
 
 ## CLI & Verification Commands
 
 ```bash
-# Scaffold, build (with optional Zero-FOUC --prerender), and serve a web SPA
+# Scaffold, build (auto --release --size --entry tree-shaking + raw/gzip KB report, optional Zero-FOUC --prerender), and serve a web SPA
 node packages/spur-ui-web/cli.mjs init ./my-app --title "My Spur App"
 node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --prerender --routes /,/docs --out ./dist --title "My Spur App"
 node packages/spur-ui-web/cli.mjs dev ./dist --port 4173
 
-# Spur3 format, typecheck, and native unit tests (run from Spur compiler repo dir)
-UI="/path/to/spur-ui"
+# Spur3 format, typecheck, and VM tests (run directly from spur-ui CWD; run `--native` from a dir without `package.spur`)
 STD="--stdlib=/path/to/spur/stdlib"
-spur3 fmt --check "$UI"/src/ui/*.spur "$UI"/src/ui/engine/*.spur "$UI"/packages/spur-ui-web/*.spur "$UI"/packages/spur-mobile/*.spur "$UI"/examples/*.spur
-spur3 check --no-hints "$STD" "$UI"/src/ui/*.spur "$UI"/src/ui/engine/*.spur
-spur3 test --native "$STD" "$UI"/src/ui/*.spur "$UI"/src/ui/engine/*.spur
-spur3 test --native "$STD" "$UI"/packages/spur-ui-web/*.spur
-spur3 test --native "$STD" "$UI"/packages/spur-mobile/*.spur
+spur3 fmt --check src/ui/*.spur src/ui/engine/*.spur packages/spur-ui-web/*.spur packages/spur-mobile/*.spur examples/*.spur
+spur3 check --no-hints "$STD" src/ui/*.spur src/ui/engine/*.spur
+(cd /tmp && spur3 test --native "$STD" "$PWD"/src/ui/*.spur)
+(cd /tmp && spur3 test --native "$STD" "$PWD"/packages/spur-ui-web/*.spur)
+(cd /tmp && spur3 test --native "$STD" "$PWD"/packages/spur-mobile/*.spur)
 
 # Zero-dependency Node 22 web runtime & CLI test suites
 node packages/spur-ui-web/tests/dom_test.mjs
@@ -162,7 +161,7 @@ node packages/spur-ui-web/tests/wasm_smoke_test.mjs
 
 ## Optional
 
-- [package.spur](package.spur): Spur package manifest (`spur_ui`, namespace `spur.ui`, `effects [alloc]`).
+- [package.spur](package.spur): `spur3` TOML package manifest (`spur_ui`, namespace `spur.ui`, `[unsafe] default = "forbid"`).
 - [packages/spur-ui-web/README.md](packages/spur-ui-web/README.md): Detailed web host, island, chunking, and CSS token reference.
 - [packages/spur-mobile/README.md](packages/spur-mobile/README.md): iOS MetalKit / Metal 3 and Android NDK / Vulkan 1.3 mobile bundler guide.
 - [LICENSE](LICENSE): MIT license.

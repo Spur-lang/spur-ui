@@ -7,6 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createDevServer } from "./dev_server.mjs";
@@ -35,6 +36,36 @@ const STYLESHEET_EXTS = new Set([".css"]);
 const FAVICON_EXTS = new Set([".svg", ".png", ".ico", ".webp"]);
 const PRESET_RE = /^[a-z0-9-]{1,32}$/;
 const RGB_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/;
+const NAMESPACE_LINE_RE = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b/;
+const ENTRY_FN_LINE_RE = /^\s*function\s+(spurAppInit|spurAppEvent|spurAppInitBin|spurAppEventBin|salAppInit|salAppEvent)\s*\(/;
+
+/**
+ * Inspect Spur source text and return fully-qualified `--entry` names for
+ * exported Spur UI application entrypoints (`spurAppInit`, `spurAppEvent`,
+ * `spurAppInitBin`, `spurAppEventBin`, `salAppInit`, `salAppEvent`).
+ */
+export function detectSpurAppEntries(sourceText) {
+  if (typeof sourceText !== "string" || sourceText.length === 0) return [];
+  const entries = [];
+  const seen = new Set();
+  let currentNs = "";
+  for (const rawLine of sourceText.split(/\r?\n/)) {
+    const nsMatch = NAMESPACE_LINE_RE.exec(rawLine);
+    if (nsMatch) {
+      currentNs = nsMatch[1].replaceAll(".", "::");
+      continue;
+    }
+    const fnMatch = ENTRY_FN_LINE_RE.exec(rawLine);
+    if (fnMatch) {
+      const fqName = currentNs ? `${currentNs}::${fnMatch[1]}` : fnMatch[1];
+      if (!seen.has(fqName)) {
+        seen.add(fqName);
+        entries.push(fqName);
+      }
+    }
+  }
+  return entries;
+}
 
 function hasControlChars(str) {
   for (let i = 0; i < str.length; i += 1) {
@@ -745,6 +776,8 @@ export function parseArgs(argv) {
     positionals: [],
     outDir: "dist",
     entry: "",
+    appEntries: [],
+    treeShake: true,
     title: "Spur App",
     base: "/",
     description: "",
@@ -793,8 +826,18 @@ export function parseArgs(argv) {
       case "--out":
         opts.outDir = nextVal(token);
         break;
-      case "--entry":
-        opts.entry = nextVal(token);
+      case "--entry": {
+        const val = nextVal(token);
+        if (val.includes("::") || (!val.endsWith(".spur") && !val.includes("/") && !val.includes("\\"))) {
+          opts.appEntries.push(val);
+        } else {
+          opts.entry = val;
+        }
+        break;
+      }
+      case "--no-tree-shake":
+        opts.treeShake = false;
+        i += 1;
         break;
       case "--title":
         opts.title = nextVal(token);
@@ -897,6 +940,8 @@ Commands:
 Common options:
   -o, --out DIR        Output or served directory (default: dist)
   --entry FILE.spur    Spur source entry for \`build\`
+  --entry NS::FN       WASM tree-shaking entrypoint name (repeatable; auto-detected by default)
+  --no-tree-shake      Disable automatic \`--release --size --entry ...\` call-graph tree-shaking
   --title TITLE        Page <title> (default: Spur App)
   --base PATH          <base href> path starting/ending with / (default: /)
   --description TEXT   Optional <meta name="description">
@@ -940,6 +985,7 @@ async function runCli(argv) {
   if (opts.command === "build") {
     let wasmPath = opts.wasmPath;
     let loaderPath = opts.loaderPath;
+    let resolvedEntries = [...opts.appEntries];
     let tempCompileDir = null;
     try {
       if (!opts.stageOnly && !wasmPath) {
@@ -947,12 +993,21 @@ async function runCli(argv) {
         if (!entry) {
           throw new Error("build requires --entry FILE.spur, --wasm PATH, or --stage-only");
         }
+        if (opts.treeShake && resolvedEntries.length === 0 && fs.existsSync(entry)) {
+          resolvedEntries = detectSpurAppEntries(fs.readFileSync(entry, "utf8"));
+        }
         const absOut = path.resolve(opts.outDir);
         fs.mkdirSync(path.dirname(absOut), { recursive: true });
         tempCompileDir = freshSibling(path.dirname(absOut), "compile");
         fs.mkdirSync(tempCompileDir);
         const targetWasm = path.join(tempCompileDir, "app.wasm");
         const spurArgs = ["build", "--target", "wasm"];
+        if (opts.treeShake) {
+          spurArgs.push("--release", "--size");
+          for (const fnEntry of resolvedEntries) {
+            spurArgs.push("--entry", fnEntry);
+          }
+        }
         if (opts.stdlib) spurArgs.push(`--stdlib=${opts.stdlib}`);
         spurArgs.push("-o", targetWasm, entry);
         const result = spawnSync(opts.spurBin, spurArgs, { stdio: "inherit" });
@@ -1001,14 +1056,23 @@ async function runCli(argv) {
         headHtml,
         wasmPath,
         loaderPath,
+        appEntries: resolvedEntries,
         runtimeDir: opts.runtimeDir,
         assets: opts.assets,
         stylesheets: opts.stylesheets,
         prerenderHtml,
         prerenderRoutes,
       });
+      let wasmSizeSuffix = "";
+      if (staged.manifest.app.wasm_bytes > 0) {
+        const wasmBytes = fs.readFileSync(path.join(staged.outDir, "app.wasm"));
+        const rawKb = (wasmBytes.length / 1024).toFixed(1);
+        const gzipBytes = zlib.gzipSync(wasmBytes, { level: 9 }).length;
+        const gzipKb = (gzipBytes / 1024).toFixed(1);
+        wasmSizeSuffix = `, app.wasm: ${rawKb} KB raw / ${gzipKb} KB gzip`;
+      }
       console.log(
-        `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s))`,
+        `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s)${wasmSizeSuffix})`,
       );
     } finally {
       if (tempCompileDir) {

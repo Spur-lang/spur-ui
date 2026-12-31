@@ -124,11 +124,24 @@ export function findElement(scope, selector, test) {
   return null;
 }
 
+function themeTargets(doc, root) {
+  const docEl = safeGet(() => doc?.documentElement);
+  const out = [];
+  if (docEl) out.push(docEl);
+  if (root && root !== docEl) out.push(root);
+  return out;
+}
+
 function applyTheme({ win, doc, root }, value) {
   if (!THEMES.has(value)) return;
   const sysLight = () => safeGet(() => win?.matchMedia?.("(prefers-color-scheme: light)")?.matches) === true;
   const theme = value === "system" ? (sysLight() ? "light" : "dark") : value;
-  for (const el of [safeGet(() => doc?.documentElement), root]) safeGet(() => el?.setAttribute?.("data-spur-theme", theme));
+  for (const el of themeTargets(doc, root)) {
+    safeGet(() => el?.setAttribute?.("data-spur-theme", theme));
+    if (safeGet(() => el?.style?.getPropertyValue?.("color-scheme"))) {
+      safeGet(() => el?.style?.setProperty?.("color-scheme", theme));
+    }
+  }
 }
 
 function applyThemeTokens({ doc, root }, raw) {
@@ -140,8 +153,7 @@ function applyThemeTokens({ doc, root }, raw) {
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
 
-  const docEl = safeGet(() => doc?.documentElement);
-  const targets = root && root !== docEl ? [docEl, root] : [docEl];
+  const targets = themeTargets(doc, root);
   const setProp = (name, value) => {
     for (const el of targets) safeGet(() => el?.style?.setProperty?.(name, value));
   };
@@ -162,11 +174,11 @@ function applyThemeTokens({ doc, root }, raw) {
 
   if (typeof data.colorScheme === "string" && COLOR_SCHEMES.has(data.colorScheme)) {
     setProp("color-scheme", data.colorScheme);
-    for (const el of [docEl, root]) safeGet(() => el?.setAttribute?.("data-spur-theme", data.colorScheme));
+    for (const el of targets) safeGet(() => el?.setAttribute?.("data-spur-theme", data.colorScheme));
   }
 
   if (typeof data.preset === "string" && PRESETS.has(data.preset)) {
-    for (const el of [docEl, root]) {
+    for (const el of targets) {
       if (data.preset === "apollo") safeGet(() => el?.setAttribute?.("data-spur-preset", "apollo"));
       else safeGet(() => el?.removeAttribute?.("data-spur-preset"));
     }

@@ -10,10 +10,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mountSpurApp } from "../app.mjs";
-import { stageWebDist } from "../cli.mjs";
+import { detectSpurAppEntries, stageWebDist } from "../cli.mjs";
 import { prerenderWasmRoutes } from "../ssr.mjs";
 import { FakeNode, fire, mount } from "./dom_shim.mjs";
 
@@ -71,19 +72,25 @@ function collectUiLibFiles() {
 }
 
 function buildWasm({ spur3Bin, stdlibDir, libFiles, entryFile, outWasmPath }) {
+  const sourceText = fs.readFileSync(entryFile, "utf8");
+  const entries = detectSpurAppEntries(sourceText);
+  assert.ok(entries.length > 0, `Expected detectSpurAppEntries to find entrypoints in ${entryFile}`);
+
   const args = [
     "build",
     "--target",
     "wasm",
+    "--release",
+    "--size",
     `--stdlib=${stdlibDir}`,
+    ...entries.flatMap((name) => ["--entry", name]),
     "-o",
     outWasmPath,
     ...libFiles,
     entryFile,
   ];
-  // Run from the parent of `stdlibDir` so spur3 does not walk up into `spur-ui/package.spur`.
   const result = spawnSync(spur3Bin, args, {
-    cwd: path.dirname(stdlibDir),
+    cwd: REPO_ROOT,
     encoding: "utf8",
   });
   if (result.error) {
@@ -97,10 +104,13 @@ function buildWasm({ spur3Bin, stdlibDir, libFiles, entryFile, outWasmPath }) {
   }
   const loaderPath = `${outWasmPath}.mjs`;
   assert.ok(fs.existsSync(outWasmPath), `Expected WASM artifact: ${outWasmPath}`);
-  assert.ok(fs.statSync(outWasmPath).size > 0, `Expected non-empty WASM artifact: ${outWasmPath}`);
+  const wasmBuf = fs.readFileSync(outWasmPath);
+  assert.ok(wasmBuf.length > 0, `Expected non-empty WASM artifact: ${outWasmPath}`);
   assert.ok(fs.existsSync(loaderPath), `Expected JS bridge artifact: ${loaderPath}`);
   assert.ok(fs.statSync(loaderPath).size > 0, `Expected non-empty JS bridge artifact: ${loaderPath}`);
-  return { wasmPath: outWasmPath, loaderPath };
+  const rawBytes = wasmBuf.length;
+  const gzipBytes = zlib.gzipSync(wasmBuf, { level: 9 }).length;
+  return { wasmPath: outWasmPath, loaderPath, rawBytes, gzipBytes, entries };
 }
 
 function createFakeBrowserEnv(href = "https://app.example/") {
@@ -180,13 +190,18 @@ function assertZeroLiveBlocks(app, label) {
 async function runCounterSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
   const entryFile = path.join(EXAMPLES_DIR, "counter_app.spur");
   const outWasmPath = path.join(tmpDir, "counter.wasm");
-  const { wasmPath, loaderPath } = buildWasm({
+  const { wasmPath, loaderPath, rawBytes, gzipBytes } = buildWasm({
     spur3Bin,
     stdlibDir,
     libFiles,
     entryFile,
     outWasmPath,
   });
+  const rawKb = (rawBytes / 1024).toFixed(1);
+  const gzipKb = (gzipBytes / 1024).toFixed(1);
+  console.log(`  counter_app.wasm: ${rawKb} KB raw (${rawBytes} B), ${gzipKb} KB gzip (${gzipBytes} B)`);
+  assert.ok(rawBytes < 300 * 1024, `counter_app.wasm raw size ${rawKb} KB must be < 300 KB (tree-shaking regression?)`);
+  assert.ok(gzipBytes < 60 * 1024, `counter_app.wasm gzip size ${gzipKb} KB must be < 60 KB (tree-shaking regression?)`);
 
   const distDir = path.join(tmpDir, "counter-dist");
   const staged = stageWebDist({
@@ -275,13 +290,16 @@ async function runCounterSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
 async function runCustomStudioSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
   const entryFile = path.join(EXAMPLES_DIR, "custom_studio_app.spur");
   const outWasmPath = path.join(tmpDir, "custom_studio.wasm");
-  const { wasmPath, loaderPath } = buildWasm({
+  const { wasmPath, loaderPath, rawBytes, gzipBytes } = buildWasm({
     spur3Bin,
     stdlibDir,
     libFiles,
     entryFile,
     outWasmPath,
   });
+  console.log(
+    `  custom_studio_app.wasm: ${(rawBytes / 1024).toFixed(1)} KB raw (${rawBytes} B), ${(gzipBytes / 1024).toFixed(1)} KB gzip (${gzipBytes} B)`,
+  );
 
   const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
   const { fetchImpl, importImpl } = createDiskLoader(
@@ -494,13 +512,16 @@ end
   fs.writeFileSync(entryFile, binAppSource, "utf8");
 
   const outWasmPath = path.join(tmpDir, "bin_counter.wasm");
-  const { wasmPath, loaderPath } = buildWasm({
+  const { wasmPath, loaderPath, rawBytes, gzipBytes } = buildWasm({
     spur3Bin,
     stdlibDir,
     libFiles,
     entryFile,
     outWasmPath,
   });
+  console.log(
+    `  bin_counter_app.wasm: ${(rawBytes / 1024).toFixed(1)} KB raw (${rawBytes} B), ${(gzipBytes / 1024).toFixed(1)} KB gzip (${gzipBytes} B)`,
+  );
 
   const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
   const { fetchImpl, importImpl } = createDiskLoader(

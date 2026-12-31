@@ -47,13 +47,21 @@ jobs:
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/spur"
           git clone --depth 1 https://github.com/Spur-lang/spur.git "$RUNNER_TEMP/spur"
+      - name: Verify TOML package.spur manifest
+        run: |
+          set -euo pipefail
+          SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
+          STD="--stdlib=$RUNNER_TEMP/spur/stdlib"
+          cd "$GITHUB_WORKSPACE"
+          "$SPUR3_SEED" check --no-hints "$STD"
       - name: Format, check, and run native tests for src/ui, engine, packages, and examples
         run: |
           set -euo pipefail
           SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
           UI_DIR="$GITHUB_WORKSPACE"
           STD="--stdlib=$RUNNER_TEMP/spur/stdlib"
-          cd "$RUNNER_TEMP/spur"
+          export SPUR_RUNTIME="$RUNNER_TEMP/spur/runtime"
+          cd "${{ runner.temp }}"
           "$SPUR3_SEED" fmt --check \
             "$UI_DIR/src/ui"/*.spur \
             "$UI_DIR/src/ui/engine"/*.spur \

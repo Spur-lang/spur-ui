@@ -129,6 +129,62 @@ test("set_theme_tokens: mirrors custom properties onto root (#app) so [data-spur
   }
 });
 
+test("set_theme_tokens + set_theme: Apollo tokens on #app survive set_theme in both orders", async () => {
+  const apolloTokens = JSON.stringify({
+    bg: "#171b20",
+    fg: "#f4ebd9",
+    primary: "#d86036",
+    accent: "#c99536",
+    preset: "apollo",
+  });
+
+  // Order 1: set_theme_tokens first, then set_theme("dark") and set_theme("light")
+  const first = setup();
+  first.root.setAttribute("id", "app");
+  await first.r.run({ k: "set_theme_tokens", value: apolloTokens });
+  await first.r.run({ k: "set_theme", value: "dark" });
+  for (const el of [first.doc.documentElement, first.root]) {
+    assert.equal(el.getAttribute("data-spur-theme"), "dark");
+    assert.equal(el.getAttribute("data-spur-preset"), "apollo");
+    assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
+    assert.equal(el.style.getPropertyValue("--spur-accent"), "#c99536");
+    assert.equal(el.style.getPropertyValue("--spur-bg"), "#171b20");
+  }
+  await first.r.run({ k: "set_theme", value: "light" });
+  for (const el of [first.doc.documentElement, first.root]) {
+    assert.equal(el.getAttribute("data-spur-theme"), "light");
+    assert.equal(el.getAttribute("data-spur-preset"), "apollo");
+    assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
+  }
+
+  // Order 2: <html data-spur-preset="apollo"> + set_theme("dark") first, then set_theme_tokens
+  const second = setup();
+  second.doc.documentElement.setAttribute("data-spur-preset", "apollo");
+  second.root.setAttribute("id", "app");
+  await second.r.run({ k: "set_theme", value: "dark" });
+  assert.equal(second.doc.documentElement.getAttribute("data-spur-preset"), "apollo");
+  assert.equal(second.doc.documentElement.getAttribute("data-spur-theme"), "dark");
+  assert.equal(second.root.getAttribute("data-spur-theme"), "dark");
+
+  await second.r.run({
+    k: "set_theme_tokens",
+    value: JSON.stringify({ primary: "#d86036", accent: "#c99536", colorScheme: "dark" }),
+  });
+  for (const el of [second.doc.documentElement, second.root]) {
+    assert.equal(el.getAttribute("data-spur-theme"), "dark");
+    assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
+    assert.equal(el.style.getPropertyValue("--spur-accent"), "#c99536");
+    assert.equal(el.style.getPropertyValue("color-scheme"), "dark");
+  }
+  // Subsequent set_theme("light") updates inline color-scheme without clobbering tokens
+  await second.r.run({ k: "set_theme", value: "light" });
+  for (const el of [second.doc.documentElement, second.root]) {
+    assert.equal(el.getAttribute("data-spur-theme"), "light");
+    assert.equal(el.style.getPropertyValue("color-scheme"), "light");
+    assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
+  }
+});
+
 test("set_theme_tokens: fails closed on bad JSON and rejects all adversarial injections", async () => {
   const { r, doc, root } = setup();
 

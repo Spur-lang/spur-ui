@@ -130,6 +130,9 @@ See full runnable apps with tests in [`examples/counter_app.spur`](examples/coun
 node packages/spur-ui-web/cli.mjs init ./my-app --title "My Spur App"
 
 # Build & atomically stage a static web SPA bundle (index.html, 404.html, _redirects, web-manifest.json, app.wasm, spur-ui-web/*)
+# Automatically detects exported spurAppInit/spurAppEvent (*Bin / salApp*) entrypoints, passes `--release --size --entry ...`
+# for call-graph tree-shaking (~70% smaller WASM), and reports raw + gzip KB sizes.
+# Override detected entrypoints with repeatable `--entry NS::FN` or pass `--no-tree-shake` to disable.
 node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --out ./dist --title "My Spur App"
 
 # Zero-FOUC build-time SSR prerendering directly from compiled WASM (emits #app HTML + <style data-spur-ssr-sheet="1">)
@@ -142,20 +145,28 @@ node packages/spur-ui-web/cli.mjs build --wasm ./app.wasm --prerender-html ./ssr
 node packages/spur-ui-web/cli.mjs dev ./dist --port 4173
 ```
 
-## Quick Start (`package.spur` + `spur pkg`)
+## Quick Start (`package.spur` Cross-Repo `[dependencies]`)
 
-```spur
-package my_app "0.1.0"
-  entry app::main
-  sources ["src"]
-  use spur::ui "0.1.0"
-end
+`spur-ui`'s `package.spur` uses valid `spur3` TOML, so downstream apps can depend on `spur-ui` directly via `[dependencies]` without passing any `spur-ui` `.spur` file paths on the CLI (and `spur3` runs directly from the `spur-ui` or downstream project CWD—no CWD workaround needed):
+
+```toml
+[package]
+name = "my_app"
+version = "0.1.0"
+namespace = "my.app"
+sources = ["src/main.spur"]
+
+[dependencies]
+spur_ui = { path = "../spur-ui" }
 ```
 
 ```bash
-spur pkg update                    # resolve spur::ui (+ spur::gfx) -> spur.lock
-spur pkg install                   # frozen install into ~/.cache/spur/pkg/<sha256>/
-spur pkg fork spur::ui             # optional: fork locally into ./forks/spur.ui + record override
+# Typecheck and compile to tree-shaken WASM directly from your app directory
+spur3 check --no-hints --stdlib=/path/to/spur/stdlib
+node ../spur-ui/packages/spur-ui-web/cli.mjs build \
+  --entry src/main.spur \
+  --stdlib /path/to/spur/stdlib \
+  --out ./dist --title "My App"
 ```
 
 ## Local Verification
