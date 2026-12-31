@@ -134,7 +134,7 @@ test("set_theme_tokens + set_theme: Apollo tokens on #app survive set_theme in b
     bg: "#171b20",
     fg: "#f4ebd9",
     primary: "#d86036",
-    accent: "#c99536",
+    accent: "#dca54a",
     preset: "apollo",
   });
 
@@ -147,7 +147,7 @@ test("set_theme_tokens + set_theme: Apollo tokens on #app survive set_theme in b
     assert.equal(el.getAttribute("data-spur-theme"), "dark");
     assert.equal(el.getAttribute("data-spur-preset"), "apollo");
     assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
-    assert.equal(el.style.getPropertyValue("--spur-accent"), "#c99536");
+    assert.equal(el.style.getPropertyValue("--spur-accent"), "#dca54a");
     assert.equal(el.style.getPropertyValue("--spur-bg"), "#171b20");
   }
   await first.r.run({ k: "set_theme", value: "light" });
@@ -168,12 +168,12 @@ test("set_theme_tokens + set_theme: Apollo tokens on #app survive set_theme in b
 
   await second.r.run({
     k: "set_theme_tokens",
-    value: JSON.stringify({ primary: "#d86036", accent: "#c99536", colorScheme: "dark" }),
+    value: JSON.stringify({ primary: "#d86036", accent: "#dca54a", colorScheme: "dark" }),
   });
   for (const el of [second.doc.documentElement, second.root]) {
     assert.equal(el.getAttribute("data-spur-theme"), "dark");
     assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
-    assert.equal(el.style.getPropertyValue("--spur-accent"), "#c99536");
+    assert.equal(el.style.getPropertyValue("--spur-accent"), "#dca54a");
     assert.equal(el.style.getPropertyValue("color-scheme"), "dark");
   }
   // Subsequent set_theme("light") updates inline color-scheme without clobbering tokens

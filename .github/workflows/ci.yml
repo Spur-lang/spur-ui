@@ -60,8 +60,7 @@ jobs:
           SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
           UI_DIR="$GITHUB_WORKSPACE"
           STD="--stdlib=$RUNNER_TEMP/spur/stdlib"
-          export SPUR_RUNTIME="$RUNNER_TEMP/spur/runtime"
-          cd "${{ runner.temp }}"
+          cd "$RUNNER_TEMP/spur"
           "$SPUR3_SEED" fmt --check \
             "$UI_DIR/src/ui"/*.spur \
             "$UI_DIR/src/ui/engine"/*.spur \
@@ -90,6 +89,7 @@ jobs:
       - name: Run spur-ui-web Node test suites
         run: |
           set -euo pipefail
+          node packages/spur-ui-web/tests/bundle_runtime_test.mjs
           node packages/spur-ui-web/tests/cmds_test.mjs
           node packages/spur-ui-web/tests/dom_test.mjs
           node packages/spur-ui-web/tests/gpu_test.mjs

@@ -1,0 +1,146 @@
+namespace spur.ui.codec_lite_tests
+  use spur::ui
+
+  use spur::ui::app
+
+  private function fullStyleFixture() returns UiStyle
+  do
+    return UiStyle(
+      tone: Tone::Accent,
+      surface: Surface::Card,
+      pad: Space::Lg,
+      gap: Space::Md,
+      radius: Radius::Full,
+      align: Align::Center,
+      justify: Justify::Between,
+      size: TextSize::Xl,
+      weight: FontWeight::Bold,
+      cols: 3,
+      grow: true,
+      wrap: true,
+      mono: true,
+      maxW: MaxWidth::Lg,
+    )
+  end
+
+  private function buildCoreFrame() returns UiFrame effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = col(edit tree, pageContainerStyle())
+    let _ = setKey(edit tree, root, "page-root")
+    let _ = setDir(edit tree, root, TextDir::Ltr)
+
+    let h = heading(edit tree, 1, "Spur Lite", fullStyleFixture())
+    let _ = addChild(edit tree, root, h)
+
+    let inp = input(edit tree, "email", "hi@spur.dev", "Email", defaultStyle())
+    let _ = setInputType(edit tree, inp, InputType::Email)
+    let _ = setReadOnly(edit tree, inp, true)
+    let _ = setAriaLabel(edit tree, inp, "Email address")
+    let _ = onFocus(edit tree, inp)
+    let _ = addChild(edit tree, root, inp)
+
+    let tog = toggle(edit tree, "agree", "Accept", true, defaultStyle())
+    let _ = setDisabled(edit tree, tog, true)
+    let _ = addChild(edit tree, root, tog)
+
+    let lnk = link(edit tree, "/docs", "Docs", defaultStyle())
+    let _ = setLinkNewTab(edit tree, lnk, true)
+    let _ = addChild(edit tree, root, lnk)
+
+    let img = image(edit tree, "/logo.png", "Logo", defaultStyle())
+    let _ = addChild(edit tree, root, img)
+
+    let isl = island(edit tree, "hero", "hero.js", defaultStyle())
+    let _ = addChild(edit tree, root, isl)
+
+    let ic = svg(edit tree, "0 0 24 24", "M0 0h24v24H0z", defaultStyle())
+    let _ = addChild(edit tree, root, ic)
+
+    let dlg = dialog(edit tree, "modal", "Notice", true, cardStyle())
+    let _ = addChild(edit tree, root, dlg)
+
+    var frame = frameNew("Landing", tree, root)
+    setFrameState(edit frame, "v1")
+    pushCmd(edit frame, cmdNavigate("/pricing", false))
+    pushCmd(edit frame, cmdTitle("Pricing"))
+    pushCmd(edit frame, cmdSetTheme("dark"))
+    pushCmd(edit frame, cmdSetMeta("description", "Fast UI"))
+    pushCmd(edit frame, cmdHttpFetch("f1", "POST", "/api/ping", "{}"))
+    pushCmd(edit frame, cmdKvGet("k1", "prefs"))
+    pushCmd(edit frame, cmdKvSet("k2", "prefs", "ok"))
+    pushCmd(edit frame, cmdKvDel("k3", "old"))
+    pushCmd(edit frame, cmdFocus("email"))
+    pushCmd(edit frame, cmdScrollTo("top", "smooth"))
+    pushCmd(edit frame, cmdClipboardCopy("c1", "hello"))
+    pushCmd(edit frame, cmdPrefetchChunk("chart.js"))
+    pushCmd(edit frame, cmdSetTimeout("t1", 250))
+    pushCmd(edit frame, cmdCancelTimer("t1"))
+    return frame
+  end
+
+  test "encodeFrameLite matches encodeFrame byte-for-byte for core nodes, all 14 style tokens, and all 14 core cmds" effects [alloc]
+  do
+    let frame = buildCoreFrame()
+    let fullJson = encodeFrame(frame)
+    let liteJson = encodeFrameLite(frame)
+    assertEq(liteJson, fullJson)
+
+    match stdlib::json::parse(liteJson)
+      case Err(_)
+        assert(false)
+      case Ok(doc)
+        let top = stdlib::json::root(doc)
+        assertEq(stdlib::json::asInt(doc, unwrapOr(stdlib::json::objectGet(doc, top, "v"), -1)), Some(1 as Int64))
+        assertEq(stdlib::json::asString(doc, unwrapOr(stdlib::json::objectGet(doc, top, "title"), -1)), Some("Landing"))
+        assertEq(stdlib::json::asString(doc, unwrapOr(stdlib::json::objectGet(doc, top, "state"), -1)), Some("v1"))
+        let cmdsId = unwrapOr(stdlib::json::objectGet(doc, top, "cmds"), -1)
+        assertEq(stdlib::json::arrayLen(doc, cmdsId), Some(14))
+        assert(isSome(stdlib::json::objectGet(doc, top, "tree")))
+        stdlib::json::docDrop(take doc)
+    end
+  end
+
+  test "encodeFrameLite handles invalid root, omits state when unset, and skips non-core extensions" effects [alloc]
+  do
+    var tree = uiTreeNew()
+    let root = box(edit tree, defaultStyle())
+    let _ = setPatch(edit tree, root, sxBg(sxEmpty(), colorHex("#112233")))
+    let _ = setA11y(edit tree, root, a11yRole(a11yEmpty(), AriaRole::Menu))
+
+    var frame = frameNew("Minimal", tree, root)
+    pushCmd(edit frame, cmdWsConnect("ws1", "wss://example.test/live"))
+    pushCmd(edit frame, cmdTitle("Kept"))
+    let wire = encodeFrameLite(frame)
+    assert(stdlib::text::contains(wire, "\"v\":1"))
+    assert(not stdlib::text::contains(wire, "\"state\""))
+    assert(not stdlib::text::contains(wire, "\"sx\""))
+    assert(not stdlib::text::contains(wire, "\"a11y\""))
+    assert(not stdlib::text::contains(wire, "ws_connect"))
+    assert(stdlib::text::contains(wire, "\"k\":\"title\""))
+
+    let badFrame = frameNew("Fallback", uiTreeNew(), 99)
+    assertEq(encodeFrameLite(badFrame), encodeFrame(badFrame))
+  end
+
+  test "pageEncodeLite matches pageEncode for core app pages" effects [alloc]
+  do
+    var p1 = pageNew("Counter")
+    pageWithState(edit p1, "42")
+    pageTheme(edit p1, "dark")
+    pageFocus(edit p1, "inc")
+    let r1 = row(edit p1.tree, cardStyle())
+    let b1 = button(edit p1.tree, "inc", "+", buttonPrimaryStyle())
+    let _ = addChild(edit p1.tree, r1, b1)
+
+    var p2 = pageNew("Counter")
+    pageWithState(edit p2, "42")
+    pageTheme(edit p2, "dark")
+    pageFocus(edit p2, "inc")
+    let r2 = row(edit p2.tree, cardStyle())
+    let b2 = button(edit p2.tree, "inc", "+", buttonPrimaryStyle())
+    let _ = addChild(edit p2.tree, r2, b2)
+
+    assertEq(pageEncodeLite(take p1, r1), pageEncode(take p2, r2))
+  end
+end

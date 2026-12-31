@@ -11,12 +11,13 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createDevServer } from "./dev_server.mjs";
+import { bundleApolloCss, bundleRuntimeJs } from "./bundle_runtime.mjs";
 import { isSafeColor } from "./dom_custom_style.mjs";
 import { prerenderWasmRoutes } from "./ssr.mjs";
 
 const PACKAGE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PREVIOUS_BUNDLE_MARKER = "web-manifest.json";
-const NODE_ONLY_FILES = new Set(["cli.mjs", "dev_server.mjs", "ssr.mjs"]);
+const NODE_ONLY_FILES = new Set(["cli.mjs", "dev_server.mjs", "ssr.mjs", "bundle_runtime.mjs"]);
 let stagingSeq = 0;
 
 export const RESERVED_OUTPUTS = Object.freeze([
@@ -220,12 +221,15 @@ export function renderIndexHtml({
   preset = "",
   themeColor = "",
   headHtml = "",
+  bundle = false,
 } = {}) {
   const validPreset = validatePreset(preset);
   const validThemeColor = validateThemeColor(themeColor);
   if (typeof headHtml !== "string") {
     throw new Error("headHtml must be a string");
   }
+  const runtimeCssHref = bundle ? "./spur-ui-web/spur-ui.min.css" : "./spur-ui-web/apollo.css";
+  const runtimeJsHref = bundle ? "./spur-ui-web/spur-ui.min.mjs" : "./spur-ui-web/app.mjs";
   const htmlTag = validPreset
     ? `<html lang="en" data-spur-preset="${escapeHtmlText(validPreset)}">`
     : '<html lang="en">';
@@ -263,14 +267,14 @@ ${htmlTag}
 <base href="${escapeHtmlText(base)}">
 <meta name="viewport" content="${viewport}">
 ${themeColorLine}${descLine}<title>${escapeHtmlText(title)}</title>
-${iconLine}<link rel="stylesheet" href="./spur-ui-web/apollo.css">
-${extraSheets}${ssrStyleLine}<link rel="modulepreload" href="./spur-ui-web/app.mjs">
+${iconLine}<link rel="stylesheet" href="${runtimeCssHref}">
+${extraSheets}${ssrStyleLine}<link rel="modulepreload" href="${runtimeJsHref}">
 <link rel="modulepreload" href="./app.wasm.mjs">
 ${extraHead}</head>
 ${bodyTag}
 ${appMount}
 <script type="module">
-import { mountSpurApp } from "./spur-ui-web/app.mjs";
+import { mountSpurApp } from "${runtimeJsHref}";
 mountSpurApp({
   root: "#app",
   wasmUrl: new URL("./app.wasm", document.baseURI).href,
@@ -383,6 +387,38 @@ function copyRuntimeFiles(runtimeDir, stagingDir) {
   return copied;
 }
 
+function writeBundledRuntimeFiles(runtimeDir, stagingDir) {
+  const destDir = path.join(stagingDir, "spur-ui-web");
+  fs.mkdirSync(destDir, { recursive: true });
+  const cssBundle = bundleApolloCss(runtimeDir);
+  const jsBundle = bundleRuntimeJs(runtimeDir);
+  fs.writeFileSync(path.join(destDir, "spur-ui.min.css"), cssBundle.css, "utf8");
+  fs.writeFileSync(path.join(destDir, "spur-ui.min.mjs"), jsBundle.js, "utf8");
+  return {
+    runtimeFiles: ["spur-ui.min.css", "spur-ui.min.mjs"],
+    bundleStats: {
+      css: {
+        rawBytes: cssBundle.rawBytes,
+        gzipBytes: cssBundle.gzipBytes,
+        sourceCount: cssBundle.sourceCount,
+      },
+      js: {
+        rawBytes: jsBundle.rawBytes,
+        gzipBytes: jsBundle.gzipBytes,
+        moduleCount: jsBundle.moduleCount,
+      },
+    },
+  };
+}
+
+function writeGzipSibling(stagingDir, relPath, outList) {
+  const absPath = path.join(stagingDir, relPath);
+  const gzBuf = zlib.gzipSync(fs.readFileSync(absPath), { level: 9 });
+  const gzRel = `${relPath}.gz`;
+  fs.writeFileSync(path.join(stagingDir, gzRel), gzBuf);
+  outList.push(gzRel.split(path.sep).join("/"));
+}
+
 function freshSibling(parentDir, kind) {
   for (let i = 0; i < 64; i += 1) {
     stagingSeq += 1;
@@ -440,6 +476,8 @@ export function stageWebDist({
   preset = "",
   themeColor = "",
   headHtml = "",
+  bundle = false,
+  gzip = false,
 } = {}) {
   if (typeof outDir !== "string" || outDir.trim() === "") {
     throw new Error("stageWebDist requires outDir");
@@ -556,25 +594,40 @@ export function stageWebDist({
 
   let committed = false;
   try {
-    const runtimeFiles = copyRuntimeFiles(realRuntime, stagingDir);
+    const useBundle = Boolean(bundle);
+    const useGzip = Boolean(gzip);
+    let runtimeFiles;
+    let bundleStats = null;
+    if (useBundle) {
+      const bundled = writeBundledRuntimeFiles(realRuntime, stagingDir);
+      runtimeFiles = bundled.runtimeFiles;
+      bundleStats = bundled.bundleStats;
+    } else {
+      runtimeFiles = copyRuntimeFiles(realRuntime, stagingDir);
+    }
 
     let appWasmBytes = 0;
     let appLoaderBytes = 0;
+    let hasWasm = false;
+    let hasLoader = false;
     if (wasmPath) {
       const absWasm = path.resolve(wasmPath);
       const wasmBuf = fs.readFileSync(absWasm);
       fs.writeFileSync(path.join(stagingDir, "app.wasm"), wasmBuf);
       appWasmBytes = wasmBuf.length;
+      hasWasm = true;
       const effectiveLoader = loaderPath || (fs.existsSync(`${absWasm}.mjs`) ? `${absWasm}.mjs` : "");
       if (effectiveLoader) {
         const loaderBuf = fs.readFileSync(path.resolve(effectiveLoader));
         fs.writeFileSync(path.join(stagingDir, "app.wasm.mjs"), loaderBuf);
         appLoaderBytes = loaderBuf.length;
+        hasLoader = true;
       }
     } else if (loaderPath) {
       const loaderBuf = fs.readFileSync(path.resolve(loaderPath));
       fs.writeFileSync(path.join(stagingDir, "app.wasm.mjs"), loaderBuf);
       appLoaderBytes = loaderBuf.length;
+      hasLoader = true;
     }
 
     const copiedAssets = [];
@@ -606,6 +659,7 @@ export function stageWebDist({
       preset: validPreset,
       themeColor: validThemeColor,
       headHtml,
+      bundle: useBundle,
     });
     fs.writeFileSync(path.join(stagingDir, "index.html"), indexHtml, "utf8");
     fs.writeFileSync(path.join(stagingDir, "404.html"), indexHtml, "utf8");
@@ -625,11 +679,26 @@ export function stageWebDist({
         preset: validPreset,
         themeColor: validThemeColor,
         headHtml,
+        bundle: useBundle,
       });
       const destPath = path.join(stagingDir, page.relPath);
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
       fs.writeFileSync(destPath, routeHtml, "utf8");
       prerenderedRoutes.push(page.route);
+    }
+
+    const gzipFiles = [];
+    if (useGzip) {
+      writeGzipSibling(stagingDir, "index.html", gzipFiles);
+      if (hasWasm) writeGzipSibling(stagingDir, "app.wasm", gzipFiles);
+      if (hasLoader) writeGzipSibling(stagingDir, "app.wasm.mjs", gzipFiles);
+      for (const file of runtimeFiles) {
+        writeGzipSibling(stagingDir, path.join("spur-ui-web", file), gzipFiles);
+      }
+      for (const page of extraRoutePages) {
+        writeGzipSibling(stagingDir, page.relPath, gzipFiles);
+      }
+      gzipFiles.sort();
     }
 
     const manifestJson = renderWebManifestJson({
@@ -672,6 +741,8 @@ export function stageWebDist({
       runtimeFiles,
       assets: copiedAssets,
       prerenderedRoutes,
+      bundleStats,
+      gzipFiles,
       manifest: JSON.parse(manifestJson),
     };
   } finally {
@@ -794,6 +865,8 @@ export function parseArgs(argv) {
     prerenderHtml: "",
     prerender: false,
     routes: [],
+    bundle: false,
+    gzip: false,
     stageOnly: false,
     spurBin: process.env.SPUR_BIN || "spur3",
     stdlib: process.env.SPUR_STDLIB || "",
@@ -894,6 +967,14 @@ export function parseArgs(argv) {
         }
         break;
       }
+      case "--bundle":
+        opts.bundle = true;
+        i += 1;
+        break;
+      case "--gzip":
+        opts.gzip = true;
+        i += 1;
+        break;
       case "--stage-only":
         opts.stageOnly = true;
         i += 1;
@@ -958,6 +1039,8 @@ Common options:
   --prerender-html F   HTML fragment file to inject inside #app (data-spur-ssr=1)
   --prerender          Automatically prerender compiled WASM routes into Zero-FOUC HTML+CSS
   --routes LIST        Comma-separated routes for --prerender (default: /)
+  --bundle             Bundle & minify runtime into spur-ui.min.mjs + spur-ui.min.css (2 files)
+  --gzip               Emit level-9 pre-compressed .gz siblings for instant CDN serving
   --stage-only         Skip invoking spur3 compiler during \`build\`
   --spur-bin PATH      Path to spur3 binary (default: spur3)
   --stdlib DIR         Path to Spur stdlib directory
@@ -1062,17 +1145,27 @@ async function runCli(argv) {
         stylesheets: opts.stylesheets,
         prerenderHtml,
         prerenderRoutes,
+        bundle: opts.bundle,
+        gzip: opts.gzip,
       });
-      let wasmSizeSuffix = "";
+      let sizeSuffix = "";
+      if (staged.bundleStats) {
+        const { js, css } = staged.bundleStats;
+        sizeSuffix += `, spur-ui.min.mjs: ${(js.rawBytes / 1024).toFixed(1)} KB raw / ${(js.gzipBytes / 1024).toFixed(1)} KB gzip`;
+        sizeSuffix += `, spur-ui.min.css: ${(css.rawBytes / 1024).toFixed(1)} KB raw / ${(css.gzipBytes / 1024).toFixed(1)} KB gzip`;
+      }
       if (staged.manifest.app.wasm_bytes > 0) {
         const wasmBytes = fs.readFileSync(path.join(staged.outDir, "app.wasm"));
         const rawKb = (wasmBytes.length / 1024).toFixed(1);
         const gzipBytes = zlib.gzipSync(wasmBytes, { level: 9 }).length;
         const gzipKb = (gzipBytes / 1024).toFixed(1);
-        wasmSizeSuffix = `, app.wasm: ${rawKb} KB raw / ${gzipKb} KB gzip`;
+        sizeSuffix += `, app.wasm: ${rawKb} KB raw / ${gzipKb} KB gzip`;
+      }
+      if (staged.gzipFiles.length > 0) {
+        sizeSuffix += `, ${staged.gzipFiles.length} .gz file(s)`;
       }
       console.log(
-        `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s)${wasmSizeSuffix})`,
+        `Built Spur web bundle -> ${staged.outDir} (${staged.runtimeFiles.length} runtime file(s), ${staged.assets.length} asset(s)${sizeSuffix})`,
       );
     } finally {
       if (tempCompileDir) {

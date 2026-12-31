@@ -62,6 +62,12 @@ namespace spur.ui.app
     return encodeFrame(frame)
   end
 
+  function pageEncodeLite(take page: Page, root: Int) returns String effects [alloc]
+  do
+    let frame = pageFinish(take page, root)
+    return encodeFrameLite(frame)
+  end
+
   function isClick(ev: UiEvent, id: String) returns Bool
   do
     return ev.kind == UiEventKind::Click and ev.id == id

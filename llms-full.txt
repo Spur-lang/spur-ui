@@ -1,6 +1,6 @@
 # Spur UI — Complete LLM Reference (`llms-full.txt`)
 
-> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (51 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
+> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (52 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
 
 ---
 
@@ -44,7 +44,7 @@
 
 ### `spur.ui` (`use spur::ui`)
 
-Source files: `src/ui/types.spur`, `src/ui/style.spur`, `src/ui/style_ext.spur`, `src/ui/style_ext_helpers.spur`, `src/ui/style_ext_format.spur`, `src/ui/style_ext_codec.spur`, `src/ui/style_compose.spur`, `src/ui/a11y.spur`, `src/ui/svg_shapes.spur`, `src/ui/builders.spur`, `src/ui/builders_ext.spur`, `src/ui/codec.spur`
+Source files: `src/ui/types.spur`, `src/ui/style.spur`, `src/ui/style_ext.spur`, `src/ui/style_ext_helpers.spur`, `src/ui/style_ext_format.spur`, `src/ui/style_ext_codec.spur`, `src/ui/style_compose.spur`, `src/ui/a11y.spur`, `src/ui/svg_shapes.spur`, `src/ui/builders.spur`, `src/ui/builders_ext.spur`, `src/ui/codec.spur`, `src/ui/codec_lite.spur`
 
 #### `src/ui/types.spur`
 
@@ -945,6 +945,12 @@ function encodeFrame(frame: UiFrame) returns String effects [alloc]
 function decodeEvent(raw: String) returns Result<UiEvent, String> effects [alloc]
 ```
 
+#### `src/ui/codec_lite.spur`
+
+```spur
+function encodeFrameLite(frame: UiFrame) returns String effects [alloc]
+```
+
 ### `spur.ui.theme` (`use spur::ui::theme`)
 
 Source files: `src/ui/theme.spur`
@@ -1194,6 +1200,7 @@ function pageFocus(edit page: Page, id: String) effects [alloc]
 function pageTimeout(edit page: Page, id: String, ms: Int) effects [alloc]
 function pageFinish(take page: Page, root: Int) returns UiFrame
 function pageEncode(take page: Page, root: Int) returns String effects [alloc]
+function pageEncodeLite(take page: Page, root: Int) returns String effects [alloc]
 function isClick(ev: UiEvent, id: String) returns Bool
 function isInput(ev: UiEvent, id: String) returns Bool
 function isToggle(ev: UiEvent, id: String) returns Bool
@@ -2288,13 +2295,15 @@ Zero-dependency ES2022 browser & Node 22 runtime. Strictly zero `innerHTML`, all
 - `createChunkLoader(options = {})` (`chunks.mjs`) — same-origin validated WASM/ESM lazy chunk loader and prefetcher.
 - `mountSpurCanvas(options = {})` (`spur_web.mjs`) — fixed-timestep 2D `<canvas>` + keyboard/pointer + WebAudio host.
 
-#### `packages/spur-ui-web/dev_server.mjs` & `packages/spur-ui-web/cli.mjs`
+#### `packages/spur-ui-web/bundle_runtime.mjs`, `dev_server.mjs` & `cli.mjs`
+- `export function bundleApolloCss(runtimeDir, { entry = "apollo.css" } = {})` (`bundle_runtime.mjs`) — flattens `apollo.css` and local `@import` sheets in order and safely minifies CSS. Returns `{ css, rawBytes, gzipBytes, sourceCount }`.
+- `export function bundleRuntimeJs(runtimeDir, { entry = "app.mjs", lazyExternals } = {})` (`bundle_runtime.mjs`) — bundles the local ESM graph from `app.mjs` into a collision-free module registry, preserves lazy externals (`./gpu.mjs`, `./island_gfx.mjs`), safely minifies comments/whitespace, and re-exports entry bindings. Returns `{ js, rawBytes, gzipBytes, moduleCount }`.
 - `export async function createDevServer({ rootDir, port = 4173, host = "127.0.0.1", liveReload = true } = {})` (`dev_server.mjs`)
   - Zero-dependency static SPA dev server with path-traversal protection, extensionless `index.html` fallback, and `/__spur_reload` (`RELOAD_ENDPOINT`) SSE live-reload injection.
   - **Returns**: `{ server, url, host, port, notifyReload(reason), close() }`.
-- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, preset, themeColor, headHtml, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml, prerenderCss, prerenderRoutes } = {})` (`cli.mjs`)
-  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional `preset` → `<html data-spur-preset="...">`, `themeColor` → `<meta name="theme-color">`, `headHtml` → raw `<head>` snippet, and Zero-FOUC SSR HTML/CSS and per-route `index.html` pages via `--prerender [--routes /,/docs]`). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
-  - **Returns**: `{ outDir, runtimeFiles, assets, prerenderedRoutes, manifest }`.
+- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, preset, themeColor, headHtml, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml, prerenderCss, prerenderRoutes, bundle = false, gzip = false } = {})` (`cli.mjs`)
+  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional `preset` → `<html data-spur-preset="...">`, `themeColor` → `<meta name="theme-color">`, `headHtml` → raw `<head>` snippet, Zero-FOUC SSR HTML/CSS and per-route `index.html` pages via `--prerender [--routes /,/docs]`, single-file minified `spur-ui.min.mjs` + `spur-ui.min.css` via `--bundle`, and level-9 pre-compressed `.gz` siblings via `--gzip`). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
+  - **Returns**: `{ outDir, runtimeFiles, assets, prerenderedRoutes, bundleStats, gzipFiles, manifest }`.
 - `export function scaffoldApp(targetDir, { title = "Spur Starter App" } = {})` (`cli.mjs`) — creates a clean starter `app.spur` in `targetDir`.
 - Supporting `cli.mjs` exports: `RESERVED_OUTPUTS`, `escapeHtmlText`, `isReservedOutputName`, `validateBasePath`, `validateRelativeAssetPath`, `validatePreset`, `validateThemeColor`, `renderIndexHtml`, `renderRedirects`, `renderWebManifestJson`, `parseArgs`.
 

@@ -41,6 +41,7 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - [src/ui/builders.spur](src/ui/builders.spur) (`spur.ui`): Core arena node builders, attribute/style/a11y setters, event opt-ins (`onScroll`, `onHover`, `onFocus`, `onPointer`), and `cmd*` constructors.
 - [src/ui/builders_ext.spur](src/ui/builders_ext.spur) (`spur.ui`): Extended primitives (`inputOf`, `textarea`, `select`, `selectOption`, `dialog`, `divider`, `svg`, `svgGraphic`, inline text spans) and remaining `cmd*` constructors.
 - [src/ui/codec.spur](src/ui/codec.spur) (`spur.ui`): Strict `spur-ui/v1` JSON encoder (`encodeFrame`) and fail-closed event decoder (`decodeEvent`).
+- [src/ui/codec_lite.spur](src/ui/codec_lite.spur) (`spur.ui`): Lean `spur-ui/v1` JSON encoder (`encodeFrameLite`) omitting `sx`/`a11y`/`shapes` and niche commands for minimal tree-shaken WASM size.
 
 ### Themes, Layout, Icons & Optional Starter Views (`src/ui/`)
 
@@ -50,7 +51,7 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - [src/ui/kit.spur](src/ui/kit.spur) (`spur.ui.kit`): Composable `style*` mutators and starter views (`vstack`, `hstack`, `gridCols`, `pageShell`, `card`, `glassCard`, `primaryButton`, `labeledInput`, `labeledSelect`, `labeledToggle`, `pillBadge`).
 - [src/ui/components.spur](src/ui/components.spur) (`spur.ui.components`): Composite starter views (`navbar`, `heroBanner`, `statCard`, `alertBanner`, `emptyState`, `tabBar`, `modalDialog`, `dataTable`, `keyValueList`, `searchBar`, `progressSummary`).
 - [src/ui/components_ext.spur](src/ui/components_ext.spur) (`spur.ui.components`): Custom-style `*With` overrides and interactive overlays (`popoverBox`, `dropdownMenu`, `tooltipBox`, `drawerPanel`, `accordion`, `splitPane`).
-- [src/ui/app.spur](src/ui/app.spur) (`spur.ui.app`): `Page` frame builder (`pageNew`, `pageWithState`, `pageEmit`, `pageApplyTheme`, `pageFinish`, `pageEncode`) and typed event matchers (`isClick`, `isInput`, `isRoute`, `isViewport`, `isScroll`, `isPointer`, etc.).
+- [src/ui/app.spur](src/ui/app.spur) (`spur.ui.app`): `Page` frame builder (`pageNew`, `pageWithState`, `pageEmit`, `pageApplyTheme`, `pageFinish`, `pageEncode`, `pageEncodeLite`) and typed event matchers (`isClick`, `isInput`, `isRoute`, `isViewport`, `isScroll`, `isPointer`, etc.).
 
 ### Headless Controls, Data, Routing, Diff & SSR (`src/ui/`)
 
@@ -89,7 +90,7 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - [packages/spur-ui-web/ssr.mjs](packages/spur-ui-web/ssr.mjs): Zero-dep Node build-time SSR prerenderer (`renderFrameToSsr`, `prerenderWasmRoutes`) emitting `#app` HTML + scoped `.spur-x-` CSS.
 - [packages/spur-ui-web/cmds.mjs](packages/spur-ui-web/cmds.mjs) (`cmds_*.mjs`), [router.mjs](packages/spur-ui-web/router.mjs), [viewport.mjs](packages/spur-ui-web/viewport.mjs), [chunks.mjs](packages/spur-ui-web/chunks.mjs), [islands.mjs](packages/spur-ui-web/islands.mjs): 30-command host runner, History API SPA router, viewport watcher, lazy chunk loader, and island registry.
 - [packages/spur-ui-web/gpu.mjs](packages/spur-ui-web/gpu.mjs) (`gpu_*.mjs`), [island_gfx.mjs](packages/spur-ui-web/island_gfx.mjs), [spur_web.mjs](packages/spur-ui-web/spur_web.mjs): Built-in `"spur-gpu"` (WebGPU/WebGL2) and `"spur-gfx"` islands plus 2D canvas/WebAudio host.
-- [packages/spur-ui-web/cli.mjs](packages/spur-ui-web/cli.mjs), [dev_server.mjs](packages/spur-ui-web/dev_server.mjs), [apollo.css](packages/spur-ui-web/apollo.css): Zero-dep CLI (`init`, `build --prerender [--routes /,/docs]`, `dev`), SPA dev server with SSE live-reload (`/__spur_reload`), and neutral/Apollo stylesheets.
+- [packages/spur-ui-web/bundle_runtime.mjs](packages/spur-ui-web/bundle_runtime.mjs), [cli.mjs](packages/spur-ui-web/cli.mjs), [dev_server.mjs](packages/spur-ui-web/dev_server.mjs), [apollo.css](packages/spur-ui-web/apollo.css): Zero-dep single-file CSS/ESM bundler (`bundleApolloCss`, `bundleRuntimeJs`), CLI (`init`, `build --prerender [--routes /,/docs] --bundle --gzip`, `dev`), SPA dev server with SSE live-reload (`/__spur_reload`), and neutral/Apollo stylesheets.
 
 ### Mobile Bundlers & Native Shells (`packages/spur-mobile/`)
 
@@ -131,14 +132,15 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 - `renderFrameToSsr(frameOrJson)` & `prerenderWasmRoutes({ wasmPath, loaderPath, routes })` (`ssr.mjs`): Build-time Zero-FOUC SSR HTML + scoped `.spur-x-` CSS prerenderer.
 - `createViewportWatcher(opts)` & `readViewport(win)` (`viewport.mjs`): Debounced resize & `matchMedia` watcher emitting `viewport` events.
 - `mountSpurGpu(el, ctx)` (`gpu.mjs`) & `mountSpurGfx(el, props, ctx)` (`island_gfx.mjs`): Built-in WebGPU/WebGL2 and `spur-gfx` island mounters.
-- `createDevServer(opts)` (`dev_server.mjs`), `detectSpurAppEntries(sourceText)`, `stageWebDist(opts)` & `scaffoldApp(dir, opts)` (`cli.mjs`): Zero-dep SPA dev server, automatic `--entry` call-graph tree-shaking detector, atomic static bundler, and app scaffolder.
+- `bundleApolloCss(runtimeDir, opts)` & `bundleRuntimeJs(runtimeDir, opts)` (`bundle_runtime.mjs`): Zero-dep CSS/ESM bundler & minifier emitting `spur-ui.min.css` and `spur-ui.min.mjs`.
+- `createDevServer(opts)` (`dev_server.mjs`), `detectSpurAppEntries(sourceText)`, `stageWebDist(opts)` (`bundle`, `gzip`) & `scaffoldApp(dir, opts)` (`cli.mjs`): Zero-dep SPA dev server, automatic `--entry` call-graph tree-shaking detector, atomic static bundler (`--bundle --gzip`), and app scaffolder.
 
 ## CLI & Verification Commands
 
 ```bash
-# Scaffold, build (auto --release --size --entry tree-shaking + raw/gzip KB report, optional Zero-FOUC --prerender), and serve a web SPA
+# Scaffold, build (auto --release --size --entry tree-shaking + raw/gzip KB report, optional --prerender / --bundle --gzip), and serve a web SPA
 node packages/spur-ui-web/cli.mjs init ./my-app --title "My Spur App"
-node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --prerender --routes /,/docs --out ./dist --title "My Spur App"
+node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --prerender --routes /,/docs --bundle --gzip --out ./dist --title "My Spur App"
 node packages/spur-ui-web/cli.mjs dev ./dist --port 4173
 
 # Spur3 format, typecheck, and VM tests (run directly from spur-ui CWD; run `--native` from a dir without `package.spur`)
@@ -150,6 +152,7 @@ spur3 check --no-hints "$STD" src/ui/*.spur src/ui/engine/*.spur
 (cd /tmp && spur3 test --native "$STD" "$PWD"/packages/spur-mobile/*.spur)
 
 # Zero-dependency Node 22 web runtime & CLI test suites
+node packages/spur-ui-web/tests/bundle_runtime_test.mjs
 node packages/spur-ui-web/tests/dom_test.mjs
 node packages/spur-ui-web/tests/cmds_test.mjs
 node packages/spur-ui-web/tests/binary_patch_test.mjs

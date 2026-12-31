@@ -98,6 +98,7 @@ const cases = [
         assert.ok(manifest.runtime.files.includes("apollo.css"));
         assert.ok(!manifest.runtime.files.includes("cli.mjs"));
         assert.ok(!manifest.runtime.files.includes("dev_server.mjs"));
+        assert.ok(!manifest.runtime.files.includes("bundle_runtime.mjs"));
         assert.deepEqual(manifest.assets, ["static/logo.svg"]);
         assert.deepEqual(manifest.fallback, ["_redirects", "404.html"]);
 
