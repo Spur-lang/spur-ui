@@ -74,6 +74,9 @@ namespace spur.ui.rich
     if w == "record" or w == "choice" or w == "test" or w == "requires" or w == "ensures" or w == "try"
       return true
     end
+    if w == "unit" or w == "package" or w == "override" or w == "allow_unsafe"
+      return true
+    end
     return w == "as" or w == "and" or w == "or" or w == "not" or w == "true" or w == "false"
   end
 

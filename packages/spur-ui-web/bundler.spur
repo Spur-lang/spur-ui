@@ -61,6 +61,16 @@ namespace packages.spur_ui_web.bundler
   do
     let base = escapeHtmlText(config.base)
     let title = escapeHtmlText(config.title)
+    let htmlTag = if stringLength(config.preset) > 0
+      "<html lang=\"en\" data-spur-preset=\"" + escapeHtmlText(config.preset) + "\">"
+    else
+      "<html lang=\"en\">"
+    end
+    let themeColorLine = if stringLength(config.themeColor) > 0
+      "<meta name=\"theme-color\" content=\"" + escapeHtmlText(config.themeColor) + "\">\n"
+    else
+      ""
+    end
     let descLine = if stringLength(config.description) > 0
       "<meta name=\"description\" content=\"" + escapeHtmlText(config.description) + "\">\n"
     else
@@ -82,6 +92,15 @@ namespace packages.spur_ui_web.bundler
     else
       ""
     end
+    let extraHead = if stringLength(config.headHtml) > 0
+      if endsWith(config.headHtml, "\n")
+        config.headHtml
+      else
+        config.headHtml + "\n"
+      end
+    else
+      ""
+    end
     let viewport = if config.fullscreen
       "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     else
@@ -97,7 +116,7 @@ namespace packages.spur_ui_web.bundler
     else
       "<div id=\"app\" class=\"spur-root\"></div>"
     end
-    let head = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + base + "\">\n<meta name=\"viewport\" content=\"" + viewport + "\">\n" + descLine + "<title>" + title + "</title>\n" + iconLine + "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + extraSheets + ssrStyleLine + "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">\n<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">\n</head>\n"
+    let head = "<!doctype html>\n" + htmlTag + "\n<head>\n<meta charset=\"utf-8\">\n<base href=\"" + base + "\">\n<meta name=\"viewport\" content=\"" + viewport + "\">\n" + themeColorLine + descLine + "<title>" + title + "</title>\n" + iconLine + "<link rel=\"stylesheet\" href=\"./spur-ui-web/apollo.css\">\n" + extraSheets + ssrStyleLine + "<link rel=\"modulepreload\" href=\"./spur-ui-web/app.mjs\">\n<link rel=\"modulepreload\" href=\"./app.wasm.mjs\">\n" + extraHead + "</head>\n"
     let body = bodyTag + "\n" + appMount + "\n<script type=\"module\">\nimport { mountSpurApp } from \"./spur-ui-web/app.mjs\";\nmountSpurApp({\n  root: \"#app\",\n  wasmUrl: new URL(\"./app.wasm\", document.baseURI).href,\n  bridgeUrl: new URL(\"./app.wasm.mjs\", document.baseURI).href,\n  manifestUrl: new URL(\"./web-manifest.json\", document.baseURI).href,\n}).catch((err) => console.error(\"[spur-ui-web]\", err));\n</script>\n</body>\n</html>\n"
     return head + body
   end

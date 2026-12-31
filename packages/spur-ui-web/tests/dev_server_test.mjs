@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createDevServer, RELOAD_ENDPOINT } from "../dev_server.mjs";
-import { parseArgs, scaffoldApp, stageWebDist } from "../cli.mjs";
+import { parseArgs, renderIndexHtml, scaffoldApp, stageWebDist } from "../cli.mjs";
 import { prerenderWasmRoutes, renderFrameToSsr } from "../ssr.mjs";
 import { mountSpurApp } from "../app.mjs";
 import { FakeNode, mount } from "./dom_shim.mjs";
@@ -329,6 +329,20 @@ const cases = [
       const autoSsrOpts = parseArgs(["build", "--entry", "app.spur", "--prerender", "--routes", "/,/docs,/about"]);
       assert.equal(autoSsrOpts.prerender, true);
       assert.deepEqual(autoSsrOpts.routes, ["/", "/docs", "/about"]);
+
+      const headOpts = parseArgs([
+        "build",
+        "--stage-only",
+        "--preset",
+        "apollo",
+        "--theme-color",
+        "#171b20",
+        "--head-html",
+        "extra-head.html",
+      ]);
+      assert.equal(headOpts.preset, "apollo");
+      assert.equal(headOpts.themeColor, "#171b20");
+      assert.equal(headOpts.headHtml, "extra-head.html");
     },
   },
   {
@@ -429,6 +443,9 @@ const cases = [
             { k: "button", id: "sort-btn", text: "Name", a11y: { role: "columnheader", sort: "ascending" } },
             { k: "link", href: "javascript:alert(1)", text: "Evil" },
             { k: "link", href: "https://spur.dev/docs", text: "Docs" },
+            { k: "link", href: "/install.sh", text: "Install", reload: true },
+            { k: "link", href: "/guide/", text: "Guide", newTab: true },
+            { k: "link", href: "https://github.com/Spur-lang/spur-ui", text: "GitHub", newTab: true },
             {
               k: "svg",
               viewBox: "0 0 24 24",
@@ -452,6 +469,10 @@ const cases = [
       assert.ok(!res.html.includes("javascript:"));
       assert.ok(!res.html.includes("<script>"));
       assert.match(res.html, /<a class="spur-link" href="https:\/\/spur\.dev\/docs" rel="noopener noreferrer">Docs<\/a>/);
+      assert.match(res.html, /<a class="spur-link" href="\/install\.sh" data-spur-reload="1">Install<\/a>/);
+      assert.match(res.html, /<a class="spur-link" href="\/guide\/" target="_blank" rel="noopener noreferrer">Guide<\/a>/);
+      assert.match(res.html, /<a class="spur-link" href="https:\/\/github\.com\/Spur-lang\/spur-ui" target="_blank" rel="noopener noreferrer">GitHub<\/a>/);
+      assert.ok(!res.html.includes('rel="noopener noreferrer" rel="noopener noreferrer"'));
       assert.match(res.html, /<circle cx="12" cy="12" r="8" fill="#22c55e"><\/circle>/);
       assert.ok(res.css.includes("container-type:inline-size"));
       assert.ok(res.css.includes("linear-gradient(135deg,#3b82f6,#8b5cf6)"));
@@ -543,6 +564,60 @@ const cases = [
         assert.throws(
           () => stageWebDist({ outDir: path.join(tmp, "bad2"), prerenderRoutes: { "/spur-ui-web": { html: "x" } } }),
           /reserved output/i,
+        );
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "renderIndexHtml and stageWebDist support preset, themeColor, and headHtml with strict validation",
+    async fn() {
+      const tmp = makeTempDir();
+      try {
+        const outDir = path.join(tmp, "dist-apollo");
+        const headSnippet = '<meta property="og:title" content="Spur">\n<link rel="canonical" href="https://spur.dev/">';
+        const routes = new Map([
+          ["/", { title: "Home", html: "<p>Home</p>", css: "" }],
+          ["/docs", { title: "Docs", html: "<p>Docs</p>", css: "" }],
+        ]);
+        stageWebDist({
+          outDir,
+          title: "Apollo Site",
+          preset: "apollo",
+          themeColor: "#171b20",
+          headHtml: headSnippet,
+          prerenderRoutes: routes,
+        });
+
+        const indexHtml = fs.readFileSync(path.join(outDir, "index.html"), "utf8");
+        const docsHtml = fs.readFileSync(path.join(outDir, "docs", "index.html"), "utf8");
+        for (const html of [indexHtml, docsHtml]) {
+          assert.ok(html.includes('<html lang="en" data-spur-preset="apollo">'));
+          assert.ok(html.includes('<meta name="theme-color" content="#171b20">'));
+          assert.ok(html.includes(`${headSnippet}\n</head>`));
+        }
+
+        // rgb() and rgba() themeColor accepted
+        const rgbHtml = renderIndexHtml({ title: "RGB", themeColor: "rgb(23, 27, 32)" });
+        assert.ok(rgbHtml.includes('<meta name="theme-color" content="rgb(23, 27, 32)">'));
+        const rgbaHtml = renderIndexHtml({ title: "RGBA", themeColor: "rgba(23, 27, 32, 0.9)" });
+        assert.ok(rgbaHtml.includes('<meta name="theme-color" content="rgba(23, 27, 32, 0.9)">'));
+
+        // Fail closed on invalid preset and themeColor
+        assert.throws(() => renderIndexHtml({ preset: "Apollo" }), /preset/i);
+        assert.throws(() => renderIndexHtml({ preset: 'apollo"><script>' }), /preset/i);
+        assert.throws(() => renderIndexHtml({ preset: "a".repeat(33) }), /preset/i);
+        assert.throws(() => renderIndexHtml({ themeColor: '#000" onload="alert(1)' }), /themeColor/i);
+        assert.throws(() => renderIndexHtml({ themeColor: "rgb(300, 0, 0)" }), /themeColor/i);
+        assert.throws(() => renderIndexHtml({ themeColor: "var(--spur-bg)" }), /themeColor/i);
+        assert.throws(
+          () => stageWebDist({ outDir: path.join(tmp, "bad-preset"), preset: "BAD!" }),
+          /preset/i,
+        );
+        assert.throws(
+          () => stageWebDist({ outDir: path.join(tmp, "bad-color"), themeColor: "javascript:1" }),
+          /themeColor/i,
         );
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });

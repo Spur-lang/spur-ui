@@ -31,6 +31,9 @@ namespace packages.spur_ui_web.manifest
     description: String
     favicon: String
     fullscreen: Bool
+    preset: String
+    themeColor: String
+    headHtml: String
     appWasmBytes: List<UInt8>
     appLoaderSource: String
     appEntries: List<String>
@@ -86,6 +89,9 @@ namespace packages.spur_ui_web.manifest
       description: "",
       favicon: "",
       fullscreen: false,
+      preset: "",
+      themeColor: "",
+      headHtml: "",
       appWasmBytes: appWasmBytes,
       appLoaderSource: "",
       appEntries: appEntries,
@@ -345,6 +351,42 @@ namespace packages.spur_ui_web.manifest
     return Ok(description)
   end
 
+  function validatePreset(preset: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(preset)
+    if length == 0
+      return Ok(preset)
+    end
+    if length > 32
+      return Err(WebBundleError(message: "preset exceeds 32 bytes"))
+    end
+    for index in 0..length
+      let byte = stringByteAt(preset, index)
+      if not (isAsciiLower(byte) or isAsciiDigit(byte) or byte == 45)
+        return Err(WebBundleError(message: "preset must use lowercase ASCII letters, digits, or `-`: " + preset))
+      end
+    end
+    return Ok(preset)
+  end
+
+  function validateThemeColor(themeColor: String) returns Result<String, WebBundleError> effects [alloc]
+  do
+    let length = stringLength(themeColor)
+    if length == 0
+      return Ok(themeColor)
+    end
+    if length > 64
+      return Err(WebBundleError(message: "themeColor exceeds 64 bytes"))
+    end
+    for index in 0..length
+      let byte = stringByteAt(themeColor, index)
+      if isControlByte(byte) or byte == 34 or byte == 38 or byte == 39 or byte == 60 or byte == 62 or byte == 96
+        return Err(WebBundleError(message: "themeColor contains disallowed HTML or control characters"))
+      end
+    end
+    return Ok(themeColor)
+  end
+
   private function stylesheetExtensions() returns List<String> effects [alloc]
   do
     var exts: List<String> = listNew()
@@ -419,6 +461,8 @@ namespace packages.spur_ui_web.manifest
     let _ = try validateTitle(config.title)
     let _ = try validateBasePath(config.base)
     let _ = try validateDescription(config.description)
+    let _ = try validatePreset(config.preset)
+    let _ = try validateThemeColor(config.themeColor)
     if stringLength(config.favicon) > 0
       let _ = try validateLinkPath(config.favicon, faviconExtensions())
     end

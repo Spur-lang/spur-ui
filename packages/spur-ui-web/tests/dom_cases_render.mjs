@@ -1,7 +1,8 @@
 // Render + keyed reconciliation cases for packages/spur-ui-web/dom.mjs.
 import assert from "node:assert/strict";
 import { patchTree, UI_KINDS } from "../dom.mjs";
-import { mount, tags } from "./dom_shim.mjs";
+import { createSpaRouter } from "../router.mjs";
+import { FakeNode, fire, mount, tags } from "./dom_shim.mjs";
 
 export const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
@@ -87,4 +88,102 @@ test("keyed reorder reuses existing DOM nodes", () => {
   assert.equal(t1.textContent, "x2");
   assert.notEqual(col.childNodes[1], b1);
   assert.equal(col.childNodes[1].tagName, "BUTTON");
+});
+
+test("link reload and newTab attributes render, update, clear, and bypass SPA router interception", () => {
+  const { doc, root } = mount();
+  const v1 = {
+    k: "col",
+    c: [
+      { k: "link", href: "/app", text: "SPA" },
+      { k: "link", href: "/install.sh", text: "Install", reload: true },
+      { k: "link", href: "/docs/", text: "Docs", newTab: true },
+      { k: "link", href: "https://spur.dev", text: "Site", newTab: true },
+    ],
+  };
+  const col = patchTree(root, null, v1);
+  const [spaLink, reloadLink, tabLink, extLink] = col.childNodes;
+
+  assert.equal(spaLink.hasAttribute("data-spur-reload"), false);
+  assert.equal(spaLink.hasAttribute("target"), false);
+  assert.equal(spaLink.hasAttribute("rel"), false);
+
+  assert.equal(reloadLink.getAttribute("href"), "/install.sh");
+  assert.equal(reloadLink.getAttribute("data-spur-reload"), "1");
+  assert.equal(reloadLink.hasAttribute("target"), false);
+  assert.equal(reloadLink.hasAttribute("rel"), false);
+
+  assert.equal(tabLink.getAttribute("href"), "/docs/");
+  assert.equal(tabLink.hasAttribute("data-spur-reload"), false);
+  assert.equal(tabLink.getAttribute("target"), "_blank");
+  assert.equal(tabLink.getAttribute("rel"), "noopener noreferrer");
+
+  assert.equal(extLink.getAttribute("target"), "_blank");
+  assert.equal(extLink.getAttribute("rel"), "noopener noreferrer");
+
+  // Router intercepts normal internal link, but leaves data-spur-reload and target="_blank" to browser
+  const routes = [];
+  const win = new FakeNode(doc);
+  win.document = doc;
+  win.scrollTo = () => {};
+  win.location = {
+    href: "https://spur.test/",
+    origin: "https://spur.test",
+    pathname: "/",
+    search: "",
+    hash: "",
+    protocol: "https:",
+  };
+  win.history = {
+    state: null,
+    pushState(state, _title, url) {
+      this.state = state;
+      const u = new URL(url, win.location.href);
+      win.location.href = u.href;
+      win.location.pathname = u.pathname;
+      win.location.search = u.search;
+      win.location.hash = u.hash;
+    },
+    replaceState(state, _title, url) {
+      this.state = state;
+      if (url) {
+        const u = new URL(url, win.location.href);
+        win.location.href = u.href;
+        win.location.pathname = u.pathname;
+        win.location.search = u.search;
+        win.location.hash = u.hash;
+      }
+    },
+  };
+  const router = createSpaRouter({ win, doc, onRoute: (p) => routes.push(p) });
+
+  const clickReload = fire(reloadLink, "click");
+  assert.equal(clickReload.defaultPrevented, false, "router must NOT intercept data-spur-reload link");
+  assert.deepEqual(routes, []);
+
+  const clickTab = fire(tabLink, "click");
+  assert.equal(clickTab.defaultPrevented, false, "router must NOT intercept target=_blank link");
+  assert.deepEqual(routes, []);
+
+  const clickSpa = fire(spaLink, "click");
+  assert.equal(clickSpa.defaultPrevented, true, "router intercepts standard internal link");
+  assert.deepEqual(routes, ["/app"]);
+  router.destroy();
+
+  // Re-patching clears reload/newTab while preserving rel on https:// links
+  const v2 = {
+    k: "col",
+    c: [
+      { k: "link", href: "/app", text: "SPA" },
+      { k: "link", href: "/install.sh", text: "Install", reload: false },
+      { k: "link", href: "/docs/", text: "Docs", newTab: false },
+      { k: "link", href: "https://spur.dev", text: "Site", newTab: false },
+    ],
+  };
+  patchTree(root, v1, v2);
+  assert.equal(reloadLink.hasAttribute("data-spur-reload"), false);
+  assert.equal(tabLink.hasAttribute("target"), false);
+  assert.equal(tabLink.hasAttribute("rel"), false);
+  assert.equal(extLink.hasAttribute("target"), false);
+  assert.equal(extLink.getAttribute("rel"), "noopener noreferrer");
 });

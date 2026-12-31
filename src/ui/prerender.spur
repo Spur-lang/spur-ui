@@ -315,10 +315,17 @@ namespace spur.ui.prerender
         let p = listGet(tree.nodes, n.parent)
         pushFlag(edit out, "selected", p.kind == NodeKind::Select and stringLength(p.value) > 0 and p.value == n.value)
       end
-    else if k == NodeKind::Link and isSafeHref(n.href)
-      pushAttr(edit out, "href", n.href)
-      let lo = toAsciiLower(n.href)
-      pushFlag(edit out, "rel=\"noopener noreferrer\"", startsWith(lo, "http://") or startsWith(lo, "https://"))
+    else if k == NodeKind::Link
+      let safe = isSafeHref(n.href)
+      var externalHttp = false
+      if safe
+        pushAttr(edit out, "href", n.href)
+        let lo = toAsciiLower(n.href)
+        externalHttp = startsWith(lo, "http://") or startsWith(lo, "https://")
+      end
+      pushCondAttr(edit out, n.reload, "data-spur-reload", "1")
+      pushFlag(edit out, "target=\"_blank\"", n.newTab)
+      pushFlag(edit out, "rel=\"noopener noreferrer\"", n.newTab or externalHttp)
     end
     pushFlag(edit out, "aria-hidden=\"true\"", k == NodeKind::Spacer)
     pushFlag(edit out, "disabled", n.disabled and (k == NodeKind::Button or k == NodeKind::Input or k == NodeKind::Textarea or k == NodeKind::Select or k == NodeKind::SelectOption))

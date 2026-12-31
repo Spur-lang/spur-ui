@@ -158,7 +158,12 @@ export function updateEl(el, node, k, tag) {
       const href = safeOrNull(node.href);
       if (textOnly(k, node)) setText(el, textOf(node));
       setAttr(el, "href", href);
-      setAttr(el, "rel", href !== null && /^https?:/i.test(href) ? "noopener noreferrer" : null);
+      const reload = node.reload === true;
+      const newTab = node.newTab === true;
+      setAttr(el, "data-spur-reload", reload ? "1" : null);
+      setAttr(el, "target", newTab ? "_blank" : null);
+      const isHttp = href !== null && /^https?:/i.test(href);
+      setAttr(el, "rel", newTab || isHttp ? "noopener noreferrer" : null);
       break;
     }
     case "code": {

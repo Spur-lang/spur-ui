@@ -419,4 +419,39 @@ namespace spur.ui.prerender_tests
     assert(contains(doc, "container-type:inline-size"))
     assert(contains(doc, res.html))
   end
+
+  test "linkReload and linkNewTab emit JSON flags and prerender data-spur-reload and target=_blank cleanly" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let plain = link(edit t, "/app", "App", defaultStyle())
+    let rel = linkReload(edit t, "Install Script", "/install.sh", defaultStyle())
+    let tab = linkNewTab(edit t, "Docs", "/docs/", defaultStyle())
+    let extTab = linkNewTab(edit t, "GitHub", "https://github.com/Spur-lang/spur-ui", defaultStyle())
+    let both = link(edit t, "/guide/", "Guide", defaultStyle())
+    assert(setLinkReload(edit t, both, true))
+    assert(setLinkNewTab(edit t, both, true))
+    assert(not setLinkReload(edit t, 999, true))
+    assert(not setLinkNewTab(edit t, -1, true))
+
+    let _ = addChild(edit t, root, plain)
+    let _ = addChild(edit t, root, rel)
+    let _ = addChild(edit t, root, tab)
+    let _ = addChild(edit t, root, extTab)
+    let _ = addChild(edit t, root, both)
+
+    let html = renderNodeHtml(t, root)
+    assert(contains(html, "<a class=\"spur-link\" href=\"/app\">App</a>"))
+    assert(contains(html, "<a class=\"spur-link\" href=\"/install.sh\" data-spur-reload=\"1\">Install Script</a>"))
+    assert(contains(html, "<a class=\"spur-link\" href=\"/docs/\" target=\"_blank\" rel=\"noopener noreferrer\">Docs</a>"))
+    assert(contains(html, "<a class=\"spur-link\" href=\"https://github.com/Spur-lang/spur-ui\" target=\"_blank\" rel=\"noopener noreferrer\">GitHub</a>"))
+    assert(not contains(html, "rel=\"noopener noreferrer\" rel=\"noopener noreferrer\""))
+    assert(contains(html, "<a class=\"spur-link\" href=\"/guide/\" data-spur-reload=\"1\" target=\"_blank\" rel=\"noopener noreferrer\">Guide</a>"))
+
+    let wire = encodeFrame(frameNew("Links", t, root))
+    assert(contains(wire, "{\"k\":\"link\",\"text\":\"App\",\"href\":\"/app\"}"))
+    assert(contains(wire, "\"href\":\"/install.sh\",\"reload\":true"))
+    assert(contains(wire, "\"href\":\"/docs/\",\"newTab\":true"))
+    assert(contains(wire, "\"href\":\"/guide/\",\"reload\":true,\"newTab\":true"))
+  end
 end

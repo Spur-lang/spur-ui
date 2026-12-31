@@ -27,6 +27,8 @@ namespace spur.ui
       checked: false,
       disabled: false,
       readOnly: false,
+      reload: false,
+      newTab: false,
       level: 0,
       island: "",
       chunk: "",
@@ -147,6 +149,28 @@ namespace spur.ui
     end
     var n = listGet(tree.nodes, nodeId)
     n.readOnly = readOnly
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setLinkReload(edit tree: UiTree, nodeId: Int, reload: Bool) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.reload = reload
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setLinkNewTab(edit tree: UiTree, nodeId: Int, newTab: Bool) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.newTab = newTab
     listSet(edit tree.nodes, nodeId, n)
     return true
   end
@@ -330,6 +354,24 @@ namespace spur.ui
     var n = blankNode(NodeKind::Link, style)
     n.href = href
     n.text = label
+    return pushNode(edit tree, n)
+  end
+
+  function linkReload(edit tree: UiTree, label: String, href: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::Link, style)
+    n.href = href
+    n.text = label
+    n.reload = true
+    return pushNode(edit tree, n)
+  end
+
+  function linkNewTab(edit tree: UiTree, label: String, href: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::Link, style)
+    n.href = href
+    n.text = label
+    n.newTab = true
     return pushNode(edit tree, n)
   end
 

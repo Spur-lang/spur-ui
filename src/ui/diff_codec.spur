@@ -149,7 +149,7 @@ namespace spur.ui.diff
           alt: try rdStr(data, edit pos),
           placeholder: try rdStr(data, edit pos),
           value: try rdStr(data, edit pos),
-          flags: try rdByte(data, edit pos, 0, 15),
+          flags: try rdByte(data, edit pos, 0, 63),
           level: try rdByte(data, edit pos, 0, 255),
           aria: try rdStr(data, edit pos),
           styleJson: try rdStr(data, edit pos),
@@ -159,7 +159,7 @@ namespace spur.ui.diff
       case 3
         Ok(PatchOp::SetValue(nodeId: id, value: try rdStr(data, edit pos)))
       case 4
-        Ok(PatchOp::SetFlags(nodeId: id, flags: try rdByte(data, edit pos, 0, 15)))
+        Ok(PatchOp::SetFlags(nodeId: id, flags: try rdByte(data, edit pos, 0, 63)))
       case 5
         Ok(PatchOp::SetAttr(nodeId: id, attrId: try rdByte(data, edit pos, 1, 8), val: try rdStr(data, edit pos)))
       case 6

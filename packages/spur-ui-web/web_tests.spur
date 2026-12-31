@@ -431,4 +431,64 @@ namespace packages.spur_ui_web.tests
     assert(contains(hostile, "<\\/style>"))
     assert(contains(hostile, "<\\/script>"))
   end
+
+  test "packages.spur_ui_web supports preset, themeColor, and headHtml hooks with validation" effects [alloc]
+  do
+    var config = defaultWebAppConfig("Apollo SSR")
+    config.preset = "apollo"
+    config.themeColor = "#171b20"
+    config.headHtml = "<meta property=\"og:title\" content=\"Spur\">\n<link rel=\"canonical\" href=\"https://spur.dev/\">"
+
+    match buildWebBundle(config)
+      case Err(error)
+        assertEq(error.message, "")
+      case Ok(files)
+        match findWebBundleFile(files, "index.html")
+          case None
+            assert(false)
+          case Some(indexFile)
+            assert(contains(indexFile.content, "<html lang=\"en\" data-spur-preset=\"apollo\">"))
+            assert(contains(indexFile.content, "<meta name=\"theme-color\" content=\"#171b20\">"))
+            assert(contains(indexFile.content, "<meta property=\"og:title\" content=\"Spur\">\n<link rel=\"canonical\" href=\"https://spur.dev/\">\n</head>"))
+        end
+    end
+
+    -- Invalid preset (uppercase, HTML, > 32 bytes) rejected
+    var badPreset = defaultWebAppConfig("Bad Preset")
+    badPreset.preset = "Apollo"
+    match validateWebAppConfig(badPreset)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "preset"))
+    end
+
+    var xssPreset = defaultWebAppConfig("XSS Preset")
+    xssPreset.preset = "apollo\"><script>"
+    match validateWebAppConfig(xssPreset)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "preset"))
+    end
+
+    var longPreset = defaultWebAppConfig("Long Preset")
+    longPreset.preset = "abcdefghijklmnopqrstuvwxyz0123456"
+    match validateWebAppConfig(longPreset)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "32"))
+    end
+
+    -- Invalid themeColor (HTML metachars) rejected
+    var badColor = defaultWebAppConfig("Bad Color")
+    badColor.themeColor = "#000\" onload=\"alert(1)"
+    match validateWebAppConfig(badColor)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "themeColor"))
+    end
+  end
 end

@@ -304,10 +304,13 @@ function renderNode(node, parentK, selectValue, ctx, depth) {
     open += attrStr("data-spur-chunk", strOrNull(node.chunk));
   } else if (k === "link") {
     const href = safeOrNull(node.href);
+    const isHttp = href !== null && /^https?:/i.test(href);
     if (href !== null) {
       open += attrStr("href", href);
-      if (/^https?:/i.test(href)) open += ' rel="noopener noreferrer"';
     }
+    if (node.reload === true) open += ' data-spur-reload="1"';
+    if (node.newTab === true) open += ' target="_blank"';
+    if (node.newTab === true || isHttp) open += ' rel="noopener noreferrer"';
   } else if (k === "spacer") {
     open += ' aria-hidden="true"';
   } else if (k === "dialog") {

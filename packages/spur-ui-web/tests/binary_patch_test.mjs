@@ -426,8 +426,55 @@ test("readOnly flag (bit 3), inputType (attr 7), dir (attr 8), and SetEvMask (op
   // Out-of-range eventMask and flags rejected
   const badMask = encodeOps([{ op: OP.SET_EV_MASK, nodeId: 1, eventMask: 16 }]);
   assert.throws(() => decodeBinaryPatch(badMask), /event mask/i);
-  const badFlags = encodeOps([{ op: OP.SET_FLAGS, nodeId: 1, flags: 16 }]);
+  const badFlags = encodeOps([{ op: OP.SET_FLAGS, nodeId: 1, flags: 64 }]);
   assert.throws(() => decodeBinaryPatch(badFlags), /flags/i);
+});
+
+test("link reload (bit 4) and newTab (bit 5) flags in CreateNode and SetFlags", () => {
+  const { doc, root } = mount();
+  const patcher = createBinaryPatcher(root, { doc });
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.CREATE_NODE, nodeId: 0, kindId: KIND_ID.col },
+    { op: OP.CREATE_NODE, nodeId: 1, kindId: KIND_ID.link, href: "/install.sh", text: "Install", flags: 16 },
+    { op: OP.CREATE_NODE, nodeId: 2, kindId: KIND_ID.link, href: "/docs/", text: "Docs", flags: 32 },
+    { op: OP.CREATE_NODE, nodeId: 3, kindId: KIND_ID.link, href: "https://spur.dev", text: "Spur", flags: 48 },
+    { op: OP.APPEND_CHILD, parentId: 0, childId: 1 },
+    { op: OP.APPEND_CHILD, parentId: 0, childId: 2 },
+    { op: OP.APPEND_CHILD, parentId: 0, childId: 3 },
+    { op: OP.SET_ROOT, rootId: 0 },
+  ]));
+
+  const l1 = patcher.getNode(1);
+  const l2 = patcher.getNode(2);
+  const l3 = patcher.getNode(3);
+  assert.equal(l1.getAttribute("data-spur-reload"), "1");
+  assert.equal(l1.hasAttribute("target"), false);
+  assert.equal(l1.hasAttribute("rel"), false);
+
+  assert.equal(l2.hasAttribute("data-spur-reload"), false);
+  assert.equal(l2.getAttribute("target"), "_blank");
+  assert.equal(l2.getAttribute("rel"), "noopener noreferrer");
+
+  assert.equal(l3.getAttribute("data-spur-reload"), "1");
+  assert.equal(l3.getAttribute("target"), "_blank");
+  assert.equal(l3.getAttribute("rel"), "noopener noreferrer");
+
+  // Mutate flags via SetFlags: swap reload/newTab and clear
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.SET_FLAGS, nodeId: 1, flags: 32 },
+    { op: OP.SET_FLAGS, nodeId: 2, flags: 0 },
+    { op: OP.SET_FLAGS, nodeId: 3, flags: 0 },
+  ]));
+  assert.equal(l1.hasAttribute("data-spur-reload"), false);
+  assert.equal(l1.getAttribute("target"), "_blank");
+  assert.equal(l1.getAttribute("rel"), "noopener noreferrer");
+
+  assert.equal(l2.hasAttribute("target"), false);
+  assert.equal(l2.hasAttribute("rel"), false);
+
+  assert.equal(l3.hasAttribute("data-spur-reload"), false);
+  assert.equal(l3.hasAttribute("target"), false);
+  assert.equal(l3.getAttribute("rel"), "noopener noreferrer", "https:// link retains rel even when newTab cleared");
 });
 
 test("SetSx (op 11) injects scoped CSS rules and composes with SetStyle", () => {

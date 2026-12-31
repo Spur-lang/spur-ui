@@ -188,7 +188,7 @@ export function decodeBinaryPatch(bytesOrBuffer) {
         const placeholder = r.readStr();
         const value = r.readStr();
         const flags = r.readU8();
-        if (flags > 15) throw new Error(`invalid node flags: ${flags}`);
+        if (flags > 63) throw new Error(`invalid node flags: ${flags}`);
         const level = r.readU8();
         const aria = r.readStr();
         const styleJson = r.readStr();
@@ -211,6 +211,8 @@ export function decodeBinaryPatch(bytesOrBuffer) {
           disabled: (flags & 2) !== 0,
           open: (flags & 4) !== 0,
           readOnly: (flags & 8) !== 0,
+          reload: (flags & 16) !== 0,
+          newTab: (flags & 32) !== 0,
           level,
           aria,
           styleJson,
@@ -226,7 +228,7 @@ export function decodeBinaryPatch(bytesOrBuffer) {
       case OP.SET_FLAGS: {
         const nodeId = r.readU32();
         const flags = r.readU8();
-        if (flags > 15) throw new Error(`invalid node flags: ${flags}`);
+        if (flags > 63) throw new Error(`invalid node flags: ${flags}`);
         ops[i] = {
           op: opTag,
           tag: "SetFlags",
@@ -236,6 +238,8 @@ export function decodeBinaryPatch(bytesOrBuffer) {
           disabled: (flags & 2) !== 0,
           open: (flags & 4) !== 0,
           readOnly: (flags & 8) !== 0,
+          reload: (flags & 16) !== 0,
+          newTab: (flags & 32) !== 0,
         };
         break;
       }
@@ -477,15 +481,24 @@ export function createBinaryPatcher(rootEl, opts = {}) {
     }
   }
 
+  function syncLinkRel(el, meta) {
+    const isHttp = meta.safeHref !== null && /^https?:/i.test(meta.safeHref);
+    setAttr(el, "rel", meta.newTab || isHttp ? "noopener noreferrer" : null);
+  }
+
   function applyFlags(el, meta, flags) {
     const checked = (flags & 1) !== 0;
     const disabled = (flags & 2) !== 0;
     const open = (flags & 4) !== 0;
     const readOnly = (flags & 8) !== 0;
+    const reload = (flags & 16) !== 0;
+    const newTab = (flags & 32) !== 0;
     meta.checked = checked;
     meta.disabled = disabled;
     meta.open = open;
     meta.readOnly = readOnly;
+    meta.reload = reload;
+    meta.newTab = newTab;
     switch (meta.k) {
       case "toggle":
         if (el.firstChild) {
@@ -503,6 +516,11 @@ export function createBinaryPatcher(rootEl, opts = {}) {
       case "select":
       case "option":
         setProp(el, "disabled", disabled);
+        break;
+      case "link":
+        setAttr(el, "data-spur-reload", reload ? "1" : null);
+        setAttr(el, "target", newTab ? "_blank" : null);
+        syncLinkRel(el, meta);
         break;
       case "dialog":
         syncDialog(el, { open });
@@ -522,8 +540,9 @@ export function createBinaryPatcher(rootEl, opts = {}) {
       case ATTR.HREF:
         if (meta.k === "link") {
           const safe = isSafeUrl(val) ? val : null;
+          meta.safeHref = safe;
           setAttr(el, "href", safe);
-          setAttr(el, "rel", safe !== null && /^https?:/i.test(safe) ? "noopener noreferrer" : null);
+          syncLinkRel(el, meta);
         }
         break;
       case ATTR.SRC:
@@ -642,6 +661,9 @@ export function createBinaryPatcher(rootEl, opts = {}) {
       disabled: false,
       open: false,
       readOnly: false,
+      reload: false,
+      newTab: false,
+      safeHref: null,
       style: parseJsonObj(op.styleJson),
       customCls: "",
       a11y: null,

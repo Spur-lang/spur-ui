@@ -96,6 +96,8 @@ namespace spur.ui
       putBool(edit doc, o, "disabled", true)
     end
     putOptBool(edit doc, o, "readOnly", n.readOnly)
+    putOptBool(edit doc, o, "reload", n.reload)
+    putOptBool(edit doc, o, "newTab", n.newTab)
     if n.level > 0
       putInt(edit doc, o, "level", n.level)
     end

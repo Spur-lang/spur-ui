@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createDevServer } from "./dev_server.mjs";
+import { isSafeColor } from "./dom_custom_style.mjs";
 import { prerenderWasmRoutes } from "./ssr.mjs";
 
 const PACKAGE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,8 @@ export const RESERVED_OUTPUTS = Object.freeze([
 const RESERVED_SET = new Set(RESERVED_OUTPUTS);
 const STYLESHEET_EXTS = new Set([".css"]);
 const FAVICON_EXTS = new Set([".svg", ".png", ".ico", ".webp"]);
+const PRESET_RE = /^[a-z0-9-]{1,32}$/;
+const RGB_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/;
 
 function hasControlChars(str) {
   for (let i = 0; i < str.length; i += 1) {
@@ -126,6 +129,28 @@ function escapeStyleText(raw) {
   return String(raw).replaceAll("</", "<\\/");
 }
 
+export function validatePreset(raw) {
+  if (raw === "" || raw === undefined || raw === null) return "";
+  if (typeof raw !== "string" || !PRESET_RE.test(raw)) {
+    throw new Error(`preset must match /^[a-z0-9-]{1,32}$/: ${raw}`);
+  }
+  return raw;
+}
+
+export function validateThemeColor(raw) {
+  if (raw === "" || raw === undefined || raw === null) return "";
+  if (typeof raw !== "string" || raw.length > 64) {
+    throw new Error(`themeColor must be a valid hex or rgb/rgba color: ${raw}`);
+  }
+  if (isSafeColor(raw) && !raw.startsWith("var(")) return raw;
+  const m = RGB_RE.exec(raw);
+  if (m) {
+    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    if (r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) return raw;
+  }
+  throw new Error(`themeColor must be a valid hex or rgb/rgba color: ${raw}`);
+}
+
 function normalizePrerenderRoute(rawRoute) {
   if (typeof rawRoute !== "string" || rawRoute.length === 0 || rawRoute.length > 256) {
     throw new Error(`prerender route must be a non-empty string up to 256 characters: ${rawRoute}`);
@@ -161,7 +186,21 @@ export function renderIndexHtml({
   stylesheets = [],
   prerenderHtml = "",
   prerenderCss = "",
+  preset = "",
+  themeColor = "",
+  headHtml = "",
 } = {}) {
+  const validPreset = validatePreset(preset);
+  const validThemeColor = validateThemeColor(themeColor);
+  if (typeof headHtml !== "string") {
+    throw new Error("headHtml must be a string");
+  }
+  const htmlTag = validPreset
+    ? `<html lang="en" data-spur-preset="${escapeHtmlText(validPreset)}">`
+    : '<html lang="en">';
+  const themeColorLine = validThemeColor
+    ? `<meta name="theme-color" content="${escapeHtmlText(validThemeColor)}">\n`
+    : "";
   const descLine = description
     ? `<meta name="description" content="${escapeHtmlText(description)}">\n`
     : "";
@@ -175,6 +214,9 @@ export function renderIndexHtml({
   const ssrStyleLine = ssrCss.length > 0
     ? `<style data-spur-ssr-sheet="1">${escapeStyleText(ssrCss)}</style>\n`
     : "";
+  const extraHead = headHtml.length > 0
+    ? (headHtml.endsWith("\n") ? headHtml : `${headHtml}\n`)
+    : "";
   const viewport = fullscreen
     ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     : "width=device-width, initial-scale=1";
@@ -184,16 +226,16 @@ export function renderIndexHtml({
     ? `<div id="app" class="spur-root" data-spur-ssr="1">${ssrInner}</div>`
     : '<div id="app" class="spur-root"></div>';
   return `<!doctype html>
-<html lang="en">
+${htmlTag}
 <head>
 <meta charset="utf-8">
 <base href="${escapeHtmlText(base)}">
 <meta name="viewport" content="${viewport}">
-${descLine}<title>${escapeHtmlText(title)}</title>
+${themeColorLine}${descLine}<title>${escapeHtmlText(title)}</title>
 ${iconLine}<link rel="stylesheet" href="./spur-ui-web/apollo.css">
 ${extraSheets}${ssrStyleLine}<link rel="modulepreload" href="./spur-ui-web/app.mjs">
 <link rel="modulepreload" href="./app.wasm.mjs">
-</head>
+${extraHead}</head>
 ${bodyTag}
 ${appMount}
 <script type="module">
@@ -364,6 +406,9 @@ export function stageWebDist({
   prerenderHtml = "",
   prerenderCss = "",
   prerenderRoutes = null,
+  preset = "",
+  themeColor = "",
+  headHtml = "",
 } = {}) {
   if (typeof outDir !== "string" || outDir.trim() === "") {
     throw new Error("stageWebDist requires outDir");
@@ -374,6 +419,11 @@ export function stageWebDist({
   validateBasePath(base);
   if (typeof description !== "string" || description.length > 320 || hasControlChars(description)) {
     throw new Error("description must be at most 320 characters without control characters");
+  }
+  const validPreset = validatePreset(preset);
+  const validThemeColor = validateThemeColor(themeColor);
+  if (typeof headHtml !== "string") {
+    throw new Error("headHtml must be a string");
   }
   if (typeof prerenderHtml !== "string") {
     throw new Error("prerenderHtml must be a string");
@@ -522,6 +572,9 @@ export function stageWebDist({
       stylesheets: normalizedSheets,
       prerenderHtml: rootHtml,
       prerenderCss: rootCss,
+      preset: validPreset,
+      themeColor: validThemeColor,
+      headHtml,
     });
     fs.writeFileSync(path.join(stagingDir, "index.html"), indexHtml, "utf8");
     fs.writeFileSync(path.join(stagingDir, "404.html"), indexHtml, "utf8");
@@ -538,6 +591,9 @@ export function stageWebDist({
         stylesheets: normalizedSheets,
         prerenderHtml: page.html,
         prerenderCss: page.css,
+        preset: validPreset,
+        themeColor: validThemeColor,
+        headHtml,
       });
       const destPath = path.join(stagingDir, page.relPath);
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
@@ -694,6 +750,9 @@ export function parseArgs(argv) {
     description: "",
     favicon: "",
     fullscreen: false,
+    preset: "",
+    themeColor: "",
+    headHtml: "",
     wasmPath: "",
     loaderPath: "",
     runtimeDir: PACKAGE_DIR,
@@ -752,6 +811,15 @@ export function parseArgs(argv) {
       case "--fullscreen":
         opts.fullscreen = true;
         i += 1;
+        break;
+      case "--preset":
+        opts.preset = nextVal(token);
+        break;
+      case "--theme-color":
+        opts.themeColor = nextVal(token);
+        break;
+      case "--head-html":
+        opts.headHtml = nextVal(token);
         break;
       case "--wasm":
         opts.wasmPath = nextVal(token);
@@ -834,6 +902,9 @@ Common options:
   --description TEXT   Optional <meta name="description">
   --favicon PATH       Optional favicon path (.svg/.png/.ico/.webp)
   --fullscreen         Enable fullscreen GPU shell
+  --preset NAME        Optional CSS preset for <html data-spur-preset="..."> (e.g. apollo)
+  --theme-color COLOR  Optional <meta name="theme-color"> hex/rgb color
+  --head-html FILE     Optional HTML snippet file injected before </head>
   --wasm PATH          Prebuilt app.wasm path
   --loader PATH        Prebuilt app.wasm.mjs path
   --runtime-dir DIR    Override packages/spur-ui-web runtime directory
@@ -899,6 +970,9 @@ async function runCli(argv) {
       const prerenderHtml = opts.prerenderHtml
         ? fs.readFileSync(path.resolve(opts.prerenderHtml), "utf8")
         : "";
+      const headHtml = opts.headHtml
+        ? fs.readFileSync(path.resolve(opts.headHtml), "utf8")
+        : "";
       let prerenderRoutes = null;
       if (opts.prerender) {
         const absWasm = wasmPath ? path.resolve(wasmPath) : "";
@@ -922,6 +996,9 @@ async function runCli(argv) {
         description: opts.description,
         favicon: opts.favicon,
         fullscreen: opts.fullscreen,
+        preset: opts.preset,
+        themeColor: opts.themeColor,
+        headHtml,
         wasmPath,
         loaderPath,
         runtimeDir: opts.runtimeDir,

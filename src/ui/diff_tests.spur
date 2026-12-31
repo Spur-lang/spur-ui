@@ -673,4 +673,109 @@ namespace spur.ui.diff_tests
     let _ = bytesDrop(take wire)
     uiTreeDrop(take empty)
   end
+
+  test "linkReload (bit 4) and linkNewTab (bit 5) pack into flags on mount, delta diff, and binary round-trip" effects [alloc]
+  do
+    var empty = uiTreeNew()
+    var t1 = uiTreeNew()
+    let r1 = col(edit t1, defaultStyle())
+    let a1 = linkReload(edit t1, "Docs", "/docs/", defaultStyle())
+    let b1 = linkNewTab(edit t1, "Ext", "https://spur.dev", defaultStyle())
+    let c1 = link(edit t1, "/raw", "Raw", defaultStyle())
+    let _ = setLinkReload(edit t1, c1, true)
+    let _ = setLinkNewTab(edit t1, c1, true)
+    let _ = addChild(edit t1, r1, a1)
+    let _ = addChild(edit t1, r1, b1)
+    let _ = addChild(edit t1, r1, c1)
+
+    var mountBatch = diffTrees(empty, -1, t1, r1)
+    var sawA = false
+    var sawB = false
+    var sawC = false
+    for i in 0..listLength(mountBatch.ops)
+      match listGet(mountBatch.ops, i)
+        case PatchOp::CreateNode(nodeId, _, _, _, _, _, _, _, _, _, flags, _, _, _)
+          if nodeId == a1
+            assertEq(flags, 16)
+            sawA = true
+          else if nodeId == b1
+            assertEq(flags, 32)
+            sawB = true
+          else if nodeId == c1
+            assertEq(flags, 48)
+            sawC = true
+          end
+        else
+          let _ = 0
+      end
+    end
+    assert(sawA and sawB and sawC)
+
+    var wire = encodePatchBinary(mountBatch)
+    match decodePatchBinary(wire)
+      case Ok(decoded)
+        assertEq(listLength(decoded.ops), listLength(mountBatch.ops))
+        var reencoded = encodePatchBinary(decoded)
+        assert(stdlib::bytes::bytesEquals(wire, reencoded))
+        let _ = bytesDrop(take reencoded)
+        dropBatch(take decoded)
+      case Err(_)
+        assert(false)
+    end
+    let _ = bytesDrop(take wire)
+
+    var t2 = uiTreeNew()
+    let r2 = col(edit t2, defaultStyle())
+    let a2 = linkNewTab(edit t2, "Docs", "/docs/", defaultStyle())
+    let b2 = link(edit t2, "https://spur.dev", "Ext", defaultStyle())
+    let c2 = linkReload(edit t2, "Raw", "/raw", defaultStyle())
+    let _ = addChild(edit t2, r2, a2)
+    let _ = addChild(edit t2, r2, b2)
+    let _ = addChild(edit t2, r2, c2)
+
+    var delta = diffTrees(t1, r1, t2, r2)
+    assertEq(listLength(delta.ops), 3)
+    match listGet(delta.ops, 0)
+      case PatchOp::SetFlags(nodeId, flags)
+        assertEq(nodeId, a1)
+        assertEq(flags, 32)
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 1)
+      case PatchOp::SetFlags(nodeId, flags)
+        assertEq(nodeId, b1)
+        assertEq(flags, 0)
+      else
+        assert(false)
+    end
+    match listGet(delta.ops, 2)
+      case PatchOp::SetFlags(nodeId, flags)
+        assertEq(nodeId, c1)
+        assertEq(flags, 16)
+      else
+        assert(false)
+    end
+
+    var deltaWire = encodePatchBinary(delta)
+    match decodePatchBinary(deltaWire)
+      case Ok(decoded)
+        assertEq(listLength(decoded.ops), 3)
+        dropBatch(take decoded)
+      case Err(_)
+        assert(false)
+    end
+    -- Out-of-range flag byte (64) must fail closed
+    var badFlagWire = stdlib::bytes::bytesClone(deltaWire)
+    bytesSet(edit badFlagWire, 17, 64 as UInt8)
+    assert(isErr(decodePatchBinary(badFlagWire)))
+    let _ = bytesDrop(take badFlagWire)
+    let _ = bytesDrop(take deltaWire)
+
+    dropBatch(take delta)
+    dropBatch(take mountBatch)
+    uiTreeDrop(take empty)
+    uiTreeDrop(take t1)
+    uiTreeDrop(take t2)
+  end
 end

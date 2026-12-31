@@ -112,6 +112,8 @@ record UiNodeRec
   checked: Bool
   disabled: Bool
   readOnly: Bool
+  reload: Bool
+  newTab: Bool
   level: Int
   island: String
   chunk: String
@@ -852,6 +854,8 @@ function setId(edit tree: UiTree, node: Int, id: String) returns Bool effects [a
 function setAriaLabel(edit tree: UiTree, node: Int, label: String) returns Bool effects [alloc]
 function setDisabled(edit tree: UiTree, node: Int, disabled: Bool) returns Bool effects [alloc]
 function setReadOnly(edit tree: UiTree, nodeId: Int, readOnly: Bool) returns Bool effects [alloc]
+function setLinkReload(edit tree: UiTree, nodeId: Int, reload: Bool) returns Bool effects [alloc]
+function setLinkNewTab(edit tree: UiTree, nodeId: Int, newTab: Bool) returns Bool effects [alloc]
 function setInputType(edit tree: UiTree, nodeId: Int, kind: InputType) returns Bool effects [alloc]
 function setDir(edit tree: UiTree, nodeId: Int, dir: TextDir) returns Bool effects [alloc]
 function setCustomStyle(edit tree: UiTree, nodeId: Int, sx: ResponsiveStyle) returns Bool effects [alloc]
@@ -873,6 +877,8 @@ function button(edit tree: UiTree, id: String, label: String, style: UiStyle) re
 function input(edit tree: UiTree, id: String, value: String, placeholder: String, style: UiStyle) returns Int effects [alloc]
 function toggle(edit tree: UiTree, id: String, label: String, checked: Bool, style: UiStyle) returns Int effects [alloc]
 function link(edit tree: UiTree, href: String, label: String, style: UiStyle) returns Int effects [alloc]
+function linkReload(edit tree: UiTree, label: String, href: String, style: UiStyle) returns Int effects [alloc]
+function linkNewTab(edit tree: UiTree, label: String, href: String, style: UiStyle) returns Int effects [alloc]
 function code(edit tree: UiTree, source: String, style: UiStyle) returns Int effects [alloc]
 function badge(edit tree: UiTree, label: String, style: UiStyle) returns Int effects [alloc]
 function image(edit tree: UiTree, src: String, alt: String, style: UiStyle) returns Int effects [alloc]
@@ -2079,6 +2085,9 @@ record WebAppConfig
   description: String
   favicon: String
   fullscreen: Bool
+  preset: String
+  themeColor: String
+  headHtml: String
   appWasmBytes: List<UInt8>
   appLoaderSource: String
   appEntries: List<String>
@@ -2109,6 +2118,8 @@ function validateChunkName(name: String) returns Result<String, WebBundleError> 
 function validateShaderName(name: String) returns Result<String, WebBundleError> effects [alloc]
 function validateRelativeAssetPath(raw: String) returns Result<String, WebBundleError> effects [alloc]
 function validateLinkPath(raw: String, allowedExtensions: List<String>) returns Result<String, WebBundleError> effects [alloc]
+function validatePreset(preset: String) returns Result<String, WebBundleError> effects [alloc]
+function validateThemeColor(themeColor: String) returns Result<String, WebBundleError> effects [alloc]
 function validateWebAppConfig(config: WebAppConfig) returns Result<WebAppConfig, WebBundleError> effects [alloc]
 function findWebBundleFile(files: List<WebBundleFile>, targetPath: String) returns Option<WebBundleFile>
 ```
@@ -2281,11 +2292,11 @@ Zero-dependency ES2022 browser & Node 22 runtime. Strictly zero `innerHTML`, all
 - `export async function createDevServer({ rootDir, port = 4173, host = "127.0.0.1", liveReload = true } = {})` (`dev_server.mjs`)
   - Zero-dependency static SPA dev server with path-traversal protection, extensionless `index.html` fallback, and `/__spur_reload` (`RELOAD_ENDPOINT`) SSE live-reload injection.
   - **Returns**: `{ server, url, host, port, notifyReload(reason), close() }`.
-- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml, prerenderCss, prerenderRoutes } = {})` (`cli.mjs`)
-  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional Zero-FOUC SSR HTML/CSS and per-route `index.html` pages via `--prerender [--routes /,/docs]`). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
+- `export function stageWebDist({ outDir, title, base, description, favicon, fullscreen, preset, themeColor, headHtml, wasmPath, loaderPath, runtimeDir, assets, stylesheets, appEntries, prerenderHtml, prerenderCss, prerenderRoutes } = {})` (`cli.mjs`)
+  - Atomically stages and commits a static Web SPA bundle (`index.html`, `404.html`, `_redirects`, `web-manifest.json`, `app.wasm`, `app.wasm.mjs`, `spur-ui-web/*`, plus optional `preset` → `<html data-spur-preset="...">`, `themeColor` → `<meta name="theme-color">`, `headHtml` → raw `<head>` snippet, and Zero-FOUC SSR HTML/CSS and per-route `index.html` pages via `--prerender [--routes /,/docs]`). Refuses to overwrite non-empty directories lacking `web-manifest.json`.
   - **Returns**: `{ outDir, runtimeFiles, assets, prerenderedRoutes, manifest }`.
 - `export function scaffoldApp(targetDir, { title = "Spur Starter App" } = {})` (`cli.mjs`) — creates a clean starter `app.spur` in `targetDir`.
-- Supporting `cli.mjs` exports: `RESERVED_OUTPUTS`, `escapeHtmlText`, `isReservedOutputName`, `validateBasePath`, `validateRelativeAssetPath`, `renderIndexHtml`, `renderRedirects`, `renderWebManifestJson`, `parseArgs`.
+- Supporting `cli.mjs` exports: `RESERVED_OUTPUTS`, `escapeHtmlText`, `isReservedOutputName`, `validateBasePath`, `validateRelativeAssetPath`, `validatePreset`, `validateThemeColor`, `renderIndexHtml`, `renderRedirects`, `renderWebManifestJson`, `parseArgs`.
 
 ---
 

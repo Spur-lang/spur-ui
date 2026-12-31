@@ -62,6 +62,12 @@ namespace spur.ui.diff
     if n.readOnly
       f = f + 8
     end
+    if n.reload
+      f = f + 16
+    end
+    if n.newTab
+      f = f + 32
+    end
     return f
   end
 

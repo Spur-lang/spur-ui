@@ -65,6 +65,8 @@ namespace spur.ui
     checked: Bool
     disabled: Bool
     readOnly: Bool
+    reload: Bool
+    newTab: Bool
     level: Int
     island: String
     chunk: String

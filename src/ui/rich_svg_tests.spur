@@ -132,6 +132,20 @@ namespace spur.ui.rich.tests
     assert(stdlib::text::contains(wire, "\"tone\":\"accent\""))
   end
 
+  test "highlightCode highlights unit, package, override, allow_unsafe, requires, and ensures as Spur keywords" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let src = "package demo\nunit mod\noverride allow_unsafe function f(n: Int) returns Int\n  requires n >= 0\n  ensures result >= n\ndo\n  return n\nend"
+    let blk = highlightCode(edit t, "spur", src)
+    assertEq(joinedChildText(t, blk), src)
+    assert(hasChildWithTone(t, blk, "unit", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "package", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "override", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "allow_unsafe", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "requires", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "ensures", Tone::Accent))
+  end
+
   test "svgMulti encodes path circle rect line with multi-color fills and rejects invalid shapes" effects [alloc]
   do
     var t = uiTreeNew()
