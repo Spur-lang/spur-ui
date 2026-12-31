@@ -141,8 +141,9 @@ function applyThemeTokens({ doc, root }, raw) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
 
   const docEl = safeGet(() => doc?.documentElement);
+  const targets = root && root !== docEl ? [docEl, root] : [docEl];
   const setProp = (name, value) => {
-    safeGet(() => docEl?.style?.setProperty?.(name, value));
+    for (const el of targets) safeGet(() => el?.style?.setProperty?.(name, value));
   };
 
   for (const [key, cssVar] of Object.entries(COLOR_TOKEN_MAP)) {

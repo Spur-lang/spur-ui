@@ -96,6 +96,39 @@ test("set_theme_tokens: applies validated colors, fonts, colorScheme, radiusScal
   assert.equal(st.getPropertyValue("--spur-space-4"), "1rem");
 });
 
+test("set_theme_tokens: mirrors custom properties onto root (#app) so [data-spur-theme] rules cannot clobber them", async () => {
+  const { r, doc, root } = setup();
+  root.setAttribute("id", "app");
+
+  await r.run({
+    k: "set_theme_tokens",
+    value: JSON.stringify({
+      bg: "#171b20",
+      fg: "#f4ebd9",
+      primary: "#d86036",
+      accent: "#dca54a",
+      colorScheme: "dark",
+      preset: "apollo",
+      radiusScale: "rounded",
+      density: "compact",
+    }),
+  });
+
+  // Both documentElement and #app root get data-spur-theme AND inline --spur-* tokens,
+  // guaranteeing inline custom tokens on #app win over [data-spur-theme="dark"] stylesheet defaults.
+  for (const el of [doc.documentElement, root]) {
+    assert.equal(el.getAttribute("data-spur-theme"), "dark");
+    assert.equal(el.getAttribute("data-spur-preset"), "apollo");
+    assert.equal(el.style.getPropertyValue("--spur-bg"), "#171b20");
+    assert.equal(el.style.getPropertyValue("--spur-fg"), "#f4ebd9");
+    assert.equal(el.style.getPropertyValue("--spur-primary"), "#d86036");
+    assert.equal(el.style.getPropertyValue("--spur-accent"), "#dca54a");
+    assert.equal(el.style.getPropertyValue("color-scheme"), "dark");
+    assert.equal(el.style.getPropertyValue("--spur-radius-md"), "12px");
+    assert.equal(el.style.getPropertyValue("--spur-space-4"), "0.75rem");
+  }
+});
+
 test("set_theme_tokens: fails closed on bad JSON and rejects all adversarial injections", async () => {
   const { r, doc, root } = setup();
 
