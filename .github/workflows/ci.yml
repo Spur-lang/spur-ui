@@ -18,7 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SPUR3_SEED: ${{ runner.temp }}/spur-seed/spur3
       SPUR3_SEED_URL: https://github.com/Spur-lang/spur/releases/download/seed-v1/spur3-linux-x86_64
       SPUR3_SEED_SHA256: a93ca55653fea1888c8ee476885a55d8be802b7457ac38ba2f1af4e63bec444b
     steps:
@@ -32,6 +31,7 @@ jobs:
       - name: Download and verify spur3 Linux seed
         run: |
           set -euo pipefail
+          SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
           mkdir -p "$(dirname "$SPUR3_SEED")"
           if ! echo "${SPUR3_SEED_SHA256}  ${SPUR3_SEED}" | sha256sum --check --strict - >/dev/null 2>&1; then
             curl -fsSL --retry 3 -o "$SPUR3_SEED" "$SPUR3_SEED_URL"
@@ -47,6 +47,7 @@ jobs:
       - name: Format, check, and run native tests for src/ui and packages/spur-mobile
         run: |
           set -euo pipefail
+          SPUR3_SEED="$RUNNER_TEMP/spur-seed/spur3"
           UI_DIR="$GITHUB_WORKSPACE"
           STD="--stdlib=$RUNNER_TEMP/spur/stdlib"
           cd "$RUNNER_TEMP/spur"
