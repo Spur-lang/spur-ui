@@ -11,8 +11,9 @@ import { cases as scroll } from "./dom_cases_scroll.mjs";
 import { cases as scroll2 } from "./dom_cases_scroll2.mjs";
 import { cases as low } from "./dom_cases_low.mjs";
 import { cases as customStyle } from "./dom_cases_custom_style.mjs";
+import { cases as a11y } from "./dom_cases_a11y.mjs";
 
-const tests = [...render, ...safety, ...events, ...style, ...audit, ...forms, ...dialog, ...scroll, ...scroll2, ...low, ...customStyle];
+const tests = [...render, ...safety, ...events, ...style, ...audit, ...forms, ...dialog, ...scroll, ...scroll2, ...low, ...customStyle, ...a11y];
 let failed = 0;
 for (const [name, fn] of tests) {
   try {

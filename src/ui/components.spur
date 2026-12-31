@@ -94,6 +94,7 @@ namespace spur.ui.components
   do
     let bannerStyle = styleJustify(styleAlign(styleRadius(styleGap(stylePad(styleSurface(styleTone(defaultStyle(), tone), Surface::Card), Space::Md), Space::Md), Radius::Md), Align::Center), Justify::Between)
     let root = row(edit tree, bannerStyle)
+    let _ = setA11y(edit tree, root, a11yLive(a11yRole(a11yEmpty(), AriaRole::Alert), AriaLive::Polite))
     let body = col(edit tree, styleGrow(styleGap(defaultStyle(), Space::Xs)))
     if stringLength(title) > 0
       let titleNode = text(edit tree, title, styleText(styleTone(defaultStyle(), tone), TextSize::Md, FontWeight::Semibold))
@@ -139,13 +140,22 @@ namespace spur.ui.components
   do
     let barStyle = styleWrap(styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xs), Space::Xs), Radius::Md))
     let root = row(edit tree, barStyle)
+    let _ = setA11y(edit tree, root, a11yNavKeys(a11yRole(a11yEmpty(), AriaRole::Tablist), true))
     for i in 0..listLength(tabs)
       let tab = listGet(tabs, i)
-      let btn = if tab.id == activeId
+      let isActive = tab.id == activeId
+      let btn = if isActive
         primaryButton(edit tree, tab.id, tab.label)
       else
         ghostButton(edit tree, tab.id, tab.label)
       end
+      let tabIdx = if isActive
+        0
+      else
+        -1
+      end
+      let tabA11y = a11yTabIndex(a11ySelected(a11yRole(a11yEmpty(), AriaRole::Tab), isActive), tabIdx)
+      let _ = setA11y(edit tree, btn, tabA11y)
       let _ = addChild(edit tree, root, btn)
     end
     return root

@@ -1,0 +1,414 @@
+namespace spur.ui
+  choice AriaRole
+    Unset
+    Combobox
+    Listbox
+    Option
+    Menu
+    Menuitem
+    Tablist
+    Tab
+    Tabpanel
+    Switch
+    Alert
+    Status
+    Dialog
+    Tooltip
+    Region
+    Search
+    Navigation
+    Progressbar
+    Group
+  end
+
+  choice TriState
+    Unset
+    No
+    Yes
+  end
+
+  choice AriaLive
+    Unset
+    Polite
+    Assertive
+  end
+
+  choice AriaPopup
+    Unset
+    Listbox
+    Menu
+    Dialog
+    True
+  end
+
+  record UiA11y
+    role: AriaRole
+    expanded: TriState
+    selected: TriState
+    pressed: TriState
+    checked: TriState
+    invalid: Bool
+    required: Bool
+    modal: Bool
+    live: AriaLive
+    hasPopup: AriaPopup
+    controls: String
+    describedBy: String
+    labelledBy: String
+    activeDescendant: String
+    hasTabIndex: Bool
+    tabIndex: Int
+    navKeys: Bool
+    dismissOutside: Bool
+  end
+
+  function a11yEmpty() returns UiA11y
+  do
+    return UiA11y(
+      role: AriaRole::Unset,
+      expanded: TriState::Unset,
+      selected: TriState::Unset,
+      pressed: TriState::Unset,
+      checked: TriState::Unset,
+      invalid: false,
+      required: false,
+      modal: false,
+      live: AriaLive::Unset,
+      hasPopup: AriaPopup::Unset,
+      controls: "",
+      describedBy: "",
+      labelledBy: "",
+      activeDescendant: "",
+      hasTabIndex: false,
+      tabIndex: 0,
+      navKeys: false,
+      dismissOutside: false,
+    )
+  end
+
+  private function isAriaIdByte(c: Int) returns Bool
+  do
+    return c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 95 or c == 58 or c == 45
+  end
+
+  function isValidAriaId(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 1 or n > 128
+      return false
+    end
+    for i in 0..n
+      if not isAriaIdByte(stringByteAt(s, i))
+        return false
+      end
+    end
+    return true
+  end
+
+  function isValidAriaIdList(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 1 or n > 256 or stringByteAt(s, 0) == 32 or stringByteAt(s, n - 1) == 32
+      return false
+    end
+    var tokenLen = 0
+    for i in 0..n
+      let c = stringByteAt(s, i)
+      if c == 32
+        if tokenLen == 0
+          return false
+        end
+        tokenLen = 0
+      else
+        if not isAriaIdByte(c) or tokenLen >= 128
+          return false
+        end
+        tokenLen = tokenLen + 1
+      end
+    end
+    return tokenLen > 0
+  end
+
+  private function validIdOrEmpty(s: String) returns String
+  do
+    if isValidAriaId(s)
+      return s
+    end
+    return ""
+  end
+
+  private function validIdListOrEmpty(s: String) returns String
+  do
+    if isValidAriaIdList(s)
+      return s
+    end
+    return ""
+  end
+
+  function isA11yEmpty(a: UiA11y) returns Bool
+  do
+    let anyTri = a.expanded != TriState::Unset or a.selected != TriState::Unset or a.pressed != TriState::Unset or a.checked != TriState::Unset
+    let anyFlag = a.invalid or a.required or a.modal or a.hasTabIndex or a.navKeys or a.dismissOutside
+    let anyEnum = a.role != AriaRole::Unset or a.live != AriaLive::Unset or a.hasPopup != AriaPopup::Unset
+    let anyId = isValidAriaId(a.controls) or isValidAriaIdList(a.describedBy) or isValidAriaIdList(a.labelledBy) or isValidAriaId(a.activeDescendant)
+    return not anyTri and not anyFlag and not anyEnum and not anyId
+  end
+
+  function ariaRoleName(r: AriaRole) returns String
+  do
+    return match r
+      case AriaRole::Unset
+        ""
+      case AriaRole::Combobox
+        "combobox"
+      case AriaRole::Listbox
+        "listbox"
+      case AriaRole::Option
+        "option"
+      case AriaRole::Menu
+        "menu"
+      case AriaRole::Menuitem
+        "menuitem"
+      case AriaRole::Tablist
+        "tablist"
+      case AriaRole::Tab
+        "tab"
+      case AriaRole::Tabpanel
+        "tabpanel"
+      case AriaRole::Switch
+        "switch"
+      case AriaRole::Alert
+        "alert"
+      case AriaRole::Status
+        "status"
+      case AriaRole::Dialog
+        "dialog"
+      case AriaRole::Tooltip
+        "tooltip"
+      case AriaRole::Region
+        "region"
+      case AriaRole::Search
+        "search"
+      case AriaRole::Navigation
+        "navigation"
+      case AriaRole::Progressbar
+        "progressbar"
+      case AriaRole::Group
+        "group"
+    end
+  end
+
+  function ariaLiveName(l: AriaLive) returns String
+  do
+    return match l
+      case AriaLive::Unset
+        ""
+      case AriaLive::Polite
+        "polite"
+      case AriaLive::Assertive
+        "assertive"
+    end
+  end
+
+  function ariaPopupName(p: AriaPopup) returns String
+  do
+    return match p
+      case AriaPopup::Unset
+        ""
+      case AriaPopup::Listbox
+        "listbox"
+      case AriaPopup::Menu
+        "menu"
+      case AriaPopup::Dialog
+        "dialog"
+      case AriaPopup::True
+        "true"
+    end
+  end
+
+  private function triOf(b: Bool) returns TriState
+  do
+    if b
+      return TriState::Yes
+    end
+    return TriState::No
+  end
+
+  function a11yRole(a: UiA11y, role: AriaRole) returns UiA11y
+  do
+    var out = a
+    out.role = role
+    return out
+  end
+
+  function a11yExpanded(a: UiA11y, expanded: Bool) returns UiA11y
+  do
+    var out = a
+    out.expanded = triOf(expanded)
+    return out
+  end
+
+  function a11ySelected(a: UiA11y, selected: Bool) returns UiA11y
+  do
+    var out = a
+    out.selected = triOf(selected)
+    return out
+  end
+
+  function a11yPressed(a: UiA11y, pressed: Bool) returns UiA11y
+  do
+    var out = a
+    out.pressed = triOf(pressed)
+    return out
+  end
+
+  function a11yChecked(a: UiA11y, checked: Bool) returns UiA11y
+  do
+    var out = a
+    out.checked = triOf(checked)
+    return out
+  end
+
+  function a11yInvalid(a: UiA11y, invalid: Bool) returns UiA11y
+  do
+    var out = a
+    out.invalid = invalid
+    return out
+  end
+
+  function a11yRequired(a: UiA11y, required: Bool) returns UiA11y
+  do
+    var out = a
+    out.required = required
+    return out
+  end
+
+  function a11yModal(a: UiA11y, modal: Bool) returns UiA11y
+  do
+    var out = a
+    out.modal = modal
+    return out
+  end
+
+  function a11yLive(a: UiA11y, live: AriaLive) returns UiA11y
+  do
+    var out = a
+    out.live = live
+    return out
+  end
+
+  function a11yHasPopup(a: UiA11y, popup: AriaPopup) returns UiA11y
+  do
+    var out = a
+    out.hasPopup = popup
+    return out
+  end
+
+  function a11yControls(a: UiA11y, id: String) returns UiA11y
+  do
+    var out = a
+    out.controls = validIdOrEmpty(id)
+    return out
+  end
+
+  function a11yDescribedBy(a: UiA11y, ids: String) returns UiA11y
+  do
+    var out = a
+    out.describedBy = validIdListOrEmpty(ids)
+    return out
+  end
+
+  function a11yLabelledBy(a: UiA11y, ids: String) returns UiA11y
+  do
+    var out = a
+    out.labelledBy = validIdListOrEmpty(ids)
+    return out
+  end
+
+  function a11yActiveDescendant(a: UiA11y, id: String) returns UiA11y
+  do
+    var out = a
+    out.activeDescendant = validIdOrEmpty(id)
+    return out
+  end
+
+  function a11yTabIndex(a: UiA11y, idx: Int) returns UiA11y
+  do
+    var out = a
+    out.hasTabIndex = true
+    out.tabIndex = clampRange(idx, -1, 0)
+    return out
+  end
+
+  function a11yNavKeys(a: UiA11y, enabled: Bool) returns UiA11y
+  do
+    var out = a
+    out.navKeys = enabled
+    return out
+  end
+
+  function a11yDismissOutside(a: UiA11y, enabled: Bool) returns UiA11y
+  do
+    var out = a
+    out.dismissOutside = enabled
+    return out
+  end
+
+  private function putTriState(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, tri: TriState) effects [alloc]
+  do
+    match tri
+      case TriState::Unset
+        let _ = 0
+      case TriState::No
+        putBool(edit doc, obj, key, false)
+      case TriState::Yes
+        putBool(edit doc, obj, key, true)
+    end
+  end
+
+  function encodeA11y(edit doc: stdlib::json::JsonDoc, a: UiA11y) returns Int effects [alloc]
+  do
+    let o = stdlib::json::addObject(edit doc)
+    putOptStr(edit doc, o, "role", ariaRoleName(a.role))
+    putTriState(edit doc, o, "expanded", a.expanded)
+    putTriState(edit doc, o, "selected", a.selected)
+    putTriState(edit doc, o, "pressed", a.pressed)
+    putTriState(edit doc, o, "checked", a.checked)
+    if a.invalid
+      putBool(edit doc, o, "invalid", true)
+    end
+    if a.required
+      putBool(edit doc, o, "required", true)
+    end
+    if a.modal
+      putBool(edit doc, o, "modal", true)
+    end
+    putOptStr(edit doc, o, "live", ariaLiveName(a.live))
+    putOptStr(edit doc, o, "hasPopup", ariaPopupName(a.hasPopup))
+    putOptStr(edit doc, o, "controls", validIdOrEmpty(a.controls))
+    putOptStr(edit doc, o, "describedBy", validIdListOrEmpty(a.describedBy))
+    putOptStr(edit doc, o, "labelledBy", validIdListOrEmpty(a.labelledBy))
+    putOptStr(edit doc, o, "activeDescendant", validIdOrEmpty(a.activeDescendant))
+    if a.hasTabIndex
+      putInt(edit doc, o, "tabIndex", clampRange(a.tabIndex, -1, 0))
+    end
+    if a.navKeys
+      putBool(edit doc, o, "navKeys", true)
+    end
+    if a.dismissOutside
+      putBool(edit doc, o, "dismissOutside", true)
+    end
+    return o
+  end
+
+  function putA11y(edit doc: stdlib::json::JsonDoc, objId: Int, a: UiA11y) effects [alloc]
+  do
+    if isA11yEmpty(a)
+      return
+    end
+    let a11yObj = encodeA11y(edit doc, a)
+    if unwrapOr(stdlib::json::objectLen(doc, a11yObj), 0) > 0
+      let _ = stdlib::json::objectSet(edit doc, objId, stdlib::json::ObjectEntry(key: "a11y", valueId: a11yObj))
+    end
+  end
+end

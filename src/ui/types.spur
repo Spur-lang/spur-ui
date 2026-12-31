@@ -47,6 +47,8 @@ namespace spur.ui
     style: UiStyle
     hasSx: Bool
     sx: ResponsiveStyle
+    hasA11y: Bool
+    a11y: UiA11y
     parent: Int
     firstChild: Int
     lastChild: Int

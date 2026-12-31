@@ -1,0 +1,386 @@
+namespace spur.ui.a11y
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::layout
+
+  record CustomOption
+    value: String
+    label: String
+    description: String
+    disabled: Bool
+  end
+
+  function selectNextIndex(current: Int, count: Int, keyName: String) returns Int
+  do
+    if count <= 0
+      return -1
+    end
+    if keyName == "Home"
+      return 0
+    end
+    if keyName == "End"
+      return count - 1
+    end
+    if keyName == "ArrowDown"
+      if current < 0 or current >= count - 1
+        return 0
+      end
+      return current + 1
+    end
+    if keyName == "ArrowUp"
+      if current <= 0 or current >= count
+        return count - 1
+      end
+      return current - 1
+    end
+    if current < 0
+      return -1
+    end
+    if current >= count
+      return count - 1
+    end
+    return current
+  end
+
+  private function defaultTriggerPatch() returns StylePatch
+  do
+    var p = sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left)
+    p = sxRadiusPx(sxPadXY(p, lenPx(12), lenPx(8)), 8)
+    p = sxBorder(p, 1, UiBorderStyle::Solid, colorToken("border"))
+    return sxCursor(sxFg(sxBg(p, colorToken("surface")), colorToken("fg")), UiCursor::Pointer)
+  end
+
+  private function defaultMenuPatch() returns StylePatch
+  do
+    var p = sxPosition(sxEmpty(), UiPosition::Absolute, lenPct(100), UiLength::Unset, UiLength::Unset, lenPx(0))
+    p = sxShadow(sxLayer(p, Layer::Dropdown), UiShadow::Lg)
+    p = sxMarginSides(p, lenPx(6), UiLength::Unset, UiLength::Unset, UiLength::Unset)
+    return sxOverflow(sxMinMax(sxFillWidth(p), lenPx(200), UiLength::Unset, UiLength::Unset, lenPx(280)), UiOverflow::Auto)
+  end
+
+  private function optionNodeId(baseId: String, idx: Int) returns String effects [alloc]
+  do
+    return stringConcat(stringConcat(baseId, "-opt-"), stdlib::text::formatInt64(idx as Int64))
+  end
+
+  private function findOptionLabel(options: List<CustomOption>, selectedValue: String) returns String
+  do
+    for i in 0..listLength(options)
+      let opt = listGet(options, i)
+      if opt.value == selectedValue
+        return opt.label
+      end
+    end
+    if stringLength(selectedValue) > 0
+      return selectedValue
+    end
+    return "Select..."
+  end
+
+  private function buildComboRoot(edit tree: UiTree, id: String, label: String, open: Bool) returns Int effects [alloc]
+  do
+    let root = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    let _ = setId(edit tree, root, stringConcat(id, "-root"))
+    let _ = setPatch(edit tree, root, sxPosition(sxEmpty(), UiPosition::Relative, UiLength::Unset, UiLength::Unset, UiLength::Unset, UiLength::Unset))
+    if open
+      let _ = setA11y(edit tree, root, a11yDismissOutside(a11yEmpty(), true))
+    end
+    if stringLength(label) > 0
+      let lbl = text(edit tree, label, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium))
+      let _ = addChild(edit tree, root, lbl)
+    end
+    return root
+  end
+
+  private function buildComboboxA11y(baseId: String, open: Bool, activeIndex: Int, optionCount: Int) returns UiA11y
+    effects [alloc]
+  do
+    var a = a11yControls(a11yHasPopup(a11yExpanded(a11yRole(a11yEmpty(), AriaRole::Combobox), open), AriaPopup::Listbox), stringConcat(baseId, "-listbox"))
+    a = a11yNavKeys(a, true)
+    if open and activeIndex >= 0 and activeIndex < optionCount
+      a = a11yActiveDescendant(a, optionNodeId(baseId, activeIndex))
+    end
+    return a
+  end
+
+  private function renderListboxOptions(
+    edit tree: UiTree,
+    baseId: String,
+    selectedValue: String,
+    activeIndex: Int,
+    options: List<CustomOption>,
+    menuRs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let listStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xs), Space::Xs), Radius::Md)
+    let listbox = col(edit tree, listStyle)
+    let _ = setId(edit tree, listbox, stringConcat(baseId, "-listbox"))
+    let _ = setA11y(edit tree, listbox, a11yRole(a11yEmpty(), AriaRole::Listbox))
+    if not isResponsiveEmpty(menuRs)
+      let _ = setCustomStyle(edit tree, listbox, menuRs)
+    else
+      let _ = setPatch(edit tree, listbox, defaultMenuPatch())
+    end
+    let n = listLength(options)
+    if n == 0
+      let emptyNode = mutedText(edit tree, "No matches")
+      let _ = setPatch(edit tree, emptyNode, sxPadXY(sxEmpty(), lenPx(10), lenPx(6)))
+      let _ = addChild(edit tree, listbox, emptyNode)
+      return listbox
+    end
+    for i in 0..n
+      let opt = listGet(options, i)
+      let optId = optionNodeId(baseId, i)
+      let isSelected = opt.value == selectedValue
+      let isActive = i == activeIndex
+      var optSt = buttonGhostStyle()
+      if isSelected
+        optSt = styleTone(optSt, Tone::Accent)
+      end
+      let hasDesc = stringLength(opt.description) > 0
+      let optBtn = button(edit tree, optId, if hasDesc
+        ""
+      else
+        opt.label
+      end, optSt)
+      if hasDesc
+        let _ = setAriaLabel(edit tree, optBtn, opt.label)
+        let inner = col(edit tree, styleGap(defaultStyle(), Space::Zero))
+        let lblNode = text(edit tree, opt.label, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium))
+        let descNode = mutedText(edit tree, opt.description)
+        let _ = addChild(edit tree, inner, lblNode)
+        let _ = addChild(edit tree, inner, descNode)
+        let _ = addChild(edit tree, optBtn, inner)
+      end
+      if opt.disabled
+        let _ = setDisabled(edit tree, optBtn, true)
+      end
+      let _ = setA11y(edit tree, optBtn, a11ySelected(a11yRole(a11yEmpty(), AriaRole::Option), isSelected))
+      var bp = sxCursor(sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left), if opt.disabled
+        UiCursor::NotAllowed
+      else
+        UiCursor::Pointer
+      end)
+      if isActive and not opt.disabled
+        bp = sxBorder(sxBg(bp, colorToken("surface-raised")), 1, UiBorderStyle::Solid, colorToken("focus"))
+      end
+      let _ = setPatch(edit tree, optBtn, bp)
+      let _ = addChild(edit tree, listbox, optBtn)
+    end
+    return listbox
+  end
+
+  function customSelect(
+    edit tree: UiTree,
+    id: String,
+    label: String,
+    selectedValue: String,
+    open: Bool,
+    activeIndex: Int,
+    options: List<CustomOption>,
+    triggerRs: ResponsiveStyle,
+    menuRs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let root = buildComboRoot(edit tree, id, label, open)
+    let trigger = button(edit tree, id, findOptionLabel(options, selectedValue), buttonGhostStyle())
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, trigger, label)
+    end
+    let _ = setA11y(edit tree, trigger, buildComboboxA11y(id, open, activeIndex, listLength(options)))
+    if not isResponsiveEmpty(triggerRs)
+      let _ = setCustomStyle(edit tree, trigger, triggerRs)
+    else
+      let _ = setPatch(edit tree, trigger, defaultTriggerPatch())
+    end
+    let _ = addChild(edit tree, root, trigger)
+    if open
+      let listbox = renderListboxOptions(edit tree, id, selectedValue, activeIndex, options, menuRs)
+      let _ = addChild(edit tree, root, listbox)
+    end
+    return root
+  end
+
+  private function filterOptions(options: List<CustomOption>, query: String) returns List<CustomOption> effects [alloc]
+  do
+    var out: List<CustomOption> = listNew()
+    let hasQuery = stringLength(query) > 0
+    let needle = stdlib::text::toAsciiLower(query)
+    for i in 0..listLength(options)
+      let opt = listGet(options, i)
+      if not hasQuery or stdlib::text::contains(stdlib::text::toAsciiLower(opt.label), needle) or stdlib::text::contains(stdlib::text::toAsciiLower(opt.description), needle)
+        listPush(edit out, opt)
+      end
+    end
+    return out
+  end
+
+  function combobox(
+    edit tree: UiTree,
+    id: String,
+    label: String,
+    query: String,
+    selectedValue: String,
+    open: Bool,
+    activeIndex: Int,
+    options: List<CustomOption>,
+    inputRs: ResponsiveStyle,
+    menuRs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let filtered = filterOptions(options, query)
+    let root = buildComboRoot(edit tree, id, label, open)
+    let ph = if stringLength(label) > 0
+      label
+    else
+      "Search..."
+    end
+    let inp = input(edit tree, id, query, ph, styleRadius(stylePad(defaultStyle(), Space::Sm), Radius::Md))
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, inp, label)
+    end
+    let _ = setA11y(edit tree, inp, buildComboboxA11y(id, open, activeIndex, listLength(filtered)))
+    if not isResponsiveEmpty(inputRs)
+      let _ = setCustomStyle(edit tree, inp, inputRs)
+    else
+      let _ = setPatch(edit tree, inp, sxFillWidth(sxEmpty()))
+    end
+    let _ = addChild(edit tree, root, inp)
+    if open
+      let listbox = renderListboxOptions(edit tree, id, selectedValue, activeIndex, filtered, menuRs)
+      let _ = addChild(edit tree, root, listbox)
+    end
+    return root
+  end
+
+  function customSwitch(edit tree: UiTree, id: String, label: String, checked: Bool, trackRs: ResponsiveStyle) returns Int
+    effects [alloc]
+  do
+    let btn = button(edit tree, id, "", buttonGhostStyle())
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, btn, label)
+    end
+    let _ = setA11y(edit tree, btn, a11yChecked(a11yRole(a11yEmpty(), AriaRole::Switch), checked))
+    let _ = setPatch(edit tree, btn, sxCursor(sxPadXY(sxEmpty(), lenPx(2), lenPx(2)), UiCursor::Pointer))
+
+    let layoutRow = row(edit tree, styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center))
+    let track = box(edit tree, defaultStyle())
+    let _ = setId(edit tree, track, stringConcat(id, "-track"))
+    if not isResponsiveEmpty(trackRs)
+      let _ = setCustomStyle(edit tree, track, trackRs)
+    else
+      var tp = sxPosition(sxFixed(sxEmpty(), 44, 24), UiPosition::Relative, UiLength::Unset, UiLength::Unset, UiLength::Unset, UiLength::Unset)
+      tp = sxTransition(sxRadiusPx(tp, 999), UiTransition::Fast)
+      tp = sxBorder(sxBg(tp, if checked
+        colorToken("primary")
+      else
+        colorToken("surface-sunken")
+      end), 1, UiBorderStyle::Solid, colorToken("border"))
+      let _ = setPatch(edit tree, track, tp)
+    end
+
+    let thumb = box(edit tree, defaultStyle())
+    var thp = sxPosition(sxSquare(sxEmpty(), 18), UiPosition::Absolute, lenPx(2), UiLength::Unset, UiLength::Unset, lenPx(2))
+    thp = sxTransition(sxShadow(sxBg(sxRadiusPx(thp, 999), colorHex("#ffffff")), UiShadow::Sm), UiTransition::Fast)
+    if checked
+      thp.hasTx = true
+      thp.tx = 20
+    end
+    let _ = setPatch(edit tree, thumb, thp)
+    let _ = addChild(edit tree, track, thumb)
+    let _ = addChild(edit tree, layoutRow, track)
+    if stringLength(label) > 0
+      let lblNode = text(edit tree, label, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium))
+      let _ = addChild(edit tree, layoutRow, lblNode)
+    end
+    let _ = addChild(edit tree, btn, layoutRow)
+    return btn
+  end
+
+  private function joinDescribed(helpId: String, hasHelp: Bool, errId: String, hasErr: Bool) returns String effects [alloc]
+  do
+    if hasHelp and hasErr
+      return stringConcat(stringConcat(helpId, " "), errId)
+    end
+    if hasHelp
+      return helpId
+    end
+    if hasErr
+      return errId
+    end
+    return ""
+  end
+
+  function customField(
+    edit tree: UiTree,
+    id: String,
+    label: String,
+    value: String,
+    placeholder: String,
+    helperText: String,
+    errorText: String,
+    required: Bool,
+    inputRs: ResponsiveStyle
+  ) returns Int
+    effects [alloc]
+  do
+    let wrap = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    if stringLength(label) > 0
+      let lblRow = row(edit tree, styleAlign(styleGap(defaultStyle(), Space::Xs), Align::Center))
+      let lblNode = text(edit tree, label, styleText(defaultStyle(), TextSize::Sm, FontWeight::Medium))
+      let _ = addChild(edit tree, lblRow, lblNode)
+      if required
+        let reqMark = text(edit tree, "*", styleText(styleTone(defaultStyle(), Tone::Danger), TextSize::Sm, FontWeight::Bold))
+        let _ = addChild(edit tree, lblRow, reqMark)
+      end
+      let _ = addChild(edit tree, wrap, lblRow)
+    end
+
+    let hasHelp = stringLength(helperText) > 0
+    let hasErr = stringLength(errorText) > 0
+    let helpId = stringConcat(id, "-help")
+    let errId = stringConcat(id, "-error")
+    let described = joinDescribed(helpId, hasHelp, errId, hasErr)
+
+    let inp = input(edit tree, id, value, placeholder, styleRadius(stylePad(defaultStyle(), Space::Sm), Radius::Md))
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, inp, label)
+    end
+    var inpA11y = a11yEmpty()
+    if stringLength(described) > 0
+      inpA11y = a11yDescribedBy(inpA11y, described)
+    end
+    if hasErr
+      inpA11y = a11yInvalid(inpA11y, true)
+    end
+    if required
+      inpA11y = a11yRequired(inpA11y, true)
+    end
+    let _ = setA11y(edit tree, inp, inpA11y)
+    if not isResponsiveEmpty(inputRs)
+      let _ = setCustomStyle(edit tree, inp, inputRs)
+    else if hasErr
+      let _ = setPatch(edit tree, inp, sxBorder(sxEmpty(), 1, UiBorderStyle::Solid, colorToken("danger")))
+    end
+
+    let _ = addChild(edit tree, wrap, inp)
+
+    if hasHelp
+      let helpNode = mutedText(edit tree, helperText)
+      let _ = setId(edit tree, helpNode, helpId)
+      let _ = addChild(edit tree, wrap, helpNode)
+    end
+    if hasErr
+      let errNode = text(edit tree, errorText, styleText(styleTone(defaultStyle(), Tone::Danger), TextSize::Sm, FontWeight::Medium))
+      let _ = setId(edit tree, errNode, errId)
+      let _ = setA11y(edit tree, errNode, a11yLive(a11yRole(a11yEmpty(), AriaRole::Alert), AriaLive::Polite))
+      let _ = addChild(edit tree, wrap, errNode)
+    end
+    return wrap
+  end
+end

@@ -6,10 +6,12 @@ import { CONTAINERS, normalizeKind } from "./dom_style.mjs";
 import { META, isNode, keyOf, kids, strOrNull, tagFor } from "./dom_util.mjs";
 import { createEl, textOnly, updateEl } from "./dom_build.mjs";
 import { afterChildren, syncDialog } from "./dom_forms.mjs";
+import { syncReferencedA11yIds } from "./dom_a11y.mjs";
 import { isConfigChunk } from "./islands_builtin.mjs";
 
 export { UI_KINDS, computeClassName, headingLevel, isSafeUrl, normalizeKind } from "./dom_style.mjs";
 export { applyCustomStyle, compileCustomStyleRules, ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
+export { ALLOWED_ARIA_ROLES, applyA11y } from "./dom_a11y.mjs";
 export { attachDelegatedEvents } from "./dom_events.mjs";
 
 /** Fire `onIslandUnmount` for every island in a subtree that is about to go away. */
@@ -99,6 +101,7 @@ export function patchTree(container, prevNode, nextNode, ctx = {}) {
     root = container.appendChild(createEl(nextNode, st, null));
   }
   for (const [el, node] of st.dialogs) if (el.parentNode != null) syncDialog(el, node); // connected now
+  if (root !== null) syncReferencedA11yIds(root);
   if (typeof ctx.onIslandUpdate === "function") for (const [el, node] of st.updates) ctx.onIslandUpdate(el, node);
   if (typeof ctx.onIslandMount === "function") for (const [el, node] of st.mounts) ctx.onIslandMount(el, node);
   return root;

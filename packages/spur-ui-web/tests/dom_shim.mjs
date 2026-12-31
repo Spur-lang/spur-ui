@@ -31,6 +31,68 @@ export class FakeNode {
     const capture = opt === true || opt?.capture === true;
     this.listeners = this.listeners.filter((l) => !(l.type === type && l.fn === fn && l.capture === capture));
   }
+  contains(node) {
+    for (let n = node; n != null; n = n.parentNode) if (n === this) return true;
+    return false;
+  }
+  querySelectorAll(selector) {
+    const parts = String(selector).split(",").map((s) => s.trim()).filter(Boolean);
+    const out = [];
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child instanceof FakeEl && parts.some((p) => matchesCompound(child, p))) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+}
+
+function matchesCompound(el, sel) {
+  let rest = sel.trim();
+  if (!rest) return false;
+  const tagMatch = rest.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+  if (tagMatch) {
+    if (el.tagName !== tagMatch[0].toUpperCase()) return false;
+    rest = rest.slice(tagMatch[0].length);
+  }
+  while (rest.length > 0) {
+    if (rest.startsWith("[")) {
+      const end = rest.indexOf("]");
+      if (end < 0) return false;
+      const expr = rest.slice(1, end).trim();
+      const eq = expr.indexOf("=");
+      if (eq < 0) {
+        if (!el.hasAttribute(expr) && !(expr === "disabled" && el.disabled === true)) return false;
+      } else {
+        const name = expr.slice(0, eq).trim();
+        let val = expr.slice(eq + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        if (el.getAttribute(name) !== val) return false;
+      }
+      rest = rest.slice(end + 1);
+    } else if (rest.startsWith("#")) {
+      const m = rest.match(/^#([A-Za-z0-9_:-]+)/);
+      if (!m || el.getAttribute("id") !== m[1]) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith(".")) {
+      const m = rest.match(/^\.([A-Za-z0-9_-]+)/);
+      if (!m || !el.className.split(/\s+/).includes(m[1])) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith(":not(")) {
+      const end = rest.indexOf(")");
+      if (end < 0) return false;
+      if (matchesCompound(el, rest.slice(5, end))) return false;
+      rest = rest.slice(end + 1);
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 export class FakeText extends FakeNode {
@@ -103,7 +165,18 @@ export class FakeDoc extends FakeNode {
   createElement(tag) { return new FakeEl(this, tag); }
   createElementNS(ns, tag) { return new FakeEl(this, tag, ns); }
   createTextNode(text) { return new FakeText(this, text); }
-  getElementById() { return null; }
+  getElementById(id) {
+    const target = String(id);
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child instanceof FakeEl && child.getAttribute("id") === target) return child;
+        const found = walk(child);
+        if (found !== null) return found;
+      }
+      return null;
+    };
+    return walk(this);
+  }
 }
 
 export function fire(target, type, init = {}) {

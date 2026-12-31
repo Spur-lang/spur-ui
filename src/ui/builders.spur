@@ -34,6 +34,8 @@ namespace spur.ui
       style: style,
       hasSx: false,
       sx: rsEmpty(),
+      hasA11y: false,
+      a11y: a11yEmpty(),
       parent: -1,
       firstChild: -1,
       lastChild: -1,
@@ -153,6 +155,18 @@ namespace spur.ui
     var n = listGet(tree.nodes, nodeId)
     n.sx.base = patch
     n.hasSx = not isResponsiveEmpty(n.sx)
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setA11y(edit tree: UiTree, nodeId: Int, a11y: UiA11y) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.a11y = a11y
+    n.hasA11y = not isA11yEmpty(a11y)
     listSet(edit tree.nodes, nodeId, n)
     return true
   end

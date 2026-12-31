@@ -4,6 +4,7 @@
 import { CONTAINERS, computeClassName, normalizeKind } from "./dom_style.mjs";
 import { ensureCustomStyleClass } from "./dom_custom_style.mjs";
 import { afterChildren } from "./dom_forms.mjs";
+import { applyA11y } from "./dom_a11y.mjs";
 import { META, keyOf, kids, nonEmpty, safeOrNull, setAttr, setProp, setText, strOrNull, tagFor, textOf } from "./dom_util.mjs";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -106,6 +107,7 @@ export function updateEl(el, node, k, tag) {
       break;
   }
   setAttr(el, "aria-label", label);
+  applyA11y(el, node);
 }
 
 export function createEl(node, st, parentK) {

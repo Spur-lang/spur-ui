@@ -1,0 +1,334 @@
+namespace spur.ui.a11y_tests
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::a11y
+
+  use spur::ui::testing
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  private function repeatChar(ch: String, count: Int) returns String effects [alloc]
+  do
+    var out = ""
+    for i in 0..count
+      out = stringConcat(out, ch)
+    end
+    return out
+  end
+
+  test "UiA11y encodes all 18 roles, tri-states, booleans, enums, tabIndex clamping, and wire ordering" effects [alloc]
+  do
+    assertEq(ariaRoleName(AriaRole::Unset), "")
+    assertEq(ariaRoleName(AriaRole::Combobox), "combobox")
+    assertEq(ariaRoleName(AriaRole::Listbox), "listbox")
+    assertEq(ariaRoleName(AriaRole::Option), "option")
+    assertEq(ariaRoleName(AriaRole::Menu), "menu")
+    assertEq(ariaRoleName(AriaRole::Menuitem), "menuitem")
+    assertEq(ariaRoleName(AriaRole::Tablist), "tablist")
+    assertEq(ariaRoleName(AriaRole::Tab), "tab")
+    assertEq(ariaRoleName(AriaRole::Tabpanel), "tabpanel")
+    assertEq(ariaRoleName(AriaRole::Switch), "switch")
+    assertEq(ariaRoleName(AriaRole::Alert), "alert")
+    assertEq(ariaRoleName(AriaRole::Status), "status")
+    assertEq(ariaRoleName(AriaRole::Dialog), "dialog")
+    assertEq(ariaRoleName(AriaRole::Tooltip), "tooltip")
+    assertEq(ariaRoleName(AriaRole::Region), "region")
+    assertEq(ariaRoleName(AriaRole::Search), "search")
+    assertEq(ariaRoleName(AriaRole::Navigation), "navigation")
+    assertEq(ariaRoleName(AriaRole::Progressbar), "progressbar")
+    assertEq(ariaRoleName(AriaRole::Group), "group")
+    assertEq(ariaLiveName(AriaLive::Polite), "polite")
+    assertEq(ariaLiveName(AriaLive::Assertive), "assertive")
+    assertEq(ariaPopupName(AriaPopup::Listbox), "listbox")
+    assertEq(ariaPopupName(AriaPopup::Menu), "menu")
+    assertEq(ariaPopupName(AriaPopup::Dialog), "dialog")
+    assertEq(ariaPopupName(AriaPopup::True), "true")
+
+    var t = uiTreeNew()
+    let parent = box(edit t, defaultStyle())
+    let child = text(edit t, "hi", defaultStyle())
+    let _ = addChild(edit t, parent, child)
+    assertEq(setA11y(edit t, -1, a11yEmpty()), false)
+    assertEq(setA11y(edit t, 99, a11yEmpty()), false)
+    assertEq(setA11y(edit t, parent, a11yEmpty()), true)
+    assertEq(listGet(t.nodes, parent).hasA11y, false)
+
+    let _ = setPatch(edit t, parent, sxRadiusPx(sxEmpty(), 8))
+    var a = a11yRole(a11yEmpty(), AriaRole::Combobox)
+    a = a11yExpanded(a, false)
+    a = a11ySelected(a, true)
+    a = a11yPressed(a, false)
+    a = a11yChecked(a, true)
+    a = a11yInvalid(a, true)
+    a = a11yRequired(a, true)
+    a = a11yModal(a, true)
+    a = a11yLive(a, AriaLive::Assertive)
+    a = a11yHasPopup(a, AriaPopup::True)
+    a = a11yControls(a, "ctrl-1")
+    a = a11yDescribedBy(a, "help-1 err-1")
+    a = a11yLabelledBy(a, "lbl-1 lbl-2")
+    a = a11yActiveDescendant(a, "opt:0_a")
+    a = a11yTabIndex(a, 5)
+    a = a11yNavKeys(a, true)
+    a = a11yDismissOutside(a, true)
+    assertEq(a.tabIndex, 0)
+    assertEq(a11yTabIndex(a11yEmpty(), -99).tabIndex, -1)
+    assertEq(setA11y(edit t, parent, a), true)
+
+    let wire = encodeFrame(frameNew("a11y-full", t, parent))
+    assert(parseJsonOk(wire))
+    let wantA11y = "\"sx\":{\"base\":{\"radiusPx\":8}},\"a11y\":{\"role\":\"combobox\",\"expanded\":false,\"selected\":true,\"pressed\":false,\"checked\":true,\"invalid\":true,\"required\":true,\"modal\":true,\"live\":\"assertive\",\"hasPopup\":\"true\",\"controls\":\"ctrl-1\",\"describedBy\":\"help-1 err-1\",\"labelledBy\":\"lbl-1 lbl-2\",\"activeDescendant\":\"opt:0_a\",\"tabIndex\":0,\"navKeys\":true,\"dismissOutside\":true},\"c\":"
+    assert(stdlib::text::contains(wire, wantA11y))
+  end
+
+  test "UiA11y validates ARIA IDs and strips hostile values on builders and wire" effects [alloc]
+  do
+    assertEq(isValidAriaId("abc_123:x-Y"), true)
+    assertEq(isValidAriaId(""), false)
+    assertEq(isValidAriaId("has space"), false)
+    assertEq(isValidAriaId("x<script>"), false)
+    assertEq(isValidAriaId("a\"b"), false)
+    assertEq(isValidAriaId("a;b"), false)
+    assertEq(isValidAriaId(repeatChar("a", 128)), true)
+    assertEq(isValidAriaId(repeatChar("a", 129)), false)
+
+    assertEq(isValidAriaIdList("email-help email-err"), true)
+    assertEq(isValidAriaIdList("single_id:1"), true)
+    assertEq(isValidAriaIdList(""), false)
+    assertEq(isValidAriaIdList(" leading"), false)
+    assertEq(isValidAriaIdList("trailing "), false)
+    assertEq(isValidAriaIdList("a  b"), false)
+    assertEq(isValidAriaIdList("ok bad<id>"), false)
+    assertEq(isValidAriaIdList(repeatChar("a", 129)), false)
+    assertEq(isValidAriaIdList(stringConcat(stringConcat(repeatChar("a", 128), " "), repeatChar("b", 128))), false)
+    assertEq(isValidAriaIdList(stringConcat(stringConcat(repeatChar("a", 120), " "), repeatChar("b", 120))), true)
+
+    var bad = a11yEmpty()
+    bad = a11yControls(bad, "bad id!")
+    bad = a11yDescribedBy(bad, "a<script> b")
+    bad = a11yLabelledBy(bad, " leading")
+    bad = a11yActiveDescendant(bad, "x\"y")
+    assertEq(isA11yEmpty(bad), true)
+
+    var rawBad = a11yEmpty()
+    rawBad.controls = "bad<id>"
+    rawBad.describedBy = "a  b"
+    assertEq(isA11yEmpty(rawBad), true)
+
+    var t = uiTreeNew()
+    let b = box(edit t, defaultStyle())
+    let _ = setA11y(edit t, b, rawBad)
+    let wire = encodeFrame(frameNew("hostile", t, b))
+    assertEq(wire, "{\"v\":1,\"title\":\"hostile\",\"tree\":{\"k\":\"box\"},\"cmds\":[]}")
+  end
+
+  test "selectNextIndex handles ArrowDown, ArrowUp, Home, End, wrapping, and empty counts" effects none
+  do
+    assertEq(selectNextIndex(0, 0, "ArrowDown"), -1)
+    assertEq(selectNextIndex(0, -3, "Home"), -1)
+    assertEq(selectNextIndex(-1, 3, "ArrowDown"), 0)
+    assertEq(selectNextIndex(0, 3, "ArrowDown"), 1)
+    assertEq(selectNextIndex(2, 3, "ArrowDown"), 0)
+    assertEq(selectNextIndex(-1, 3, "ArrowUp"), 2)
+    assertEq(selectNextIndex(0, 3, "ArrowUp"), 2)
+    assertEq(selectNextIndex(2, 3, "ArrowUp"), 1)
+    assertEq(selectNextIndex(1, 3, "Home"), 0)
+    assertEq(selectNextIndex(1, 3, "End"), 2)
+    assertEq(selectNextIndex(0, 1, "ArrowDown"), 0)
+    assertEq(selectNextIndex(0, 1, "ArrowUp"), 0)
+    assertEq(selectNextIndex(1, 3, "Enter"), 1)
+    assertEq(selectNextIndex(9, 3, "Enter"), 2)
+    assertEq(selectNextIndex(-5, 3, "Enter"), -1)
+  end
+
+  test "customSelect wires combobox ARIA, floating listbox, options, descriptions, and custom styles" effects [alloc]
+  do
+    var opts: List<CustomOption> = listNew()
+    listPush(edit opts, CustomOption(value: "us", label: "United States", description: "North America", disabled: false))
+    listPush(edit opts, CustomOption(value: "de", label: "Germany", description: "", disabled: false))
+    listPush(edit opts, CustomOption(value: "jp", label: "Japan", description: "Temporarily paused", disabled: true))
+
+    var tClosed = uiTreeNew()
+    let closedRoot = customSelect(edit tClosed, "region", "Region", "de", false, 1, opts, rsEmpty(), rsEmpty())
+    assert(isSome(findById(tClosed, "region-root")))
+    assert(isSome(findById(tClosed, "region")))
+    assert(isNone(findById(tClosed, "region-listbox")))
+    let wireClosed = encodeFrame(frameNew("sel-closed", tClosed, closedRoot))
+    assert(parseJsonOk(wireClosed))
+    assert(stdlib::text::contains(wireClosed, "\"role\":\"combobox\",\"expanded\":false,\"hasPopup\":\"listbox\",\"controls\":\"region-listbox\",\"navKeys\":true"))
+    assert(not stdlib::text::contains(wireClosed, "activeDescendant"))
+    assert(not stdlib::text::contains(wireClosed, "dismissOutside"))
+
+    var tOpen = uiTreeNew()
+    let trigRs = rsOf(sxBg(sxEmpty(), colorHex("#111827")))
+    let menuRs = rsOf(sxRadiusPx(sxEmpty(), 14))
+    let openRoot = customSelect(edit tOpen, "region", "Region", "de", true, 0, opts, trigRs, menuRs)
+    assert(isSome(findById(tOpen, "region-listbox")))
+    assert(isSome(findById(tOpen, "region-opt-0")))
+    assert(isSome(findById(tOpen, "region-opt-1")))
+    assert(isSome(findById(tOpen, "region-opt-2")))
+    assert(hasText(tOpen, "North America"))
+    let jpId = unwrapOr(findById(tOpen, "region-opt-2"), -1)
+    assertEq(listGet(tOpen.nodes, jpId).disabled, true)
+
+    let wireOpen = encodeFrame(frameNew("sel-open", tOpen, openRoot))
+    assert(parseJsonOk(wireOpen))
+    assert(stdlib::text::contains(wireOpen, "\"id\":\"region-root\""))
+    assert(stdlib::text::contains(wireOpen, "\"dismissOutside\":true"))
+    assert(stdlib::text::contains(wireOpen, "\"expanded\":true,\"hasPopup\":\"listbox\",\"controls\":\"region-listbox\",\"activeDescendant\":\"region-opt-0\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wireOpen, "\"id\":\"region-listbox\""))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"listbox\""))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"option\",\"selected\":true"))
+    assert(stdlib::text::contains(wireOpen, "\"role\":\"option\",\"selected\":false"))
+    assert(stdlib::text::contains(wireOpen, "\"bg\":\"#111827\""))
+    assert(stdlib::text::contains(wireOpen, "\"radiusPx\":14"))
+  end
+
+  test "combobox filters options case-insensitively across label and description and handles empty matches" effects [alloc]
+  do
+    var opts: List<CustomOption> = listNew()
+    listPush(edit opts, CustomOption(value: "rust", label: "Rust", description: "Systems language", disabled: false))
+    listPush(edit opts, CustomOption(value: "spur", label: "Spur", description: "Verified UI apps", disabled: false))
+    listPush(edit opts, CustomOption(value: "go", label: "Go", description: "Cloud services", disabled: false))
+
+    var tMatch = uiTreeNew()
+    let cb = combobox(edit tMatch, "lang", "Language", "VERIFIED", "spur", true, 0, opts, rsEmpty(), rsEmpty())
+    assert(isSome(findById(tMatch, "lang-opt-0")))
+    assert(isNone(findById(tMatch, "lang-opt-1")))
+    assert(hasText(tMatch, "Spur"))
+    assert(not hasText(tMatch, "Rust"))
+    let wireMatch = encodeFrame(frameNew("cb-match", tMatch, cb))
+    assert(parseJsonOk(wireMatch))
+    assert(stdlib::text::contains(wireMatch, "\"role\":\"combobox\",\"expanded\":true,\"hasPopup\":\"listbox\",\"controls\":\"lang-listbox\",\"activeDescendant\":\"lang-opt-0\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wireMatch, "\"role\":\"option\",\"selected\":true"))
+
+    var tEmpty = uiTreeNew()
+    let cbEmpty = combobox(edit tEmpty, "lang", "Language", "zzz", "", true, 0, opts, rsEmpty(), rsEmpty())
+    assert(isNone(findById(tEmpty, "lang-opt-0")))
+    assert(hasText(tEmpty, "No matches"))
+    let wireEmpty = encodeFrame(frameNew("cb-empty", tEmpty, cbEmpty))
+    assert(parseJsonOk(wireEmpty))
+    assert(not stdlib::text::contains(wireEmpty, "activeDescendant"))
+  end
+
+  test "customSwitch encodes role switch, aria-checked, ariaLabel, sliding thumb, and custom track style" effects [alloc]
+  do
+    var tOn = uiTreeNew()
+    let swOn = customSwitch(edit tOn, "dark-mode", "Dark Mode", true, rsEmpty())
+    assertEq(listGet(tOn.nodes, swOn).ariaLabel, "Dark Mode")
+    assert(hasText(tOn, "Dark Mode"))
+    let wireOn = encodeFrame(frameNew("sw-on", tOn, swOn))
+    assert(parseJsonOk(wireOn))
+    assert(stdlib::text::contains(wireOn, "\"role\":\"switch\",\"checked\":true"))
+    assert(stdlib::text::contains(wireOn, "\"tx\":20"))
+
+    var tOff = uiTreeNew()
+    let customTrack = rsOf(sxBg(sxRadiusPx(sxEmpty(), 12), colorHex("#334155")))
+    let swOff = customSwitch(edit tOff, "alerts", "Alerts", false, customTrack)
+    let wireOff = encodeFrame(frameNew("sw-off", tOff, swOff))
+    assert(parseJsonOk(wireOff))
+    assert(stdlib::text::contains(wireOff, "\"role\":\"switch\",\"checked\":false"))
+    assert(not stdlib::text::contains(wireOff, "\"tx\":20"))
+    assert(stdlib::text::contains(wireOff, "\"bg\":\"#334155\",\"radiusPx\":12"))
+  end
+
+  test "customField links describedBy, invalid, required, helper text, and alert error banner" effects [alloc]
+  do
+    var tBoth = uiTreeNew()
+    let fBoth = customField(edit tBoth, "email", "Email", "bad@", "you@acme.dev", "Work email only", "Invalid email format", true, rsEmpty())
+    assert(isSome(findById(tBoth, "email")))
+    assert(isSome(findById(tBoth, "email-help")))
+    assert(isSome(findById(tBoth, "email-error")))
+    let wireBoth = encodeFrame(frameNew("field-both", tBoth, fBoth))
+    assert(parseJsonOk(wireBoth))
+    assert(stdlib::text::contains(wireBoth, "\"invalid\":true,\"required\":true,\"describedBy\":\"email-help email-error\""))
+    assert(stdlib::text::contains(wireBoth, "\"id\":\"email-error\""))
+    assert(stdlib::text::contains(wireBoth, "\"role\":\"alert\",\"live\":\"polite\""))
+
+    var tHelpOnly = uiTreeNew()
+    let fHelp = customField(edit tHelpOnly, "nick", "Nickname", "ada", "ada", "Public handle", "", false, rsOf(sxRadiusPx(sxEmpty(), 10)))
+    assert(isSome(findById(tHelpOnly, "nick-help")))
+    assert(isNone(findById(tHelpOnly, "nick-error")))
+    let wireHelp = encodeFrame(frameNew("field-help", tHelpOnly, fHelp))
+    assert(parseJsonOk(wireHelp))
+    assert(stdlib::text::contains(wireHelp, "\"describedBy\":\"nick-help\""))
+    assert(not stdlib::text::contains(wireHelp, "\"invalid\":true"))
+    assert(not stdlib::text::contains(wireHelp, "\"required\":true"))
+    assert(stdlib::text::contains(wireHelp, "\"radiusPx\":10"))
+  end
+
+  test "upgraded components emit automatic ARIA roles, states, controls, navKeys, and dismissOutside" effects [alloc]
+  do
+    var t = uiTreeNew()
+
+    var tabs: List<TabItem> = listNew()
+    listPush(edit tabs, TabItem(id: "t-1", label: "General"))
+    listPush(edit tabs, TabItem(id: "t-2", label: "Security"))
+    let tb = tabBar(edit t, "t-1", tabs)
+
+    let al = alertBanner(edit t, "Heads up", "Check quota", Tone::Ochre, "al-x")
+
+    var menuItems: List<MenuItem> = listNew()
+    listPush(edit menuItems, MenuItem(id: "m-1", label: "Rename", danger: false, disabled: false))
+    let dm = dropdownMenu(edit t, "act", "Actions", true, menuItems)
+
+    var popKids: List<Int> = listNew()
+    listPush(edit popKids, text(edit t, "Details", defaultStyle()))
+    let pop = popoverBox(edit t, "info", "Info", true, popKids)
+
+    let tipTrig = ghostButton(edit t, "tip-btn", "?")
+    let tip = tooltipBox(edit t, tipTrig, "Helpful tip", true)
+
+    var drKids: List<Int> = listNew()
+    listPush(edit drKids, text(edit t, "Drawer body", defaultStyle()))
+    let drOpen = drawerPanel(edit t, "nav-dr", "Menu", true, "left", drKids)
+
+    var accItems: List<AccordionItem> = listNew()
+    listPush(edit accItems, AccordionItem(id: "faq-1", title: "Q1", body: "A1", open: true))
+    listPush(edit accItems, AccordionItem(id: "faq-2", title: "Q2", body: "A2", open: false))
+    let acc = accordion(edit t, accItems)
+
+    var all: List<Int> = listNew()
+    listPush(edit all, tb)
+    listPush(edit all, al)
+    listPush(edit all, dm)
+    listPush(edit all, pop)
+    listPush(edit all, tip)
+    listPush(edit all, drOpen)
+    listPush(edit all, acc)
+    let root = vstack(edit t, Space::Md, all)
+
+    let wire = encodeFrame(frameNew("a11y-components", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"role\":\"tablist\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wire, "\"id\":\"t-1\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"tab\",\"selected\":true,\"tabIndex\":0"))
+    assert(stdlib::text::contains(wire, "\"role\":\"tab\",\"selected\":false,\"tabIndex\":-1"))
+    assert(stdlib::text::contains(wire, "\"role\":\"alert\",\"live\":\"polite\""))
+    assert(stdlib::text::contains(wire, "\"expanded\":true,\"hasPopup\":\"menu\",\"controls\":\"act-menu\",\"navKeys\":true"))
+    assert(stdlib::text::contains(wire, "\"id\":\"act-menu\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"menu\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"menuitem\""))
+    assert(stdlib::text::contains(wire, "\"expanded\":true,\"hasPopup\":\"dialog\",\"controls\":\"info-popover\""))
+    assert(stdlib::text::contains(wire, "\"id\":\"info-popover\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"tooltip\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"dialog\",\"modal\":true,\"dismissOutside\":true"))
+    assert(stdlib::text::contains(wire, "\"expanded\":true,\"controls\":\"faq-1-panel\""))
+    assert(stdlib::text::contains(wire, "\"id\":\"faq-1-panel\""))
+    assert(stdlib::text::contains(wire, "\"role\":\"region\""))
+    assert(stdlib::text::contains(wire, "\"expanded\":false,\"controls\":\"faq-2-panel\""))
+  end
+end

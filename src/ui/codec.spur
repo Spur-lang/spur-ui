@@ -102,6 +102,9 @@ namespace spur.ui
     if n.hasSx
       putResponsiveStyle(edit doc, o, n.sx)
     end
+    if n.hasA11y
+      putA11y(edit doc, o, n.a11y)
+    end
     return o
   end
 

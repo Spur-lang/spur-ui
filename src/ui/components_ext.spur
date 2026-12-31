@@ -150,10 +150,18 @@ namespace spur.ui.components
     effects [alloc]
   do
     let wrap = relativeAnchorBox(edit tree)
+    if open
+      let _ = setA11y(edit tree, wrap, a11yDismissOutside(a11yEmpty(), true))
+    end
+    let panelId = stringConcat(triggerId, "-popover")
     let trigger = ghostButton(edit tree, triggerId, triggerLabel)
+    let trigA11y = a11yControls(a11yHasPopup(a11yExpanded(a11yEmpty(), open), AriaPopup::Dialog), panelId)
+    let _ = setA11y(edit tree, trigger, trigA11y)
     let _ = addChild(edit tree, wrap, trigger)
     if open
       let panel = col(edit tree, styleGap(cardStyle(), Space::Sm))
+      let _ = setId(edit tree, panel, panelId)
+      let _ = setA11y(edit tree, panel, a11yRole(a11yEmpty(), AriaRole::Dialog))
       var p = sxPosition(sxEmpty(), UiPosition::Absolute, lenPct(100), UiLength::Unset, UiLength::Unset, lenPx(0))
       p = sxLayer(p, Layer::Dropdown)
       p = sxShadow(p, UiShadow::Lg)
@@ -176,11 +184,19 @@ namespace spur.ui.components
     effects [alloc]
   do
     let wrap = relativeAnchorBox(edit tree)
+    if open
+      let _ = setA11y(edit tree, wrap, a11yDismissOutside(a11yEmpty(), true))
+    end
+    let menuId = stringConcat(triggerId, "-menu")
     let trigger = ghostButton(edit tree, triggerId, triggerLabel)
+    let trigA11y = a11yNavKeys(a11yControls(a11yHasPopup(a11yExpanded(a11yEmpty(), open), AriaPopup::Menu), menuId), true)
+    let _ = setA11y(edit tree, trigger, trigA11y)
     let _ = addChild(edit tree, wrap, trigger)
     if open
       let menuStyle = styleRadius(styleGap(stylePad(styleSurface(defaultStyle(), Surface::Card), Space::Xs), Space::Xs), Radius::Md)
       let menu = col(edit tree, menuStyle)
+      let _ = setId(edit tree, menu, menuId)
+      let _ = setA11y(edit tree, menu, a11yRole(a11yEmpty(), AriaRole::Menu))
       var p = sxPosition(sxEmpty(), UiPosition::Absolute, lenPct(100), UiLength::Unset, UiLength::Unset, lenPx(0))
       p = sxLayer(p, Layer::Dropdown)
       p = sxShadow(p, UiShadow::Lg)
@@ -194,6 +210,7 @@ namespace spur.ui.components
           itemSt = styleTone(itemSt, Tone::Danger)
         end
         let btn = button(edit tree, item.id, item.label, itemSt)
+        let _ = setA11y(edit tree, btn, a11yRole(a11yEmpty(), AriaRole::Menuitem))
         if item.disabled
           let _ = setDisabled(edit tree, btn, true)
         end
@@ -217,6 +234,7 @@ namespace spur.ui.components
     let _ = addChild(edit tree, wrap, triggerChild)
     if visible
       let tip = badge(edit tree, tipText, styleText(defaultStyle(), TextSize::Xs, FontWeight::Medium))
+      let _ = setA11y(edit tree, tip, a11yRole(a11yEmpty(), AriaRole::Tooltip))
       var p = sxPosition(sxEmpty(), UiPosition::Absolute, UiLength::Unset, UiLength::Unset, lenPct(100), lenPx(0))
       p = sxLayer(p, Layer::Toast)
       p = sxBg(p, colorToken("surface-raised"))
@@ -244,6 +262,11 @@ namespace spur.ui.components
     effects [alloc]
   do
     let dlg = dialog(edit tree, id, title, open, styleGap(cardStyle(), Space::Md))
+    var dlgA11y = a11yModal(a11yRole(a11yEmpty(), AriaRole::Dialog), true)
+    if open
+      dlgA11y = a11yDismissOutside(dlgA11y, true)
+    end
+    let _ = setA11y(edit tree, dlg, dlgA11y)
     var p = if side == "left"
       sxPosition(sxEmpty(), UiPosition::Fixed, lenPx(0), UiLength::Unset, lenPx(0), lenPx(0))
     else
@@ -283,8 +306,11 @@ namespace spur.ui.components
     let hdrBtnStyle = styleText(buttonGhostStyle(), TextSize::Md, FontWeight::Semibold)
     for i in 0..listLength(items)
       let item = listGet(items, i)
+      let panelId = stringConcat(item.id, "-panel")
       let cardNode = col(edit tree, itemCardStyle)
       let hdrBtn = button(edit tree, item.id, item.title, hdrBtnStyle)
+      let hdrA11y = a11yControls(a11yExpanded(a11yEmpty(), item.open), panelId)
+      let _ = setA11y(edit tree, hdrBtn, hdrA11y)
       var bp = sxTextAlign(sxFillWidth(sxEmpty()), UiTextAlign::Left)
       bp = sxCursor(bp, UiCursor::Pointer)
       let _ = setPatch(edit tree, hdrBtn, bp)
@@ -293,6 +319,8 @@ namespace spur.ui.components
         let sep = divider(edit tree, defaultStyle())
         let _ = addChild(edit tree, cardNode, sep)
         let bodyNode = mutedText(edit tree, item.body)
+        let _ = setId(edit tree, bodyNode, panelId)
+        let _ = setA11y(edit tree, bodyNode, a11yRole(a11yEmpty(), AriaRole::Region))
         let _ = addChild(edit tree, cardNode, bodyNode)
       end
       let _ = addChild(edit tree, root, cardNode)
