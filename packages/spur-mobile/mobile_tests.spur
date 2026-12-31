@@ -1,0 +1,307 @@
+namespace packages.spur_mobile.tests
+  use packages::spur_mobile::manifest
+
+  use packages::spur_mobile::bundler
+
+  use stdlib::text
+
+  private function validSpirvSample() returns List<UInt8> effects [alloc]
+  do
+    var octets: List<UInt8> = listNew()
+    listPush(edit octets, 3)
+    listPush(edit octets, 2)
+    listPush(edit octets, 35)
+    listPush(edit octets, 7)
+    listPush(edit octets, 0)
+    listPush(edit octets, 6)
+    listPush(edit octets, 1)
+    listPush(edit octets, 0)
+    return octets
+  end
+
+  private function sampleMobileConfig() returns MobileAppConfig effects [alloc]
+  do
+    var mslShaders: List<MobileMslShader> = listNew()
+    listPush(edit mslShaders, MobileMslShader(
+      name: "fluid_render",
+      sourceText: "#include <metal_stdlib>\nusing namespace metal;\nfragment float4 frag_main() { return float4(1.0); }\n",
+    ))
+    var spirvShaders: List<MobileSpirvShader> = listNew()
+    listPush(edit spirvShaders, MobileSpirvShader(name: "fluid_compute", binaryOctets: validSpirvSample()))
+    return MobileAppConfig(
+      appName: "SPUR <Fluid> & \"Demo\"",
+      bundleId: "org.spurlang.fluid_demo",
+      version: "1.2.3",
+      minimumIosVersion: "16.0",
+      minimumAndroidSdk: 29,
+      orientation: OrientationLandscape,
+      usesGpu: true,
+      mslShaders: mslShaders,
+      spirvShaders: spirvShaders,
+    )
+  end
+
+  test "packages.spur_mobile emits deterministic iOS MetalKit bundle with escaped plist, Swift, C bridge, and MSL shaders" effects [alloc]
+  do
+    let config = sampleMobileConfig()
+    match buildIosBundle(config)
+      case Err(error)
+        assertEq(error.message, "")
+      case Ok(files)
+        assertEq(listLength(files), 6)
+        match findMobileBundleFile(files, "ios/Info.plist")
+          case None
+            assert(false)
+          case Some(plistFile)
+            assert(not plistFile.isBinary)
+            assert(contains(plistFile.content, "<string>SPUR &lt;Fluid&gt; &amp; &quot;Demo&quot;</string>"))
+            assert(contains(plistFile.content, "<string>org.spurlang.fluid_demo</string>"))
+            assert(contains(plistFile.content, "<string>16.0</string>"))
+            assert(contains(plistFile.content, "<string>metal</string>"))
+            assert(contains(plistFile.content, "CADisableMinimumFrameDurationOnPhone"))
+            assert(contains(plistFile.content, "UIInterfaceOrientationLandscapeLeft"))
+        end
+        match findMobileBundleFile(files, "ios/spur_ios_bridge.c")
+          case None
+            assert(false)
+          case Some(bridgeSourceFile)
+            assert(contains(bridgeSourceFile.content, "spur_fn_main"))
+            assert(contains(bridgeSourceFile.content, "spur_app_init"))
+            assert(contains(bridgeSourceFile.content, "spur_app_frame"))
+            assert(contains(bridgeSourceFile.content, "spur_app_resize"))
+            assert(contains(bridgeSourceFile.content, "spur_app_shutdown"))
+            assert(contains(bridgeSourceFile.content, "spur_mtl_register_external_device"))
+        end
+        match findMobileBundleFile(files, "ios/SpurBridge.h")
+          case None
+            assert(false)
+          case Some(bridgeFile)
+            assert(contains(bridgeFile.content, "SpurGpuFrameInput"))
+            assert(contains(bridgeFile.content, "spur_app_init"))
+            assert(contains(bridgeFile.content, "spur_app_frame"))
+            assert(contains(bridgeFile.content, "spur_app_shutdown"))
+            assert(contains(bridgeFile.content, "spur_mtl_register_external_device"))
+        end
+        match findMobileBundleFile(files, "ios/SpurMetalView.swift")
+          case None
+            assert(false)
+          case Some(swiftFile)
+            assert(contains(swiftFile.content, "MTKViewDelegate"))
+            assert(contains(swiftFile.content, "SPUR <Fluid> & \\\"Demo\\\""))
+            assert(contains(swiftFile.content, "maximumFramesPerSecond >= 120 ? 120 : 60"))
+            assert(contains(swiftFile.content, "MTLCreateSystemDefaultDevice"))
+        end
+        match findMobileBundleFile(files, "ios/build_ios.sh")
+          case None
+            assert(false)
+          case Some(scriptFile)
+            assert(contains(scriptFile.content, "arm64-apple-ios"))
+            assert(contains(scriptFile.content, "arm64-apple-ios-simulator"))
+            assert(contains(scriptFile.content, "SpurApp.xcframework"))
+            assert(contains(scriptFile.content, "APPLE_SIGNING_IDENTITY"))
+        end
+        match findMobileBundleFile(files, "ios/shaders/fluid_render.metal")
+          case None
+            assert(false)
+          case Some(shaderFile)
+            assert(contains(shaderFile.content, "metal_stdlib"))
+        end
+    end
+  end
+
+  test "packages.spur_mobile emits deterministic Android NDK Vulkan 1.3 bundle with Gradle, CMake, XML escaping, and SPIR-V" effects [alloc]
+  do
+    let config = sampleMobileConfig()
+    match buildAndroidBundle(config)
+      case Err(error)
+        assertEq(error.message, "")
+      case Ok(files)
+        assertEq(listLength(files), 9)
+        match findMobileBundleFile(files, "android/settings.gradle.kts")
+          case None
+            assert(false)
+          case Some(settingsFile)
+            assert(contains(settingsFile.content, "rootProject.name = \"SPUR_Fluid_Demo\""))
+            assert(contains(settingsFile.content, "include(\":app\")"))
+        end
+        match findMobileBundleFile(files, "android/app/build.gradle.kts")
+          case None
+            assert(false)
+          case Some(gradleFile)
+            assert(contains(gradleFile.content, "applicationId = \"org.spurlang.fluid_demo\""))
+            assert(contains(gradleFile.content, "minSdk = 29"))
+            assert(contains(gradleFile.content, "arm64-v8a"))
+            assert(contains(gradleFile.content, "x86_64"))
+        end
+        match findMobileBundleFile(files, "android/app/src/main/AndroidManifest.xml")
+          case None
+            assert(false)
+          case Some(manifestFile)
+            assert(contains(manifestFile.content, "android:label=\"SPUR &lt;Fluid&gt; &amp; &quot;Demo&quot;\""))
+            assert(contains(manifestFile.content, "android.hardware.vulkan.version"))
+            assert(contains(manifestFile.content, "android:screenOrientation=\"sensorLandscape\""))
+            assert(contains(manifestFile.content, "spur_android_host"))
+        end
+        match findMobileBundleFile(files, "android/app/src/main/cpp/CMakeLists.txt")
+          case None
+            assert(false)
+          case Some(cmakeFile)
+            assert(contains(cmakeFile.content, "libspur_app.a"))
+            assert(contains(cmakeFile.content, "VULKAN_LIB"))
+            assert(contains(cmakeFile.content, "ANativeActivity_onCreate"))
+        end
+        match findMobileBundleFile(files, "android/app/src/main/cpp/spur_android_bridge.c")
+          case None
+            assert(false)
+          case Some(bridgeSourceFile)
+            assert(contains(bridgeSourceFile.content, "spur_fn_main"))
+            assert(contains(bridgeSourceFile.content, "spur_app_init_android"))
+            assert(contains(bridgeSourceFile.content, "spur_app_frame_android"))
+            assert(contains(bridgeSourceFile.content, "spur_app_resize_android"))
+            assert(contains(bridgeSourceFile.content, "spur_app_shutdown_android"))
+            assert(contains(bridgeSourceFile.content, "spur_vk_register_external_surface"))
+        end
+        match findMobileBundleFile(files, "android/app/src/main/cpp/spur_android_main.c")
+          case None
+            assert(false)
+          case Some(mainFile)
+            assert(contains(mainFile.content, "VK_KHR_ANDROID_SURFACE_EXTENSION_NAME"))
+            assert(contains(mainFile.content, "APP_CMD_INIT_WINDOW"))
+            assert(contains(mainFile.content, "APP_CMD_TERM_WINDOW"))
+            assert(contains(mainFile.content, "SpurGpuFrameInput"))
+            assert(contains(mainFile.content, "spur_vk_register_external_surface"))
+        end
+        match findMobileBundleFile(files, "android/build_android.sh")
+          case None
+            assert(false)
+          case Some(scriptFile)
+            assert(contains(scriptFile.content, "aarch64-linux-android"))
+            assert(contains(scriptFile.content, "x86_64-linux-android"))
+            assert(contains(scriptFile.content, "MIN_SDK=\"29\""))
+        end
+        match findMobileBundleFile(files, "android/app/src/main/assets/shaders/fluid_compute.spv")
+          case None
+            assert(false)
+          case Some(spirvFile)
+            assert(spirvFile.isBinary)
+            assertEq(listLength(spirvFile.binaryOctets), 8)
+            assert(hasValidSpirvMagic(spirvFile.binaryOctets))
+        end
+    end
+  end
+
+  test "packages.spur_mobile rejects invalid bundle IDs, traversal names, bad SDK levels, and bad SPIR-V payloads" effects [alloc]
+  do
+    let defaults = defaultMobileAppConfig("SpurDemo", "org.spurlang.demo")
+    assertEq(defaults.minimumIosVersion, "16.0")
+    assertEq(defaults.minimumAndroidSdk, 29)
+    assert(defaults.usesGpu)
+
+    let singleSegment = defaultMobileAppConfig("SpurDemo", "singleword")
+    match buildIosBundle(singleSegment)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "reverse-DNS"))
+    end
+
+    let badDigitSegment = defaultMobileAppConfig("SpurDemo", "org.9bad.demo")
+    match buildAndroidBundle(badDigitSegment)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "ASCII letter"))
+    end
+
+    let traversalBundle = defaultMobileAppConfig("SpurDemo", "org..spurlang.demo")
+    match buildIosBundle(traversalBundle)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "traversal"))
+    end
+
+    let emptyName = defaultMobileAppConfig("", "org.spurlang.demo")
+    match buildAndroidBundle(emptyName)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "appName cannot be empty"))
+    end
+
+    let traversalName = defaultMobileAppConfig("../escape", "org.spurlang.demo")
+    match buildIosBundle(traversalName)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "path separators or traversal"))
+    end
+
+    let lowSdkConfig = MobileAppConfig(
+      appName: "SpurDemo",
+      bundleId: "org.spurlang.demo",
+      version: "1.0.0",
+      minimumIosVersion: "16.0",
+      minimumAndroidSdk: 28,
+      orientation: OrientationPortrait,
+      usesGpu: true,
+      mslShaders: defaults.mslShaders,
+      spirvShaders: defaults.spirvShaders,
+    )
+    match buildAndroidBundle(lowSdkConfig)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "minimumAndroidSdk"))
+    end
+
+    var badSpirvOctets: List<UInt8> = listNew()
+    listPush(edit badSpirvOctets, 0)
+    listPush(edit badSpirvOctets, 1)
+    listPush(edit badSpirvOctets, 2)
+    listPush(edit badSpirvOctets, 3)
+    var badSpirvList: List<MobileSpirvShader> = listNew()
+    listPush(edit badSpirvList, MobileSpirvShader(name: "broken_shader", binaryOctets: badSpirvOctets))
+    let badSpirvConfig = MobileAppConfig(
+      appName: "SpurDemo",
+      bundleId: "org.spurlang.demo",
+      version: "1.0.0",
+      minimumIosVersion: "16.0",
+      minimumAndroidSdk: 29,
+      orientation: OrientationPortrait,
+      usesGpu: true,
+      mslShaders: defaults.mslShaders,
+      spirvShaders: badSpirvList,
+    )
+    match buildAndroidBundle(badSpirvConfig)
+      case Ok(_)
+        assert(false)
+      case Err(error)
+        assert(contains(error.message, "0x07230203"))
+    end
+
+    let nonGpuConfig = MobileAppConfig(
+      appName: "SpurCpuApp",
+      bundleId: "org.spurlang.cpuapp",
+      version: "1.0.0",
+      minimumIosVersion: "16.0",
+      minimumAndroidSdk: 24,
+      orientation: OrientationPortrait,
+      usesGpu: false,
+      mslShaders: defaults.mslShaders,
+      spirvShaders: defaults.spirvShaders,
+    )
+    match buildAndroidBundle(nonGpuConfig)
+      case Err(error)
+        assertEq(error.message, "")
+      case Ok(files)
+        match findMobileBundleFile(files, "android/app/src/main/AndroidManifest.xml")
+          case None
+            assert(false)
+          case Some(manifestFile)
+            assert(not contains(manifestFile.content, "android.hardware.vulkan.version"))
+            assert(contains(manifestFile.content, "android:screenOrientation=\"portrait\""))
+        end
+    end
+  end
+end

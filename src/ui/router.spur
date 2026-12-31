@@ -1,0 +1,249 @@
+namespace spur.ui.router
+  use stdlib::text
+
+  -- Pure-Spur URL/screen router and Copy-on-Write (CoW) navigation state model
+  -- for cross-platform Web, Desktop, and Mobile Spur UI applications.
+
+  choice RouteError
+    EmptyPattern
+    InvalidPath
+    DuplicateRoute
+    NotFound
+    EmptyHistory
+    CannotGoBack
+    CannotGoForward
+  end
+
+  record RouteParam
+    key: String
+    value: String
+  end
+
+  record RouteDefinition
+    name: String
+    pattern: String
+  end
+
+  record RouteMatch
+    name: String
+    path: String
+    params: List<RouteParam>
+    query: List<RouteParam>
+  end
+
+  record Router
+    routes: List<RouteDefinition>
+  end
+
+  record UiState
+    history: List<RouteMatch>
+    cursor: Int
+    revision: Int
+    title: String
+  end
+
+  function newRouter() returns Router effects [alloc]
+  do
+    let routes: List<RouteDefinition> = listNew()
+    return Router(routes: routes)
+  end
+
+  private function splitPathSegments(path: String) returns List<String> effects [alloc]
+  do
+    let rawParts = split(path, "/")
+    var segments: List<String> = listNew()
+    for index in 0..listLength(rawParts)
+      let part = listGet(rawParts, index)
+      if stringLength(part) > 0
+        listPush(edit segments, part)
+      end
+    end
+    return segments
+  end
+
+  private function parseQueryParams(queryText: String) returns List<RouteParam> effects [alloc]
+  do
+    var out: List<RouteParam> = listNew()
+    if stringLength(queryText) == 0
+      return out
+    end
+    let pairs = split(queryText, "&")
+    for index in 0..listLength(pairs)
+      let pair = listGet(pairs, index)
+      if stringLength(pair) > 0
+        match indexOf(pair, "=")
+          case Some(eqPos)
+            let key = stringSlice(pair, 0, eqPos)
+            if stringLength(key) > 0
+              listPush(edit out, RouteParam(key: key, value: stringSlice(pair, eqPos + 1, stringLength(pair))))
+            end
+          case None
+            listPush(edit out, RouteParam(key: pair, value: ""))
+        end
+      end
+    end
+    return out
+  end
+
+  function registerRoute(router: Router, definition: RouteDefinition) returns Result<Router, RouteError> effects [alloc]
+  do
+    if stringLength(definition.name) == 0 or stringLength(definition.pattern) == 0
+      return Err(RouteError::EmptyPattern)
+    end
+    if not startsWith(definition.pattern, "/")
+      return Err(RouteError::InvalidPath)
+    end
+    for index in 0..listLength(router.routes)
+      let existing = listGet(router.routes, index)
+      if existing.name == definition.name or existing.pattern == definition.pattern
+        return Err(RouteError::DuplicateRoute)
+      end
+    end
+    var updated = listClone(router.routes)
+    listPush(edit updated, definition)
+    return Ok(Router(routes: updated))
+  end
+
+  private function matchPatternSegments(
+    patternSegments: List<String>,
+    pathSegments: List<String>
+  ) returns Option<List<RouteParam>>
+    effects [alloc]
+  do
+    let patternCount = listLength(patternSegments)
+    let pathCount = listLength(pathSegments)
+    var params: List<RouteParam> = listNew()
+    for index in 0..patternCount
+      let pat = listGet(patternSegments, index)
+      if startsWith(pat, "*")
+        let key = stringSlice(pat, 1, stringLength(pat))
+        var rest = ""
+        for tailIndex in index..pathCount
+          if stringLength(rest) > 0
+            rest = rest + "/"
+          end
+          rest = rest + listGet(pathSegments, tailIndex)
+        end
+        if stringLength(key) > 0
+          listPush(edit params, RouteParam(key: key, value: rest))
+        end
+        return Some(params)
+      end
+      if index >= pathCount
+        return None
+      end
+      let actual = listGet(pathSegments, index)
+      if startsWith(pat, ":")
+        listPush(edit params, RouteParam(key: stringSlice(pat, 1, stringLength(pat)), value: actual))
+      else if pat != actual
+        return None
+      end
+    end
+    if patternCount != pathCount
+      return None
+    end
+    return Some(params)
+  end
+
+  function matchRoute(router: Router, rawUrl: String) returns Result<RouteMatch, RouteError> effects [alloc]
+  do
+    if not startsWith(rawUrl, "/")
+      return Err(RouteError::InvalidPath)
+    end
+    var pathPart = rawUrl
+    var queryPart = ""
+    match indexOf(rawUrl, "?")
+      case Some(qPos)
+        pathPart = stringSlice(rawUrl, 0, qPos)
+        queryPart = stringSlice(rawUrl, qPos + 1, stringLength(rawUrl))
+      case None
+    end
+    let pathSegments = splitPathSegments(pathPart)
+    let queryParams = parseQueryParams(queryPart)
+    for index in 0..listLength(router.routes)
+      let route = listGet(router.routes, index)
+      match matchPatternSegments(splitPathSegments(route.pattern), pathSegments)
+        case Some(params)
+          return Ok(RouteMatch(name: route.name, path: pathPart, params: params, query: queryParams))
+        case None
+      end
+    end
+    return Err(RouteError::NotFound)
+  end
+
+  function lookupParam(items: List<RouteParam>, key: String) returns Option<String>
+  do
+    for index in 0..listLength(items)
+      let item = listGet(items, index)
+      if item.key == key
+        return Some(item.value)
+      end
+    end
+    return None
+  end
+
+  function newUiState(initialTitle: String) returns UiState effects [alloc]
+  do
+    let history: List<RouteMatch> = listNew()
+    return UiState(history: history, cursor: -1, revision: 0, title: initialTitle)
+  end
+
+  function navigate(state: UiState, matched: RouteMatch) returns UiState effects [alloc]
+  do
+    var nextHistory: List<RouteMatch> = listNew()
+    for index in 0..state.cursor + 1
+      listPush(edit nextHistory, listGet(state.history, index))
+    end
+    listPush(edit nextHistory, matched)
+    return UiState(history: nextHistory, cursor: listLength(nextHistory) - 1, revision: state.revision + 1, title: state.title)
+  end
+
+  function replaceRoute(state: UiState, matched: RouteMatch) returns UiState effects [alloc]
+  do
+    if state.cursor < 0 or listLength(state.history) == 0
+      return navigate(state, matched)
+    end
+    var nextHistory = listClone(state.history)
+    let _ = listSet(edit nextHistory, state.cursor, matched)
+    return UiState(history: nextHistory, cursor: state.cursor, revision: state.revision + 1, title: state.title)
+  end
+
+  function goBack(state: UiState) returns Result<UiState, RouteError> effects [alloc]
+  do
+    if state.cursor <= 0
+      return Err(RouteError::CannotGoBack)
+    end
+    return Ok(UiState(history: listClone(state.history), cursor: state.cursor - 1, revision: state.revision + 1, title: state.title))
+  end
+
+  function goForward(state: UiState) returns Result<UiState, RouteError> effects [alloc]
+  do
+    if state.cursor < 0 or state.cursor + 1 >= listLength(state.history)
+      return Err(RouteError::CannotGoForward)
+    end
+    return Ok(UiState(history: listClone(state.history), cursor: state.cursor + 1, revision: state.revision + 1, title: state.title))
+  end
+
+  function withTitle(state: UiState, title: String) returns UiState effects [alloc]
+  do
+    return UiState(history: listClone(state.history), cursor: state.cursor, revision: state.revision + 1, title: title)
+  end
+
+  function currentEntry(state: UiState) returns Result<RouteMatch, RouteError>
+  do
+    if state.cursor < 0 or state.cursor >= listLength(state.history)
+      return Err(RouteError::EmptyHistory)
+    end
+    return Ok(listGet(state.history, state.cursor))
+  end
+
+  function canGoBack(state: UiState) returns Bool
+  do
+    return state.cursor > 0
+  end
+
+  function canGoForward(state: UiState) returns Bool
+  do
+    return state.cursor >= 0 and state.cursor + 1 < listLength(state.history)
+  end
+end

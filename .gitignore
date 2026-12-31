@@ -1,0 +1,21 @@
+# Spur compiler caches and build outputs
+.spur-cache/
+*.ll
+*.bc
+*.o
+*.a
+*.wasm
+
+# Mobile / Xcode / Gradle build outputs
+**/build/
+*.xcframework/
+*.app/
+*.apk
+*.aab
+.gradle/
+local.properties
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~

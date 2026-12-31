@@ -1,0 +1,216 @@
+namespace spur.ui.router
+  private function buildSampleRouter() returns Result<Router, RouteError> effects [alloc]
+  do
+    let r0 = newRouter()
+    let r1 = try registerRoute(r0, RouteDefinition(name: "home", pattern: "/"))
+    let r2 = try registerRoute(r1, RouteDefinition(name: "user_detail", pattern: "/users/:userId/posts/:postId"))
+    let r3 = try registerRoute(r2, RouteDefinition(name: "docs", pattern: "/docs/*slug"))
+    return Ok(r3)
+  end
+
+  test "spur.ui.router matches static, parameterized, wildcard, and query routes" effects [alloc]
+  do
+    match buildSampleRouter()
+      case Err(_)
+        assert(false)
+      case Ok(router)
+        match matchRoute(router, "/")
+          case Err(_)
+            assert(false)
+          case Ok(home)
+            assertEq(home.name, "home")
+            assertEq(home.path, "/")
+            assertEq(listLength(home.params), 0)
+        end
+
+        match matchRoute(router, "/users/42/posts/hello-spur?tab=comments&draft")
+          case Err(_)
+            assert(false)
+          case Ok(matched)
+            assertEq(matched.name, "user_detail")
+            assertEq(matched.path, "/users/42/posts/hello-spur")
+            match lookupParam(matched.params, "userId")
+              case Some(v)
+                assertEq(v, "42")
+              case None
+                assert(false)
+            end
+            match lookupParam(matched.params, "postId")
+              case Some(v)
+                assertEq(v, "hello-spur")
+              case None
+                assert(false)
+            end
+            match lookupParam(matched.query, "tab")
+              case Some(v)
+                assertEq(v, "comments")
+              case None
+                assert(false)
+            end
+            match lookupParam(matched.query, "draft")
+              case Some(v)
+                assertEq(v, "")
+              case None
+                assert(false)
+            end
+            match lookupParam(matched.query, "missing")
+              case Some(_)
+                assert(false)
+              case None
+                assert(true)
+            end
+        end
+
+        match matchRoute(router, "/docs/ui/mobile/metal?v=3")
+          case Err(_)
+            assert(false)
+          case Ok(docs)
+            assertEq(docs.name, "docs")
+            match lookupParam(docs.params, "slug")
+              case Some(v)
+                assertEq(v, "ui/mobile/metal")
+              case None
+                assert(false)
+            end
+            match lookupParam(docs.query, "v")
+              case Some(v)
+                assertEq(v, "3")
+              case None
+                assert(false)
+            end
+        end
+
+        match matchRoute(router, "/unknown/path")
+          case Ok(_)
+            assert(false)
+          case Err(err)
+            assert(err == RouteError::NotFound)
+        end
+    end
+  end
+
+  test "spur.ui.router rejects invalid paths, empty patterns, and duplicate routes" effects [alloc]
+  do
+    let r0 = newRouter()
+    match registerRoute(r0, RouteDefinition(name: "", pattern: "/home"))
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assert(err == RouteError::EmptyPattern)
+    end
+
+    match registerRoute(r0, RouteDefinition(name: "rel", pattern: "relative/path"))
+      case Ok(_)
+        assert(false)
+      case Err(err)
+        assert(err == RouteError::InvalidPath)
+    end
+
+    match registerRoute(r0, RouteDefinition(name: "home", pattern: "/"))
+      case Err(_)
+        assert(false)
+      case Ok(r1)
+        match registerRoute(r1, RouteDefinition(name: "home", pattern: "/other"))
+          case Ok(_)
+            assert(false)
+          case Err(err)
+            assert(err == RouteError::DuplicateRoute)
+        end
+        match registerRoute(r1, RouteDefinition(name: "other", pattern: "/"))
+          case Ok(_)
+            assert(false)
+          case Err(err)
+            assert(err == RouteError::DuplicateRoute)
+        end
+        match matchRoute(r1, "no-leading-slash")
+          case Ok(_)
+            assert(false)
+          case Err(err)
+            assert(err == RouteError::InvalidPath)
+        end
+    end
+  end
+
+  test "spur.ui.router CoW UiState preserves prior snapshots across navigate, back, forward, and replace" effects [alloc]
+  do
+    match buildSampleRouter()
+      case Err(_)
+        assert(false)
+      case Ok(router)
+        let s0 = newUiState("Spur App")
+        assertEq(listLength(s0.history), 0)
+        assert(not canGoBack(s0))
+        assert(not canGoForward(s0))
+
+        match currentEntry(s0)
+          case Ok(_)
+            assert(false)
+          case Err(err)
+            assert(err == RouteError::EmptyHistory)
+        end
+
+        match matchRoute(router, "/")
+          case Err(_)
+            assert(false)
+          case Ok(home)
+            let s1 = navigate(s0, home)
+            assertEq(listLength(s0.history), 0)
+            assertEq(listLength(s1.history), 1)
+            assertEq(s1.revision, 1)
+
+            match matchRoute(router, "/users/7/posts/intro")
+              case Err(_)
+                assert(false)
+              case Ok(user)
+                let s2 = navigate(s1, user)
+                assertEq(listLength(s1.history), 1)
+                assertEq(listLength(s2.history), 2)
+                assert(canGoBack(s2))
+                assert(not canGoForward(s2))
+
+                match goBack(s2)
+                  case Err(_)
+                    assert(false)
+                  case Ok(s3)
+                    assert(not canGoBack(s3))
+                    assert(canGoForward(s3))
+                    assertEq(s2.cursor, 1)
+                    assertEq(s3.cursor, 0)
+
+                    match matchRoute(router, "/docs/getting-started")
+                      case Err(_)
+                        assert(false)
+                      case Ok(docs)
+                        let s4 = navigate(s3, docs)
+                        assertEq(listLength(s4.history), 2)
+                        assert(not canGoForward(s4))
+                        let s5 = replaceRoute(s4, home)
+                        let s6 = withTitle(s5, "Home Screen")
+                        assertEq(s4.title, "Spur App")
+                        assertEq(s6.title, "Home Screen")
+                        assertEq(s6.revision, s4.revision + 2)
+                        match currentEntry(s6)
+                          case Err(_)
+                            assert(false)
+                          case Ok(entry)
+                            assertEq(entry.name, "home")
+                        end
+                    end
+
+                    match goForward(s3)
+                      case Err(_)
+                        assert(false)
+                      case Ok(sFwd)
+                        match currentEntry(sFwd)
+                          case Err(_)
+                            assert(false)
+                          case Ok(entry)
+                            assertEq(entry.name, "user_detail")
+                        end
+                    end
+                end
+            end
+        end
+    end
+  end
+end

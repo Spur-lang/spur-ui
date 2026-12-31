@@ -1,0 +1,12 @@
+package spur_ui "0.1.0"
+  namespace "spur.ui"
+  description "Unified cross-platform Web, Desktop, and Mobile UI and routing framework built on spur-gfx"
+  license "MIT"
+  use spur::gfx "0.1.0"
+  sources [
+    "src/ui/router.spur",
+    "packages/spur-mobile/manifest.spur",
+    "packages/spur-mobile/bundler.spur",
+  ]
+  effects [alloc]
+end

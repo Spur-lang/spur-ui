@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  spur-ui:
+    name: spur-ui format, check, and native tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Spur sources if spur3 toolchain is installed
+        run: |
+          if ! command -v spur3 >/dev/null 2>&1; then
+            echo "spur3 not preinstalled on runner; skipping native Spur check until release artifact download is configured."
+            exit 0
+          fi
+          STDLIB_FLAG=""
+          if [ -n "${SPUR_STDLIB:-}" ]; then
+            STDLIB_FLAG="--stdlib=${SPUR_STDLIB}"
+          fi
+          spur3 fmt --check src/ui/*.spur packages/spur-mobile/*.spur
+          spur3 check ${STDLIB_FLAG} src/ui/*.spur
+          spur3 check ${STDLIB_FLAG} packages/spur-mobile/*.spur
+          spur3 test --native ${STDLIB_FLAG} src/ui/*.spur
+          spur3 test --native ${STDLIB_FLAG} packages/spur-mobile/*.spur
