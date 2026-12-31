@@ -129,10 +129,12 @@ See full runnable apps with tests in [`examples/counter_app.spur`](examples/coun
 # Scaffold a starter Spur UI app (app.spur)
 node packages/spur-ui-web/cli.mjs init ./my-app --title "My Spur App"
 
-# Build & atomically stage a static web SPA bundle (index.html, 404.html, _redirects, web-manifest.json, app.wasm, spur-ui-web/*)
+# Build & atomically stage a static web SPA bundle (index.html, 404.html, _redirects, web-manifest.json, app.wasm, app.wasm.mjs, spur-ui-web/*)
 # Automatically detects exported spurAppInit/spurAppEvent (*Bin / salApp*) entrypoints, passes `--release --size --entry ...`
-# for call-graph tree-shaking (~70% smaller WASM), and reports raw + gzip KB sizes.
-# Override detected entrypoints with repeatable `--entry NS::FN` or pass `--no-tree-shake` to disable.
+# for call-graph tree-shaking + trimmed JS bridge (~200 KB raw / ~39 KB gzip .wasm, ~0.7 KB .wasm.mjs on counter_app),
+# and reports raw + gzip KB sizes for both app.wasm and app.wasm.mjs.
+# Override detected entrypoints with repeatable `--entry NS::FN`, disable tree-shaking with `--no-tree-shake`,
+# or control Binaryen `wasm-opt -Oz` post-processing via `--wasm-opt` / `--no-wasm-opt`.
 node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --out ./dist --title "My Spur App"
 
 # Zero-FOUC build-time SSR prerendering directly from compiled WASM (emits #app HTML + <style data-spur-ssr-sheet="1">)

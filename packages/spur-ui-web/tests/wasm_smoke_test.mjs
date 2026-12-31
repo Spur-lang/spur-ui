@@ -43,6 +43,16 @@ function resolveSpur3Bin() {
   );
 }
 
+function detectWasmOptWave(spur3Bin) {
+  const probe = spawnSync(
+    spur3Bin,
+    ["build", "--target", "wasm", "--wasm-opt", "--no-wasm-opt"],
+    { cwd: os.tmpdir(), encoding: "utf8" },
+  );
+  const combined = `${probe.stdout ?? ""}\n${probe.stderr ?? ""}`;
+  return /conflicting flags:\s*--wasm-opt and --no-wasm-opt/.test(combined);
+}
+
 function resolveStdlibDir() {
   const candidates = [
     process.env.SPUR_STDLIB,
@@ -107,10 +117,51 @@ function buildWasm({ spur3Bin, stdlibDir, libFiles, entryFile, outWasmPath }) {
   const wasmBuf = fs.readFileSync(outWasmPath);
   assert.ok(wasmBuf.length > 0, `Expected non-empty WASM artifact: ${outWasmPath}`);
   assert.ok(fs.existsSync(loaderPath), `Expected JS bridge artifact: ${loaderPath}`);
-  assert.ok(fs.statSync(loaderPath).size > 0, `Expected non-empty JS bridge artifact: ${loaderPath}`);
+  const loaderBuf = fs.readFileSync(loaderPath);
+  assert.ok(loaderBuf.length > 0, `Expected non-empty JS bridge artifact: ${loaderPath}`);
   const rawBytes = wasmBuf.length;
   const gzipBytes = zlib.gzipSync(wasmBuf, { level: 9 }).length;
-  return { wasmPath: outWasmPath, loaderPath, rawBytes, gzipBytes, entries };
+  const loaderRawBytes = loaderBuf.length;
+  const loaderGzipBytes = zlib.gzipSync(loaderBuf, { level: 9 }).length;
+  return { wasmPath: outWasmPath, loaderPath, rawBytes, gzipBytes, loaderRawBytes, loaderGzipBytes, entries };
+}
+
+function logAndCheckSizes({
+  label,
+  rawBytes,
+  gzipBytes,
+  loaderRawBytes,
+  loaderGzipBytes,
+  hasWasmOptWave,
+  limits,
+}) {
+  const rawKb = (rawBytes / 1024).toFixed(1);
+  const gzipKb = (gzipBytes / 1024).toFixed(1);
+  const loaderRawKb = (loaderRawBytes / 1024).toFixed(1);
+  const loaderGzipKb = (loaderGzipBytes / 1024).toFixed(1);
+  console.log(`  ${label}.wasm: ${rawKb} KB raw (${rawBytes} B), ${gzipKb} KB gzip (${gzipBytes} B)`);
+  console.log(`  ${label}.wasm.mjs: ${loaderRawKb} KB raw (${loaderRawBytes} B), ${loaderGzipKb} KB gzip (${loaderGzipBytes} B)`);
+
+  const maxRawKb = hasWasmOptWave ? limits.strictRawKb : limits.legacyRawKb;
+  const maxGzipKb = hasWasmOptWave ? limits.strictGzipKb : limits.legacyGzipKb;
+  assert.ok(
+    rawBytes < maxRawKb * 1024,
+    `${label}.wasm raw size ${rawKb} KB must be < ${maxRawKb} KB (tree-shaking/WASM size regression?)`,
+  );
+  assert.ok(
+    gzipBytes < maxGzipKb * 1024,
+    `${label}.wasm gzip size ${gzipKb} KB must be < ${maxGzipKb} KB (tree-shaking/WASM size regression?)`,
+  );
+  if (hasWasmOptWave) {
+    assert.ok(
+      loaderRawBytes < 15 * 1024,
+      `${label}.wasm.mjs raw size ${loaderRawKb} KB must be < 15 KB (trimmed-export regression?)`,
+    );
+    assert.ok(
+      loaderGzipBytes < 5 * 1024,
+      `${label}.wasm.mjs gzip size ${loaderGzipKb} KB must be < 5 KB (trimmed-export regression?)`,
+    );
+  }
 }
 
 function createFakeBrowserEnv(href = "https://app.example/") {
@@ -187,21 +238,25 @@ function assertZeroLiveBlocks(app, label) {
   assert.strictEqual(count, 0n, `${label}: expected spur_live_blocks() === 0n, got ${count}`);
 }
 
-async function runCounterSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+async function runCounterSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave }) {
   const entryFile = path.join(EXAMPLES_DIR, "counter_app.spur");
   const outWasmPath = path.join(tmpDir, "counter.wasm");
-  const { wasmPath, loaderPath, rawBytes, gzipBytes } = buildWasm({
+  const { wasmPath, loaderPath, rawBytes, gzipBytes, loaderRawBytes, loaderGzipBytes } = buildWasm({
     spur3Bin,
     stdlibDir,
     libFiles,
     entryFile,
     outWasmPath,
   });
-  const rawKb = (rawBytes / 1024).toFixed(1);
-  const gzipKb = (gzipBytes / 1024).toFixed(1);
-  console.log(`  counter_app.wasm: ${rawKb} KB raw (${rawBytes} B), ${gzipKb} KB gzip (${gzipBytes} B)`);
-  assert.ok(rawBytes < 300 * 1024, `counter_app.wasm raw size ${rawKb} KB must be < 300 KB (tree-shaking regression?)`);
-  assert.ok(gzipBytes < 60 * 1024, `counter_app.wasm gzip size ${gzipKb} KB must be < 60 KB (tree-shaking regression?)`);
+  logAndCheckSizes({
+    label: "counter_app",
+    rawBytes,
+    gzipBytes,
+    loaderRawBytes,
+    loaderGzipBytes,
+    hasWasmOptWave,
+    limits: { strictRawKb: 220, strictGzipKb: 45, legacyRawKb: 250, legacyGzipKb: 50 },
+  });
 
   const distDir = path.join(tmpDir, "counter-dist");
   const staged = stageWebDist({
@@ -287,19 +342,25 @@ async function runCounterSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
   assertZeroLiveBlocks(app, "counter_app");
 }
 
-async function runCustomStudioSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+async function runCustomStudioSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave }) {
   const entryFile = path.join(EXAMPLES_DIR, "custom_studio_app.spur");
   const outWasmPath = path.join(tmpDir, "custom_studio.wasm");
-  const { wasmPath, loaderPath, rawBytes, gzipBytes } = buildWasm({
+  const { wasmPath, loaderPath, rawBytes, gzipBytes, loaderRawBytes, loaderGzipBytes } = buildWasm({
     spur3Bin,
     stdlibDir,
     libFiles,
     entryFile,
     outWasmPath,
   });
-  console.log(
-    `  custom_studio_app.wasm: ${(rawBytes / 1024).toFixed(1)} KB raw (${rawBytes} B), ${(gzipBytes / 1024).toFixed(1)} KB gzip (${gzipBytes} B)`,
-  );
+  logAndCheckSizes({
+    label: "custom_studio_app",
+    rawBytes,
+    gzipBytes,
+    loaderRawBytes,
+    loaderGzipBytes,
+    hasWasmOptWave,
+    limits: { strictRawKb: 265, strictGzipKb: 58, legacyRawKb: 300, legacyGzipKb: 65 },
+  });
 
   const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
   const { fetchImpl, importImpl } = createDiskLoader(
@@ -453,7 +514,7 @@ async function runZeroFoucSsrHydrationSmokeTest({ spur3Bin, stdlibDir, libFiles,
   assertZeroLiveBlocks(app, "custom_studio_ssr");
 }
 
-async function runBinaryPatchTransportSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir }) {
+async function runBinaryPatchTransportSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave }) {
   const entryFile = path.join(tmpDir, "bin_counter_app.spur");
   const binAppSource = `namespace smoke.bin_counter
   use spur::ui
@@ -512,16 +573,22 @@ end
   fs.writeFileSync(entryFile, binAppSource, "utf8");
 
   const outWasmPath = path.join(tmpDir, "bin_counter.wasm");
-  const { wasmPath, loaderPath, rawBytes, gzipBytes } = buildWasm({
+  const { wasmPath, loaderPath, rawBytes, gzipBytes, loaderRawBytes, loaderGzipBytes } = buildWasm({
     spur3Bin,
     stdlibDir,
     libFiles,
     entryFile,
     outWasmPath,
   });
-  console.log(
-    `  bin_counter_app.wasm: ${(rawBytes / 1024).toFixed(1)} KB raw (${rawBytes} B), ${(gzipBytes / 1024).toFixed(1)} KB gzip (${gzipBytes} B)`,
-  );
+  logAndCheckSizes({
+    label: "bin_counter_app",
+    rawBytes,
+    gzipBytes,
+    loaderRawBytes,
+    loaderGzipBytes,
+    hasWasmOptWave,
+    limits: { strictRawKb: 230, strictGzipKb: 48, legacyRawKb: 260, legacyGzipKb: 55 },
+  });
 
   const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
   const { fetchImpl, importImpl } = createDiskLoader(
@@ -576,6 +643,12 @@ end
 const spur3Bin = resolveSpur3Bin();
 const stdlibDir = resolveStdlibDir();
 const libFiles = collectUiLibFiles();
+const hasWasmOptWave = detectWasmOptWave(spur3Bin);
+console.log(
+  hasWasmOptWave
+    ? "spur3 mode: trimmed-export / --wasm-opt wave (enforcing strict .wasm and .wasm.mjs bounds)"
+    : "spur3 mode: legacy seed-v1 (pre-wasm-opt wave; enforcing CI-safe .wasm bounds)",
+);
 
 const tests = [
   ["examples/counter_app.spur WASM + stageWebDist + mountSpurApp", runCounterSmokeTest],
@@ -589,7 +662,7 @@ let failed = 0;
 try {
   for (const [name, fn] of tests) {
     try {
-      await fn({ spur3Bin, stdlibDir, libFiles, tmpDir });
+      await fn({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave });
       console.log(`PASS ${name}`);
     } catch (err) {
       failed += 1;

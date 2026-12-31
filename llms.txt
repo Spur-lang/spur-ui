@@ -138,7 +138,7 @@ Follow these 8 rules strictly when writing or editing Spur3 code for `spur-ui`:
 ## CLI & Verification Commands
 
 ```bash
-# Scaffold, build (auto --release --size --entry tree-shaking + raw/gzip KB report, optional --prerender / --bundle --gzip), and serve a web SPA
+# Scaffold, build (auto --release --size --entry tree-shaking + raw/gzip KB report for app.wasm & app.wasm.mjs; optional --wasm-opt/--no-wasm-opt, --prerender, --bundle --gzip), and serve a web SPA
 node packages/spur-ui-web/cli.mjs init ./my-app --title "My Spur App"
 node packages/spur-ui-web/cli.mjs build --entry ./my-app/app.spur --stdlib /path/to/spur/stdlib --prerender --routes /,/docs --bundle --gzip --out ./dist --title "My Spur App"
 node packages/spur-ui-web/cli.mjs dev ./dist --port 4173

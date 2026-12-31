@@ -849,6 +849,7 @@ export function parseArgs(argv) {
     entry: "",
     appEntries: [],
     treeShake: true,
+    wasmOpt: null,
     title: "Spur App",
     base: "/",
     description: "",
@@ -910,6 +911,20 @@ export function parseArgs(argv) {
       }
       case "--no-tree-shake":
         opts.treeShake = false;
+        i += 1;
+        break;
+      case "--wasm-opt":
+        if (opts.wasmOpt === false) {
+          throw new Error("conflicting flags: --wasm-opt and --no-wasm-opt");
+        }
+        opts.wasmOpt = true;
+        i += 1;
+        break;
+      case "--no-wasm-opt":
+        if (opts.wasmOpt === true) {
+          throw new Error("conflicting flags: --wasm-opt and --no-wasm-opt");
+        }
+        opts.wasmOpt = false;
         i += 1;
         break;
       case "--title":
@@ -1023,6 +1038,8 @@ Common options:
   --entry FILE.spur    Spur source entry for \`build\`
   --entry NS::FN       WASM tree-shaking entrypoint name (repeatable; auto-detected by default)
   --no-tree-shake      Disable automatic \`--release --size --entry ...\` call-graph tree-shaking
+  --wasm-opt           Require Binaryen \`wasm-opt -Oz\` post-pass via spur3 (fails if missing)
+  --no-wasm-opt        Skip automatic Binaryen \`wasm-opt -Oz\` post-pass in spur3
   --title TITLE        Page <title> (default: Spur App)
   --base PATH          <base href> path starting/ending with / (default: /)
   --description TEXT   Optional <meta name="description">
@@ -1091,6 +1108,8 @@ async function runCli(argv) {
             spurArgs.push("--entry", fnEntry);
           }
         }
+        if (opts.wasmOpt === true) spurArgs.push("--wasm-opt");
+        else if (opts.wasmOpt === false) spurArgs.push("--no-wasm-opt");
         if (opts.stdlib) spurArgs.push(`--stdlib=${opts.stdlib}`);
         spurArgs.push("-o", targetWasm, entry);
         const result = spawnSync(opts.spurBin, spurArgs, { stdio: "inherit" });
@@ -1160,6 +1179,13 @@ async function runCli(argv) {
         const gzipBytes = zlib.gzipSync(wasmBytes, { level: 9 }).length;
         const gzipKb = (gzipBytes / 1024).toFixed(1);
         sizeSuffix += `, app.wasm: ${rawKb} KB raw / ${gzipKb} KB gzip`;
+      }
+      if (staged.manifest.app.loader_bytes > 0) {
+        const loaderBytes = fs.readFileSync(path.join(staged.outDir, "app.wasm.mjs"));
+        const rawKb = (loaderBytes.length / 1024).toFixed(1);
+        const gzipBytes = zlib.gzipSync(loaderBytes, { level: 9 }).length;
+        const gzipKb = (gzipBytes / 1024).toFixed(1);
+        sizeSuffix += `, app.wasm.mjs: ${rawKb} KB raw / ${gzipKb} KB gzip`;
       }
       if (staged.gzipFiles.length > 0) {
         sizeSuffix += `, ${staged.gzipFiles.length} .gz file(s)`;

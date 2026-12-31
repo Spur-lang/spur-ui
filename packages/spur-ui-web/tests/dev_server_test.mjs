@@ -365,6 +365,22 @@ const cases = [
       const noShakeOpts = parseArgs(["build", "app.spur", "--no-tree-shake"]);
       assert.deepEqual(noShakeOpts.positionals, ["app.spur"]);
       assert.equal(noShakeOpts.treeShake, false);
+      assert.equal(noShakeOpts.wasmOpt, null);
+
+      const wasmOptOn = parseArgs(["build", "--entry", "app.spur", "--wasm-opt"]);
+      assert.equal(wasmOptOn.wasmOpt, true);
+
+      const wasmOptOff = parseArgs(["build", "--entry", "app.spur", "--no-wasm-opt"]);
+      assert.equal(wasmOptOff.wasmOpt, false);
+
+      assert.throws(
+        () => parseArgs(["build", "--entry", "app.spur", "--wasm-opt", "--no-wasm-opt"]),
+        /conflicting flags/i,
+      );
+      assert.throws(
+        () => parseArgs(["build", "--entry", "app.spur", "--no-wasm-opt", "--wasm-opt"]),
+        /conflicting flags/i,
+      );
     },
   },
   {
