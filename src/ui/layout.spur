@@ -1,0 +1,227 @@
+namespace spur.ui.layout
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  choice Layer
+    Base
+    Sticky
+    Dropdown
+    Overlay
+    Modal
+    Toast
+  end
+
+  function layerZ(layer: Layer) returns Int
+  do
+    return match layer
+      case Layer::Base
+        0
+      case Layer::Sticky
+        20
+      case Layer::Dropdown
+        40
+      case Layer::Overlay
+        60
+      case Layer::Modal
+        80
+      case Layer::Toast
+        100
+    end
+  end
+
+  function sxLayer(p: StylePatch, layer: Layer) returns StylePatch
+  do
+    return sxZ(p, layerZ(layer))
+  end
+
+  function sxFillWidth(p: StylePatch) returns StylePatch
+  do
+    return sxWidth(p, lenPct(100))
+  end
+
+  function sxFillHeight(p: StylePatch) returns StylePatch
+  do
+    return sxHeight(p, lenPct(100))
+  end
+
+  function sxFill(p: StylePatch) returns StylePatch
+  do
+    return sxSize(p, lenPct(100), lenPct(100))
+  end
+
+  function sxFullScreen(p: StylePatch) returns StylePatch
+  do
+    return sxSize(p, lenPct(100), lenDvh(100))
+  end
+
+  function sxHug(p: StylePatch) returns StylePatch
+  do
+    return sxSize(p, lenFit(), lenFit())
+  end
+
+  function sxFixed(p: StylePatch, wPx: Int, hPx: Int) returns StylePatch
+  do
+    return sxSize(p, lenPx(wPx), lenPx(hPx))
+  end
+
+  function sxSquare(p: StylePatch, px: Int) returns StylePatch
+  do
+    return sxSize(p, lenPx(px), lenPx(px))
+  end
+
+  function sxFrostedGlass(p: StylePatch) returns StylePatch
+  do
+    var out = sxBg(p, colorToken("glass"))
+    out = sxBackdropBlur(out, 16)
+    return sxBorder(out, 1, UiBorderStyle::Solid, colorToken("border"))
+  end
+
+  function sxGlassSurface(p: StylePatch) returns StylePatch
+  do
+    var out = sxFrostedGlass(p)
+    out = sxRadiusPx(out, 16)
+    out = sxPadXY(out, lenPx(20), lenPx(16))
+    return sxShadow(out, UiShadow::Md)
+  end
+
+  function sxInteractiveCard() returns ResponsiveStyle
+  do
+    let base = sxTransition(sxCursor(sxEmpty(), UiCursor::Pointer), UiTransition::Spring)
+    var hov = sxBorder(sxEmpty(), 1, UiBorderStyle::Solid, colorToken("border-strong"))
+    hov = sxShadow(hov, UiShadow::Lg)
+    hov.hasTy = true
+    hov.ty = -3
+    let act = sxScale(sxEmpty(), 99)
+    return rsActive(rsHover(rsOf(base), hov), act)
+  end
+
+  function sxInteractiveButton() returns ResponsiveStyle
+  do
+    let base = sxTransition(sxCursor(sxEmpty(), UiCursor::Pointer), UiTransition::Fast)
+    let hov = sxScale(sxEmpty(), 102)
+    let act = sxScale(sxEmpty(), 97)
+    return rsActive(rsHover(rsOf(base), hov), act)
+  end
+
+  function rsHideOnMobile(base: StylePatch) returns ResponsiveStyle
+  do
+    let shown = if base.display == UiDisplay::Unset
+      UiDisplay::Block
+    else
+      base.display
+    end
+    let hiddenBase = sxDisplay(base, UiDisplay::Hidden)
+    let shownMd = sxDisplay(sxEmpty(), shown)
+    return rsMd(rsOf(hiddenBase), shownMd)
+  end
+
+  function rsShowOnMobileOnly(base: StylePatch) returns ResponsiveStyle
+  do
+    let shown = if base.display == UiDisplay::Unset
+      UiDisplay::Block
+    else
+      base.display
+    end
+    let visibleBase = sxDisplay(base, shown)
+    let hiddenMd = sxDisplay(sxEmpty(), UiDisplay::Hidden)
+    return rsMd(rsOf(visibleBase), hiddenMd)
+  end
+
+  function rsStackToRow() returns ResponsiveStyle
+  do
+    let base = sxDisplay(sxEmpty(), UiDisplay::FlexCol)
+    let md = sxDisplay(sxEmpty(), UiDisplay::FlexRow)
+    return rsMd(rsOf(base), md)
+  end
+
+  function rsResponsiveCols(baseCols: Int, mdCols: Int, lgCols: Int) returns ResponsiveStyle
+  do
+    let base = sxCols(sxDisplay(sxEmpty(), UiDisplay::Grid), baseCols)
+    let md = sxCols(sxEmpty(), mdCols)
+    let lg = sxCols(sxEmpty(), lgCols)
+    return rsLg(rsMd(rsOf(base), md), lg)
+  end
+
+  function responsiveGrid(
+    edit tree: UiTree,
+    baseCols: Int,
+    mdCols: Int,
+    lgCols: Int,
+    gap: Space,
+    children: List<Int>
+  ) returns Int
+    effects [alloc]
+  do
+    let node = grid(edit tree, baseCols, styleGap(defaultStyle(), gap))
+    let _ = setCustomStyle(edit tree, node, rsResponsiveCols(baseCols, mdCols, lgCols))
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function responsiveStack(edit tree: UiTree, gap: Space, children: List<Int>) returns Int effects [alloc]
+  do
+    let node = col(edit tree, styleGap(defaultStyle(), gap))
+    let _ = setCustomStyle(edit tree, node, rsStackToRow())
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function stickyHeader(edit tree: UiTree, child: Int) returns Int effects [alloc]
+  do
+    let node = box(edit tree, defaultStyle())
+    var p = sxStickyTop(sxEmpty(), lenPx(0))
+    p = sxLayer(p, Layer::Sticky)
+    p = sxFrostedGlass(p)
+    p = sxFillWidth(p)
+    p = sxPadXY(p, lenPx(20), lenPx(12))
+    let _ = setPatch(edit tree, node, p)
+    let _ = addChild(edit tree, node, child)
+    return node
+  end
+
+  function styledBox(edit tree: UiTree, rs: ResponsiveStyle, children: List<Int>) returns Int effects [alloc]
+  do
+    let node = box(edit tree, defaultStyle())
+    let _ = setCustomStyle(edit tree, node, rs)
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function styledCard(edit tree: UiTree, rs: ResponsiveStyle, children: List<Int>) returns Int effects [alloc]
+  do
+    let node = col(edit tree, cardStyle())
+    let _ = setCustomStyle(edit tree, node, rs)
+    let _ = addChildren(edit tree, node, children)
+    return node
+  end
+
+  function styledButton(edit tree: UiTree, id: String, label: String, rs: ResponsiveStyle) returns Int effects [alloc]
+  do
+    let node = button(edit tree, id, label, buttonPrimaryStyle())
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function styledText(edit tree: UiTree, content: String, rs: ResponsiveStyle) returns Int effects [alloc]
+  do
+    let node = text(edit tree, content, defaultStyle())
+    let _ = setCustomStyle(edit tree, node, rs)
+    return node
+  end
+
+  function toastBanner(edit tree: UiTree, title: String, message: String, tone: Tone, dismissId: String) returns Int
+    effects [alloc]
+  do
+    let node = alertBanner(edit tree, title, message, tone, dismissId)
+    var p = sxPosition(sxEmpty(), UiPosition::Fixed, UiLength::Unset, lenPx(20), lenPx(20), UiLength::Unset)
+    p = sxLayer(p, Layer::Toast)
+    p = sxShadow(p, UiShadow::Lg)
+    p = sxTransition(p, UiTransition::Normal)
+    p = sxMinMax(p, lenPx(260), lenPx(420), UiLength::Unset, UiLength::Unset)
+    let _ = setPatch(edit tree, node, p)
+    return node
+  end
+end

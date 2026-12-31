@@ -1,0 +1,390 @@
+namespace examples.custom_studio
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::components
+
+  use spur::ui::app
+
+  use spur::ui::theme
+
+  use spur::ui::layout
+
+  use spur::ui::icons
+
+  use spur::ui::testing
+
+  record StudioState
+    preset: String
+    accent: String
+    showToast: Bool
+  end
+
+  private function defaultStudioState() returns StudioState
+  do
+    return StudioState(preset: "neutral-dark", accent: "default", showToast: true)
+  end
+
+  private function encodeState(st: StudioState) returns String effects [alloc]
+  do
+    let flag = if st.showToast
+      "1"
+    else
+      "0"
+    end
+    return stringConcat(stringConcat(st.preset, "|"), stringConcat(stringConcat(st.accent, "|"), flag))
+  end
+
+  private function parseState(raw: String) returns StudioState effects [alloc]
+  do
+    let n = stringLength(raw)
+    var p1 = -1
+    var p2 = -1
+    for i in 0..n
+      if stringByteAt(raw, i) == 124
+        if p1 < 0
+          p1 = i
+        else if p2 < 0
+          p2 = i
+        end
+      end
+    end
+    if p1 < 0 or p2 < 0
+      return defaultStudioState()
+    end
+    return StudioState(
+      preset: stringSlice(raw, 0, p1),
+      accent: stringSlice(raw, p1 + 1, p2),
+      showToast: stringSlice(raw, p2 + 1, n) != "0",
+    )
+  end
+
+  private function presetTheme(preset: String) returns UiTheme
+  do
+    if preset == "neutral-light"
+      return themeNeutralLight()
+    end
+    if preset == "midnight"
+      return themeMidnight()
+    end
+    if preset == "forest"
+      return themeForest()
+    end
+    if preset == "rose"
+      return themeRose()
+    end
+    if preset == "high-contrast"
+      return themeHighContrast()
+    end
+    if preset == "apollo-dark"
+      return themeApolloDark()
+    end
+    if preset == "apollo-light"
+      return themeApolloLight()
+    end
+    return themeNeutralDark()
+  end
+
+  private function presetLabel(preset: String) returns String
+  do
+    if preset == "neutral-light"
+      return "Neutral Light"
+    end
+    if preset == "midnight"
+      return "Midnight"
+    end
+    if preset == "forest"
+      return "Forest"
+    end
+    if preset == "rose"
+      return "Rose"
+    end
+    if preset == "high-contrast"
+      return "High Contrast"
+    end
+    if preset == "apollo-dark"
+      return "Apollo Dark"
+    end
+    if preset == "apollo-light"
+      return "Apollo Light"
+    end
+    return "Neutral Dark"
+  end
+
+  private function accentHex(accent: String) returns String
+  do
+    if accent == "blue"
+      return "#3b82f6"
+    end
+    if accent == "pink"
+      return "#ec4899"
+    end
+    if accent == "emerald"
+      return "#10b981"
+    end
+    if accent == "amber"
+      return "#f59e0b"
+    end
+    if accent == "violet"
+      return "#8b5cf6"
+    end
+    return ""
+  end
+
+  private function buildActiveTheme(st: StudioState) returns UiTheme
+  do
+    var th = presetTheme(st.preset)
+    let hex = accentHex(st.accent)
+    if stringLength(hex) > 0
+      th.primary = hex
+      th.focus = hex
+      th.accent = hex
+    end
+    return th
+  end
+
+  private function stepStudio(st: StudioState, rawEvent: String) returns StudioState effects [alloc]
+  do
+    let ev = match decodeEvent(rawEvent)
+      case Ok(e)
+        e
+      case Err(_)
+        return st
+    end
+    if ev.kind != UiEventKind::Click
+      return st
+    end
+    var next = st
+    if ev.id == "dismiss-toast"
+      next.showToast = false
+      return next
+    end
+    if ev.id == "accent-reset"
+      next.accent = "default"
+      next.showToast = true
+      return next
+    end
+    if ev.id == "cta-midnight"
+      next.preset = "midnight"
+      next.showToast = true
+      return next
+    end
+    if ev.id == "cta-pink"
+      next.accent = "pink"
+      next.showToast = true
+      return next
+    end
+    let n = stringLength(ev.id)
+    if n > 6 and stringSlice(ev.id, 0, 6) == "theme-"
+      next.preset = stringSlice(ev.id, 6, n)
+      next.showToast = true
+    else if n > 7 and stringSlice(ev.id, 0, 7) == "accent-"
+      next.accent = stringSlice(ev.id, 7, n)
+      next.showToast = true
+    end
+    return next
+  end
+
+  private function presetBtn(edit tree: UiTree, id: String, label: String, active: Bool) returns Int effects [alloc]
+  do
+    if active
+      return styledButton(edit tree, id, label, sxInteractiveButton())
+    end
+    let btn = ghostButton(edit tree, id, label)
+    let _ = setCustomStyle(edit tree, btn, sxInteractiveButton())
+    return btn
+  end
+
+  private function accentBtn(edit tree: UiTree, id: String, label: String, hex: String, active: Bool) returns Int effects [alloc]
+  do
+    var rs = sxInteractiveButton()
+    var base = sxPadXY(sxRadiusPx(sxFg(sxBg(rs.base, colorHex(hex)), colorHex("#ffffff")), 999), lenPx(14), lenPx(8))
+    base = if active
+      sxBorder(base, 2, UiBorderStyle::Solid, colorToken("fg"))
+    else
+      sxBorder(base, 1, UiBorderStyle::Solid, colorToken("border"))
+    end
+    rs.base = base
+    return styledButton(edit tree, id, label, rs)
+  end
+
+  private function featureCard(edit tree: UiTree, iconNode: Int, title: String, desc: String, tag: String) returns Int
+    effects [alloc]
+  do
+    var topKids: List<Int> = listNew()
+    listPush(edit topKids, iconNode)
+    listPush(edit topKids, pillBadge(edit tree, tag, Tone::Accent))
+    var cardKids: List<Int> = listNew()
+    listPush(edit cardKids, hstackBetween(edit tree, Space::Sm, topKids))
+    listPush(edit cardKids, heading(edit tree, 3, title, styleText(defaultStyle(), TextSize::Lg, FontWeight::Semibold)))
+    listPush(edit cardKids, mutedText(edit tree, desc))
+    return styledCard(edit tree, sxInteractiveCard(), cardKids)
+  end
+
+  private function buildHeader(edit tree: UiTree, st: StudioState, th: UiTheme) returns Int effects [alloc]
+  do
+    var brandKids: List<Int> = listNew()
+    listPush(edit brandKids, iconPalette(edit tree, 22, colorToken("primary")))
+    listPush(edit brandKids, styledText(edit tree, "Spur Custom UI Studio", rsOf(sxFontPx(sxEmpty(), 18))))
+    var badgeKids: List<Int> = listNew()
+    listPush(edit badgeKids, iconSparkles(edit tree, 16, colorToken("accent")))
+    listPush(edit badgeKids, pillBadge(edit tree, presetLabel(st.preset), Tone::Accent))
+    listPush(edit badgeKids, pillBadge(edit tree, th.primary, Tone::Muted))
+    var barKids: List<Int> = listNew()
+    listPush(edit barKids, hstack(edit tree, Space::Sm, brandKids))
+    listPush(edit barKids, hstack(edit tree, Space::Sm, badgeKids))
+    let bar = responsiveStack(edit tree, Space::Md, barKids)
+    return stickyHeader(edit tree, bar)
+  end
+
+  private function buildHero(edit tree: UiTree, st: StudioState, th: UiTheme) returns Int effects [alloc]
+  do
+    var heroPatch = sxGlassSurface(sxEmpty())
+    heroPatch = sxGradient(heroPatch, 135, colorHex(th.primary), colorToken("surface-raised"))
+    heroPatch = sxPadXY(heroPatch, lenPx(28), lenPx(28))
+
+    var heroKids: List<Int> = listNew()
+    listPush(edit heroKids, pillBadge(edit tree, "Zero-CSS Custom Design System", Tone::Accent))
+    listPush(edit heroKids, heading(edit tree, 1, "Design Any Look in Pure Spur", styleText(defaultStyle(), TextSize::Xl3, FontWeight::Bold)))
+    let summary = stringConcat("Active preset: ", stringConcat(presetLabel(st.preset), stringConcat(" | Primary ", th.primary)))
+    listPush(edit heroKids, styledText(edit tree, summary, rsOf(sxFg(sxFontPx(sxEmpty(), 15), colorToken("fg")))))
+    var ctaKids: List<Int> = listNew()
+    listPush(edit ctaKids, styledButton(edit tree, "cta-midnight", "Try Midnight", sxInteractiveButton()))
+    listPush(edit ctaKids, accentBtn(edit tree, "cta-pink", "Brand Pink #ec4899", "#ec4899", st.accent == "pink"))
+    listPush(edit heroKids, hstack(edit tree, Space::Sm, ctaKids))
+    return styledCard(edit tree, rsOf(heroPatch), heroKids)
+  end
+
+  private function buildThemeControls(edit tree: UiTree, st: StudioState) returns Int effects [alloc]
+  do
+    var pBtns: List<Int> = listNew()
+    listPush(edit pBtns, presetBtn(edit tree, "theme-neutral-dark", "Neutral Dark", st.preset == "neutral-dark"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-neutral-light", "Neutral Light", st.preset == "neutral-light"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-midnight", "Midnight", st.preset == "midnight"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-forest", "Forest", st.preset == "forest"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-rose", "Rose", st.preset == "rose"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-high-contrast", "High Contrast", st.preset == "high-contrast"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-apollo-dark", "Apollo Dark", st.preset == "apollo-dark"))
+    listPush(edit pBtns, presetBtn(edit tree, "theme-apollo-light", "Apollo Light", st.preset == "apollo-light"))
+
+    var aBtns: List<Int> = listNew()
+    listPush(edit aBtns, accentBtn(edit tree, "accent-blue", "Blue", "#3b82f6", st.accent == "blue"))
+    listPush(edit aBtns, accentBtn(edit tree, "accent-pink", "Pink", "#ec4899", st.accent == "pink"))
+    listPush(edit aBtns, accentBtn(edit tree, "accent-emerald", "Emerald", "#10b981", st.accent == "emerald"))
+    listPush(edit aBtns, accentBtn(edit tree, "accent-amber", "Amber", "#f59e0b", st.accent == "amber"))
+    listPush(edit aBtns, accentBtn(edit tree, "accent-violet", "Violet", "#8b5cf6", st.accent == "violet"))
+    listPush(edit aBtns, ghostButton(edit tree, "accent-reset", "Preset Default"))
+    let aRow = row(edit tree, styleWrap(styleAlign(styleGap(defaultStyle(), Space::Sm), Align::Center)))
+    let _ = addChildren(edit tree, aRow, aBtns)
+
+    var kids: List<Int> = listNew()
+    listPush(edit kids, heading(edit tree, 3, "8 Built-in Theme Presets", styleText(defaultStyle(), TextSize::Lg, FontWeight::Semibold)))
+    listPush(edit kids, responsiveGrid(edit tree, 2, 4, 4, Space::Sm, pBtns))
+    listPush(edit kids, divider(edit tree, defaultStyle()))
+    listPush(edit kids, heading(edit tree, 3, "Dynamic Brand Accent Override", styleText(defaultStyle(), TextSize::Lg, FontWeight::Semibold)))
+    listPush(edit kids, aRow)
+    return styledCard(edit tree, rsOf(sxGlassSurface(sxEmpty())), kids)
+  end
+
+  private function buildFeatureGrid(edit tree: UiTree) returns Int effects [alloc]
+  do
+    let ico1 = iconLayers(edit tree, 22, colorToken("primary"))
+    let ico2 = iconSliders(edit tree, 22, colorToken("accent"))
+    let ico3 = iconSparkles(edit tree, 22, colorToken("info"))
+    let ico4 = iconPalette(edit tree, 22, colorToken("success"))
+    var cards: List<Int> = listNew()
+    listPush(edit cards, featureCard(edit tree, ico1, "Semantic Layers", "Deterministic elevation from Base to Toast with zero z-index wars.", "Layer"))
+    listPush(edit cards, featureCard(edit tree, ico2, "Typed StylePatch", "Validated colors, gradients, and frosted glass compiled to scoped CSS.", "StylePatch"))
+    listPush(edit cards, featureCard(edit tree, ico3, "Interactive Motion", "Spring hover-lift cards and tactile scaling with zero hand-written CSS.", "Responsive"))
+    listPush(edit cards, featureCard(edit tree, ico4, "Crisp SVG Icons", "Safe 24x24 vector icons styled directly with live theme color tokens.", "SVG"))
+    return responsiveGrid(edit tree, 1, 2, 4, Space::Md, cards)
+  end
+
+  private function populateStudio(edit page: Page, st: StudioState) returns Int effects [alloc]
+  do
+    let th = buildActiveTheme(st)
+    pageWithState(edit page, encodeState(st))
+    pageApplyTheme(edit page, th)
+
+    var shellKids: List<Int> = listNew()
+    listPush(edit shellKids, buildHero(edit page.tree, st, th))
+    listPush(edit shellKids, buildThemeControls(edit page.tree, st))
+    listPush(edit shellKids, buildFeatureGrid(edit page.tree))
+
+    var rootKids: List<Int> = listNew()
+    listPush(edit rootKids, buildHeader(edit page.tree, st, th))
+    listPush(edit rootKids, pageShell(edit page.tree, MaxWidth::Xl, shellKids))
+    if st.showToast
+      let msg = stringConcat("Applied ", stringConcat(presetLabel(st.preset), stringConcat(" (", stringConcat(th.primary, ")"))))
+      listPush(edit rootKids, toastBanner(edit page.tree, "Live Theme Active", msg, Tone::Success, "dismiss-toast"))
+    end
+    return vstack(edit page.tree, Space::Zero, rootKids)
+  end
+
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    let _ = route
+    var page = pageNew("Spur Custom UI Studio")
+    let root = populateStudio(edit page, defaultStudioState())
+    return pageEncode(take page, root)
+  end
+
+  function spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]
+  do
+    let next = stepStudio(parseState(state), rawEvent)
+    var page = pageNew("Spur Custom UI Studio")
+    let root = populateStudio(edit page, next)
+    return pageEncode(take page, root)
+  end
+
+  test "studio init renders neutral dark preset, theme controls, SVG icons, and toast" effects [alloc]
+  do
+    var page = pageNew("Spur Custom UI Studio")
+    let root = populateStudio(edit page, defaultStudioState())
+    let frame = pageFinish(take page, root)
+    assertEq(frame.state, "neutral-dark|default|1")
+    assertEq(hasCmdKind(frame, "set_theme_tokens"), true)
+    assert(hasText(frame.tree, "Spur Custom UI Studio"))
+    assert(hasText(frame.tree, "Neutral Dark"))
+    assert(hasText(frame.tree, "Semantic Layers"))
+    assert(countKind(frame.tree, NodeKind::Svg) >= 6)
+    assert(isSome(findById(frame.tree, "theme-midnight")))
+    assert(isSome(findById(frame.tree, "theme-apollo-dark")))
+    assert(isSome(findById(frame.tree, "accent-pink")))
+    assert(isSome(findById(frame.tree, "dismiss-toast")))
+
+    let wire = spurAppInit("/")
+    assert(stdlib::text::contains(wire, "\"set_theme_tokens\""))
+    assert(stdlib::text::contains(wire, "\"gradient\""))
+    assert(stdlib::text::contains(wire, "\"cols\":4"))
+  end
+
+  test "studio switches presets, applies custom brand accent, and dismisses toast" effects [alloc]
+  do
+    let s1 = stepStudio(defaultStudioState(), clickEventJson("theme-midnight"))
+    assertEq(s1.preset, "midnight")
+    assertEq(buildActiveTheme(s1).primary, "#6366f1")
+
+    let s2 = stepStudio(s1, clickEventJson("accent-pink"))
+    assertEq(s2.preset, "midnight")
+    assertEq(s2.accent, "pink")
+    assertEq(buildActiveTheme(s2).primary, "#ec4899")
+
+    let s3 = stepStudio(s2, clickEventJson("theme-apollo-dark"))
+    assertEq(s3.preset, "apollo-dark")
+    let s4 = stepStudio(s3, clickEventJson("accent-reset"))
+    assertEq(buildActiveTheme(s4).primary, "#d86036")
+
+    let s5 = stepStudio(s4, clickEventJson("dismiss-toast"))
+    assertEq(s5.showToast, false)
+
+    let wireMidnight = spurAppEvent("neutral-dark|default|1", clickEventJson("theme-midnight"))
+    assert(stdlib::text::contains(wireMidnight, "\"state\":\"midnight|default|1\""))
+    assert(stdlib::text::contains(wireMidnight, "#0b1020"))
+
+    let wirePink = spurAppEvent("midnight|default|1", clickEventJson("accent-pink"))
+    assert(stdlib::text::contains(wirePink, "\"state\":\"midnight|pink|1\""))
+    assert(stdlib::text::contains(wirePink, "#ec4899"))
+  end
+end

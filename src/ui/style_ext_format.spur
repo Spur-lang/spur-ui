@@ -1,0 +1,402 @@
+namespace spur.ui
+  private function isDigitByte(c: Int) returns Bool
+  do
+    return c >= 48 and c <= 57
+  end
+
+  private function isHexByte(c: Int) returns Bool
+  do
+    return isDigitByte(c) or c >= 65 and c <= 70 or c >= 97 and c <= 102
+  end
+
+  private function isLowerByte(c: Int) returns Bool
+  do
+    return c >= 97 and c <= 122
+  end
+
+  function isValidHexColor(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n != 4 and n != 5 and n != 7 and n != 9
+      return false
+    end
+    if stringByteAt(s, 0) != 35
+      return false
+    end
+    for i in 1..n
+      if not isHexByte(stringByteAt(s, i))
+        return false
+      end
+    end
+    return true
+  end
+
+  private function isValidTokenSlice(s: String, start: Int, stop: Int) returns Bool
+  do
+    let len = stop - start
+    if len < 1 or len > 40
+      return false
+    end
+    if not isLowerByte(stringByteAt(s, start))
+      return false
+    end
+    if stringByteAt(s, stop - 1) == 45
+      return false
+    end
+    var prevDash = false
+    for i in start..stop
+      let c = stringByteAt(s, i)
+      if c == 45
+        if prevDash
+          return false
+        end
+        prevDash = true
+      else
+        if not isLowerByte(c) and not isDigitByte(c)
+          return false
+        end
+        prevDash = false
+      end
+    end
+    return true
+  end
+
+  function isValidTokenName(s: String) returns Bool
+  do
+    return isValidTokenSlice(s, 0, stringLength(s))
+  end
+
+  private function hasPrefixAt(s: String, prefix: String) returns Bool
+  do
+    let m = stringLength(prefix)
+    if stringLength(s) < m
+      return false
+    end
+    for i in 0..m
+      if stringByteAt(s, i) != stringByteAt(prefix, i)
+        return false
+      end
+    end
+    return true
+  end
+
+  function isValidVarColor(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 13 or not hasPrefixAt(s, "var(--spur-") or stringByteAt(s, n - 1) != 41
+      return false
+    end
+    return isValidTokenSlice(s, 11, n - 1)
+  end
+
+  private function skipSpaces(s: String, start: Int, stop: Int) returns Int
+  do
+    var i = start
+    while i < stop and stringByteAt(s, i) == 32
+      i = i + 1
+    end
+    return i
+  end
+
+  private function parseChannelByte(s: String, start: Int, stop: Int) returns Int
+  do
+    var i = skipSpaces(s, start, stop)
+    var digits = 0
+    var val = 0
+    while i < stop and isDigitByte(stringByteAt(s, i))
+      if digits >= 3
+        return -1
+      end
+      val = val * 10 + (stringByteAt(s, i) - 48)
+      digits = digits + 1
+      i = i + 1
+    end
+    if digits == 0 or val > 255
+      return -1
+    end
+    i = skipSpaces(s, i, stop)
+    if i >= stop or stringByteAt(s, i) != 44
+      return -1
+    end
+    return i + 1
+  end
+
+  private function isValidAlphaSlice(s: String, start: Int, stop: Int) returns Bool
+  do
+    var i = skipSpaces(s, start, stop)
+    if i >= stop
+      return false
+    end
+    let first = stringByteAt(s, i)
+    if first == 49
+      i = i + 1
+      if i < stop and stringByteAt(s, i) == 46
+        i = i + 1
+        var zeros = 0
+        while i < stop and stringByteAt(s, i) == 48
+          zeros = zeros + 1
+          i = i + 1
+        end
+        if zeros < 1 or zeros > 3
+          return false
+        end
+      end
+      return skipSpaces(s, i, stop) == stop
+    end
+    if first == 48
+      i = i + 1
+      if i < stop and stringByteAt(s, i) == 46
+        i = i + 1
+        var frac = 0
+        while i < stop and isDigitByte(stringByteAt(s, i))
+          frac = frac + 1
+          i = i + 1
+        end
+        if frac < 1 or frac > 3
+          return false
+        end
+      end
+      return skipSpaces(s, i, stop) == stop
+    end
+    return false
+  end
+
+  function isValidRgbaColor(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 13 or not hasPrefixAt(s, "rgba(") or stringByteAt(s, n - 1) != 41
+      return false
+    end
+    let stop = n - 1
+    let p1 = parseChannelByte(s, 5, stop)
+    if p1 < 0
+      return false
+    end
+    let p2 = parseChannelByte(s, p1, stop)
+    if p2 < 0
+      return false
+    end
+    let p3 = parseChannelByte(s, p2, stop)
+    if p3 < 0
+      return false
+    end
+    return isValidAlphaSlice(s, p3, stop)
+  end
+
+  function isValidColorStr(s: String) returns Bool
+  do
+    return isValidHexColor(s) or isValidRgbaColor(s) or isValidVarColor(s)
+  end
+
+  private function formatAlpha(aPct: Int) returns String effects [alloc]
+  do
+    let a = clampRange(aPct, 0, 100)
+    if a == 0
+      return "0"
+    end
+    if a == 100
+      return "1"
+    end
+    if a % 10 == 0
+      return stringConcat("0.", stdlib::text::formatInt64((a / 10) as Int64))
+    end
+    if a < 10
+      return stringConcat("0.0", stdlib::text::formatInt64(a as Int64))
+    end
+    return stringConcat("0.", stdlib::text::formatInt64(a as Int64))
+  end
+
+  function formatColor(c: UiColor) returns String effects [alloc]
+  do
+    return match c
+      case UiColor::Unset
+        ""
+      case UiColor::Hex(v)
+        if isValidHexColor(v)
+          v
+        else
+          ""
+        end
+      case UiColor::Rgba(r, g, b, aPct)
+        let rs = stdlib::text::formatInt64(clampRange(r, 0, 255) as Int64)
+        let gs = stdlib::text::formatInt64(clampRange(g, 0, 255) as Int64)
+        let bs = stdlib::text::formatInt64(clampRange(b, 0, 255) as Int64)
+        let ab = stringConcat(stringConcat(rs, ","), stringConcat(gs, ","))
+        let cd = stringConcat(stringConcat(bs, ","), formatAlpha(aPct))
+        stringConcat(stringConcat("rgba(", stringConcat(ab, cd)), ")")
+      case UiColor::Token(name)
+        if isValidTokenName(name)
+          stringConcat(stringConcat("var(--spur-", name), ")")
+        else
+          ""
+        end
+    end
+  end
+
+  private function hasSuffixAt(s: String, pos: Int, suffix: String) returns Bool
+  do
+    let m = stringLength(suffix)
+    if stringLength(s) - pos != m
+      return false
+    end
+    for i in 0..m
+      if stringByteAt(s, pos + i) != stringByteAt(suffix, i)
+        return false
+      end
+    end
+    return true
+  end
+
+  function isValidLengthStr(s: String) returns Bool
+  do
+    if s == "auto" or s == "fit-content"
+      return true
+    end
+    let n = stringLength(s)
+    if n < 2
+      return false
+    end
+    var i = 0
+    if stringByteAt(s, 0) == 45
+      i = 1
+    end
+    var digits = 0
+    while i < n and isDigitByte(stringByteAt(s, i))
+      digits = digits + 1
+      i = i + 1
+    end
+    if digits < 1 or digits > 5
+      return false
+    end
+    var hasDot = false
+    if i < n and stringByteAt(s, i) == 46
+      hasDot = true
+      i = i + 1
+      var frac = 0
+      while i < n and isDigitByte(stringByteAt(s, i))
+        frac = frac + 1
+        i = i + 1
+      end
+      if frac < 1 or frac > 2
+        return false
+      end
+    end
+    if hasSuffixAt(s, i, "rem")
+      return true
+    end
+    if hasDot
+      return false
+    end
+    return hasSuffixAt(s, i, "px") or hasSuffixAt(s, i, "%") or hasSuffixAt(s, i, "vw") or hasSuffixAt(s, i, "vh") or hasSuffixAt(s, i, "dvh")
+  end
+
+  private function formatRemTenths(rawTenths: Int) returns String effects [alloc]
+  do
+    let t = clampRange(rawTenths, -2000, 2000)
+    var neg = false
+    var mag = t
+    if t < 0
+      neg = true
+      mag = 0 - t
+    end
+    let whole = mag / 10
+    let frac = mag % 10
+    var num = stdlib::text::formatInt64(whole as Int64)
+    if frac != 0
+      num = stringConcat(stringConcat(num, "."), stdlib::text::formatInt64(frac as Int64))
+    end
+    if neg and mag > 0
+      num = stringConcat("-", num)
+    end
+    return stringConcat(num, "rem")
+  end
+
+  function formatLength(len: UiLength) returns String effects [alloc]
+  do
+    return match len
+      case UiLength::Unset
+        ""
+      case UiLength::Auto
+        "auto"
+      case UiLength::FitContent
+        "fit-content"
+      case UiLength::Px(v)
+        stringConcat(stdlib::text::formatInt64(clampRange(v, -4000, 10000) as Int64), "px")
+      case UiLength::Rem(v)
+        stringConcat(stdlib::text::formatInt64(clampRange(v, -200, 200) as Int64), "rem")
+      case UiLength::RemTenths(t)
+        formatRemTenths(t)
+      case UiLength::Pct(v)
+        stringConcat(stdlib::text::formatInt64(clampRange(v, -1000, 1000) as Int64), "%")
+      case UiLength::Vw(v)
+        stringConcat(stdlib::text::formatInt64(clampRange(v, 0, 1000) as Int64), "vw")
+      case UiLength::Vh(v)
+        stringConcat(stdlib::text::formatInt64(clampRange(v, 0, 1000) as Int64), "vh")
+      case UiLength::Dvh(v)
+        stringConcat(stdlib::text::formatInt64(clampRange(v, 0, 1000) as Int64), "dvh")
+    end
+  end
+
+  function packLength(len: UiLength) returns Int
+  do
+    return match len
+      case UiLength::Unset
+        0
+      case UiLength::Auto
+        1
+      case UiLength::FitContent
+        2
+      case UiLength::Px(v)
+        3 + (clampRange(v, -4000, 10000) + 10000) * 16
+      case UiLength::Rem(v)
+        4 + (clampRange(v, -200, 200) + 10000) * 16
+      case UiLength::RemTenths(t)
+        5 + (clampRange(t, -2000, 2000) + 10000) * 16
+      case UiLength::Pct(v)
+        6 + (clampRange(v, -1000, 1000) + 10000) * 16
+      case UiLength::Vw(v)
+        7 + (clampRange(v, 0, 1000) + 10000) * 16
+      case UiLength::Vh(v)
+        8 + (clampRange(v, 0, 1000) + 10000) * 16
+      case UiLength::Dvh(v)
+        9 + (clampRange(v, 0, 1000) + 10000) * 16
+    end
+  end
+
+  function unpackLength(packed: Int) returns UiLength
+  do
+    if packed <= 0
+      return UiLength::Unset
+    end
+    if packed == 1
+      return UiLength::Auto
+    end
+    if packed == 2
+      return UiLength::FitContent
+    end
+    let tag = packed % 16
+    let val = packed / 16 - 10000
+    if tag == 3
+      return UiLength::Px(value: val)
+    end
+    if tag == 4
+      return UiLength::Rem(value: val)
+    end
+    if tag == 5
+      return UiLength::RemTenths(tenths: val)
+    end
+    if tag == 6
+      return UiLength::Pct(value: val)
+    end
+    if tag == 7
+      return UiLength::Vw(value: val)
+    end
+    if tag == 8
+      return UiLength::Vh(value: val)
+    end
+    if tag == 9
+      return UiLength::Dvh(value: val)
+    end
+    return UiLength::Unset
+  end
+end

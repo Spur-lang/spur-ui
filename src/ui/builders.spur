@@ -29,7 +29,11 @@ namespace spur.ui
       chunk: "",
       ariaLabel: "",
       open: false,
+      viewBox: "",
+      svgPath: "",
       style: style,
+      hasSx: false,
+      sx: rsEmpty(),
       parent: -1,
       firstChild: -1,
       lastChild: -1,
@@ -126,6 +130,30 @@ namespace spur.ui
     var n = listGet(tree.nodes, node)
     n.disabled = disabled
     listSet(edit tree.nodes, node, n)
+    return true
+  end
+
+  function setCustomStyle(edit tree: UiTree, nodeId: Int, sx: ResponsiveStyle) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.sx = sx
+    n.hasSx = not isResponsiveEmpty(sx)
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setPatch(edit tree: UiTree, nodeId: Int, patch: StylePatch) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.sx.base = patch
+    n.hasSx = not isResponsiveEmpty(n.sx)
+    listSet(edit tree.nodes, nodeId, n)
     return true
   end
 

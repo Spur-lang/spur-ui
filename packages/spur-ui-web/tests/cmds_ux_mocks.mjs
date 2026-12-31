@@ -4,10 +4,18 @@ export const selectors = [];
 /** Fake element: attributes, children, `querySelectorAll` for `[attr]`, `[a],[b]` and tag selectors. */
 export function el(tag, attrs = {}) {
   const a = new Map(Object.entries(attrs));
+  const styleProps = new Map();
   const e = {
     tagName: tag.toUpperCase(), children: [], focused: 0, scrolled: [], attrs: a,
+    style: {
+      setProperty: (k, v) => { styleProps.set(String(k), String(v)); },
+      getPropertyValue: (k) => styleProps.get(String(k)) ?? "",
+      removeProperty: (k) => { const prev = styleProps.get(String(k)) ?? ""; styleProps.delete(String(k)); return prev; },
+      _props: styleProps,
+    },
     getAttribute: (k) => (a.has(k) ? a.get(k) : null),
     setAttribute: (k, v) => { a.set(k, String(v)); },
+    removeAttribute: (k) => { a.delete(k); },
     focus() { e.focused += 1; },
     scrollIntoView(o) { e.scrolled.push(o); },
     appendChild(c) { e.children.push(c); return c; },

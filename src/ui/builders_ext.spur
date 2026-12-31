@@ -39,9 +39,22 @@ namespace spur.ui
     return pushNode(edit tree, blankNode(NodeKind::Divider, style))
   end
 
+  function svg(edit tree: UiTree, viewBox: String, svgPath: String, style: UiStyle) returns Int effects [alloc]
+  do
+    var n = blankNode(NodeKind::Svg, style)
+    n.viewBox = viewBox
+    n.svgPath = svgPath
+    return pushNode(edit tree, n)
+  end
+
   function cmdSetTheme(theme: String) returns AppCmd
   do
     return AppCmd::SetTheme(theme: theme)
+  end
+
+  function cmdSetThemeTokensRaw(value: String) returns AppCmd
+  do
+    return AppCmd::SetThemeTokens(value: value)
   end
 
   function cmdSetTimeout(id: String, ms: Int) returns AppCmd
@@ -120,6 +133,9 @@ namespace spur.ui
       case AppCmd::SetTheme(theme)
         putStr(edit doc, o, "k", "set_theme")
         putStr(edit doc, o, "value", theme)
+      case AppCmd::SetThemeTokens(value)
+        putStr(edit doc, o, "k", "set_theme_tokens")
+        putStr(edit doc, o, "value", value)
       case AppCmd::SetTimeout(id, ms)
         putStr(edit doc, o, "k", "set_timeout")
         putStr(edit doc, o, "id", id)

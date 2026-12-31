@@ -10,7 +10,7 @@ const BASE_CLASS = Object.freeze({
   button: "spur-btn", input: "spur-input", toggle: "spur-toggle", link: "spur-link",
   code: "spur-code", badge: "spur-badge", image: "spur-img", island: "spur-island",
   spacer: "spur-spacer", textarea: "spur-textarea", select: "spur-select", option: "spur-option",
-  dialog: "spur-dialog", divider: "spur-divider",
+  dialog: "spur-dialog", divider: "spur-divider", svg: "spur-svg",
 });
 
 /** Every `UiNode.k` value understood by the patcher. */

@@ -76,7 +76,8 @@ export function createCommandRunner(options = {}) {
   let disposed = false;
   const emit = (ev) => { if (!disposed && isLive() && typeof dispatch === "function") dispatch(ev); };
   const hostOpts = { ...options, win, doc, policy, emit, alive: () => !disposed && isLive() };
-  const host = [createUx(hostOpts), createShortcuts(hostOpts), createRealtime(hostOpts), createFiles(hostOpts)];
+  const ux = createUx(hostOpts);
+  const host = [ux, createShortcuts(hostOpts), createRealtime(hostOpts), createFiles(hostOpts)];
   const runKv = createKv(() => storage ?? safeGet(() => win?.localStorage), kvPrefix);
   const runDb = createIdb(() => idb ?? safeGet(() => win?.indexedDB), dbName);
   const getFetch = () => fetchImpl ?? safeGet(() => win?.fetch?.bind(win)) ?? globalThis.fetch;
@@ -94,6 +95,9 @@ export function createCommandRunner(options = {}) {
         return null;
       case "prefetch_chunk":
         await runPrefetch(chunkLoader, cmd.chunk);
+        return null;
+      case "set_theme_tokens":
+        ux.setThemeTokens(cmd.value);
         return null;
       case "kv_get": case "kv_set": case "kv_del": return runKv(cmd);
       case "db_get": case "db_put": case "db_del": case "db_list": return runDb(cmd);

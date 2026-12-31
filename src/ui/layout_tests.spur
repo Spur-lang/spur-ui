@@ -1,0 +1,231 @@
+namespace spur.ui.layout_tests
+  use spur::ui
+
+  use spur::ui::kit
+
+  use spur::ui::layout
+
+  use spur::ui::icons
+
+  use spur::ui::testing
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  test "semantic Layer maps to monotonic elevation z-indices via layerZ and sxLayer" effects [alloc]
+  do
+    assertEq(layerZ(Layer::Base), 0)
+    assertEq(layerZ(Layer::Sticky), 20)
+    assertEq(layerZ(Layer::Dropdown), 40)
+    assertEq(layerZ(Layer::Overlay), 60)
+    assertEq(layerZ(Layer::Modal), 80)
+    assertEq(layerZ(Layer::Toast), 100)
+
+    var t = uiTreeNew()
+    let modal = box(edit t, defaultStyle())
+    assertEq(setPatch(edit t, modal, sxLayer(sxEmpty(), Layer::Modal)), true)
+    let wire = encodeFrame(frameNew("layer", t, modal))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"z\":80"))
+  end
+
+  test "intent sizing helpers encode 100%, 100dvh, fit-content, fixed, and square lengths" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let nFullW = box(edit t, defaultStyle())
+    let nFullH = box(edit t, defaultStyle())
+    let nFill = box(edit t, defaultStyle())
+    let nScreen = box(edit t, defaultStyle())
+    let nHug = box(edit t, defaultStyle())
+    let nFixed = box(edit t, defaultStyle())
+    let nSq = box(edit t, defaultStyle())
+
+    let _ = setPatch(edit t, nFullW, sxFillWidth(sxEmpty()))
+    let _ = setPatch(edit t, nFullH, sxFillHeight(sxEmpty()))
+    let _ = setPatch(edit t, nFill, sxFill(sxEmpty()))
+    let _ = setPatch(edit t, nScreen, sxFullScreen(sxEmpty()))
+    let _ = setPatch(edit t, nHug, sxHug(sxEmpty()))
+    let _ = setPatch(edit t, nFixed, sxFixed(sxEmpty(), 320, 180))
+    let _ = setPatch(edit t, nSq, sxSquare(sxEmpty(), 48))
+
+    var kids: List<Int> = listNew()
+    listPush(edit kids, nFullW)
+    listPush(edit kids, nFullH)
+    listPush(edit kids, nFill)
+    listPush(edit kids, nScreen)
+    listPush(edit kids, nHug)
+    listPush(edit kids, nFixed)
+    listPush(edit kids, nSq)
+    assertEq(addChildren(edit t, root, kids), true)
+
+    let wire = encodeFrame(frameNew("sizing", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"w\":\"100%\""))
+    assert(stdlib::text::contains(wire, "\"h\":\"100%\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"100%\",\"h\":\"100%\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"100%\",\"h\":\"100dvh\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"fit-content\",\"h\":\"fit-content\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"320px\",\"h\":\"180px\""))
+    assert(stdlib::text::contains(wire, "\"w\":\"48px\",\"h\":\"48px\""))
+  end
+
+  test "frosted glass, glass surface, interactive card, and interactive button recipes encode expected CSS" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let frosted = box(edit t, defaultStyle())
+    let surface = box(edit t, defaultStyle())
+    let cardNode = box(edit t, defaultStyle())
+    let btnNode = button(edit t, "go", "Go", defaultStyle())
+
+    let _ = setPatch(edit t, frosted, sxFrostedGlass(sxEmpty()))
+    let _ = setPatch(edit t, surface, sxGlassSurface(sxEmpty()))
+    let _ = setCustomStyle(edit t, cardNode, sxInteractiveCard())
+    let _ = setCustomStyle(edit t, btnNode, sxInteractiveButton())
+
+    var kids: List<Int> = listNew()
+    listPush(edit kids, frosted)
+    listPush(edit kids, surface)
+    listPush(edit kids, cardNode)
+    listPush(edit kids, btnNode)
+    assertEq(addChildren(edit t, root, kids), true)
+
+    let wire = encodeFrame(frameNew("recipes", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"bg\":\"var(--spur-glass)\",\"borderColor\":\"var(--spur-border)\",\"borderW\":1,\"borderStyle\":\"solid\",\"backdropBlur\":16"))
+    assert(stdlib::text::contains(wire, "\"shadow\":\"md\",\"backdropBlur\":16,\"radiusPx\":16,\"padX\":\"20px\",\"padY\":\"16px\""))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"pointer\",\"transition\":\"spring\"},\"hover\":{\"borderColor\":\"var(--spur-border-strong)\",\"borderW\":1,\"borderStyle\":\"solid\",\"shadow\":\"lg\",\"ty\":-3},\"active\":{\"scale\":99}"))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"pointer\",\"transition\":\"fast\"},\"hover\":{\"scale\":102},\"active\":{\"scale\":97}"))
+  end
+
+  test "responsive recipe helpers encode mobile visibility, stack-to-row, and breakpoints" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let desktopOnly = box(edit t, defaultStyle())
+    let mobileOnly = box(edit t, defaultStyle())
+    let stackRow = box(edit t, defaultStyle())
+    let colsBox = box(edit t, defaultStyle())
+
+    let _ = setCustomStyle(edit t, desktopOnly, rsHideOnMobile(sxEmpty()))
+    let _ = setCustomStyle(edit t, mobileOnly, rsShowOnMobileOnly(sxEmpty()))
+    let _ = setCustomStyle(edit t, stackRow, rsStackToRow())
+    let _ = setCustomStyle(edit t, colsBox, rsResponsiveCols(1, 2, 4))
+
+    var kids: List<Int> = listNew()
+    listPush(edit kids, desktopOnly)
+    listPush(edit kids, mobileOnly)
+    listPush(edit kids, stackRow)
+    listPush(edit kids, colsBox)
+    assertEq(addChildren(edit t, root, kids), true)
+
+    let wire = encodeFrame(frameNew("responsive", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"base\":{\"display\":\"none\"},\"md\":{\"display\":\"block\"}"))
+    assert(stdlib::text::contains(wire, "\"base\":{\"display\":\"block\"},\"md\":{\"display\":\"none\"}"))
+    assert(stdlib::text::contains(wire, "\"base\":{\"display\":\"flex-col\"},\"md\":{\"display\":\"flex-row\"}"))
+    assert(stdlib::text::contains(wire, "\"base\":{\"display\":\"grid\",\"cols\":1},\"md\":{\"cols\":2},\"lg\":{\"cols\":4}"))
+  end
+
+  test "responsiveGrid, responsiveStack, stickyHeader, styled builders, and toastBanner build valid trees" effects [alloc]
+  do
+    var t = uiTreeNew()
+
+    let hdrText = styledText(edit t, "Studio Header", rsOf(sxFontPx(sxEmpty(), 18)))
+    let hdr = stickyHeader(edit t, hdrText)
+
+    var stackItems: List<Int> = listNew()
+    listPush(edit stackItems, styledButton(edit t, "act-1", "Action", sxInteractiveButton()))
+    listPush(edit stackItems, mutedText(edit t, "Details"))
+    let stackNode = responsiveStack(edit t, Space::Md, stackItems)
+
+    var cardKids: List<Int> = listNew()
+    listPush(edit cardKids, text(edit t, "Feature", defaultStyle()))
+    let cardNode = styledCard(edit t, sxInteractiveCard(), cardKids)
+
+    var boxKids: List<Int> = listNew()
+    listPush(edit boxKids, text(edit t, "Custom Box", defaultStyle()))
+    let customBox = styledBox(edit t, rsOf(sxGlassSurface(sxEmpty())), boxKids)
+
+    var gridItems: List<Int> = listNew()
+    listPush(edit gridItems, cardNode)
+    listPush(edit gridItems, customBox)
+    let gridNode = responsiveGrid(edit t, 1, 2, 4, Space::Lg, gridItems)
+
+    let toast = toastBanner(edit t, "Saved", "Theme applied", Tone::Success, "dismiss-toast")
+
+    var pageKids: List<Int> = listNew()
+    listPush(edit pageKids, hdr)
+    listPush(edit pageKids, stackNode)
+    listPush(edit pageKids, gridNode)
+    listPush(edit pageKids, toast)
+    let root = vstack(edit t, Space::Md, pageKids)
+
+    assert(hasText(t, "Studio Header"))
+    assert(hasText(t, "Action"))
+    assert(hasText(t, "Feature"))
+    assert(hasText(t, "Custom Box"))
+    assert(hasText(t, "Saved"))
+    assert(isSome(findById(t, "act-1")))
+    assert(isSome(findById(t, "dismiss-toast")))
+
+    let wire = encodeFrame(frameNew("builders", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"pos\":\"sticky\",\"top\":\"0px\",\"z\":20"))
+    assert(stdlib::text::contains(wire, "\"pos\":\"fixed\",\"right\":\"20px\",\"bottom\":\"20px\",\"z\":100"))
+    assert(stdlib::text::contains(wire, "\"fontPx\":18"))
+    assert(stdlib::text::contains(wire, "\"cols\":4"))
+  end
+
+  test "icon helper and all 12 starter SVG icons render 24x24 paths with sizing and color" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let c = colorToken("primary")
+    var list: List<Int> = listNew()
+    listPush(edit list, iconSearch(edit t, 18, c))
+    listPush(edit list, iconPlus(edit t, 18, c))
+    listPush(edit list, iconCheck(edit t, 18, c))
+    listPush(edit list, iconClose(edit t, 18, c))
+    listPush(edit list, iconSun(edit t, 20, colorHex("#f59e0b")))
+    listPush(edit list, iconMoon(edit t, 20, colorToken("accent")))
+    listPush(edit list, iconArrowRight(edit t, 16, c))
+    listPush(edit list, iconSparkles(edit t, 22, c))
+    listPush(edit list, iconPalette(edit t, 22, c))
+    listPush(edit list, iconSliders(edit t, 20, c))
+    listPush(edit list, iconLayers(edit t, 20, c))
+    listPush(edit list, iconMenu(edit t, 20, c))
+    listPush(edit list, icon(edit t, "M2 2h20v20H2z", 24, colorToken("fg")))
+
+    let root = hstack(edit t, Space::Sm, list)
+    assertEq(countKind(t, NodeKind::Svg), 13)
+
+    let svgs = findAllByKind(t, NodeKind::Svg)
+    assertEq(listLength(svgs), 13)
+    for i in 0..listLength(svgs)
+      let nid = listGet(svgs, i)
+      match nodeAt(t, nid)
+        case Some(rec)
+          assertEq(rec.viewBox, "0 0 24 24")
+          assert(stringLength(rec.svgPath) > 0)
+          assertEq(rec.hasSx, true)
+        case None
+          assert(false)
+      end
+    end
+
+    let wire = encodeFrame(frameNew("icons", t, root))
+    assert(parseJsonOk(wire))
+    assert(stdlib::text::contains(wire, "\"k\":\"svg\",\"viewBox\":\"0 0 24 24\""))
+    assert(stdlib::text::contains(wire, "\"fg\":\"var(--spur-primary)\",\"w\":\"18px\",\"h\":\"18px\",\"shrink\":0"))
+    assert(stdlib::text::contains(wire, "\"fg\":\"#f59e0b\",\"w\":\"20px\",\"h\":\"20px\",\"shrink\":0"))
+  end
+end

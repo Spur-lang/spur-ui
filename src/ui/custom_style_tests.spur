@@ -1,0 +1,371 @@
+namespace spur.ui.custom_tests
+  use spur::ui
+
+  use spur::ui::theme
+
+  use spur::ui::app
+
+  use spur::ui::testing
+
+  private function parseJsonOk(raw: String) returns Bool effects [alloc]
+  do
+    return match stdlib::json::parse(raw)
+      case Ok(d)
+        stdlib::json::docDrop(take d)
+        true
+      case Err(_)
+        false
+    end
+  end
+
+  private function jsonStrField(doc: stdlib::json::JsonDoc, obj: Int, key: String) returns String effects [alloc]
+  do
+    return match stdlib::json::objectGet(doc, obj, key)
+      case Some(v)
+        unwrapOr(stdlib::json::asString(doc, v), "")
+      case None
+        ""
+    end
+  end
+
+  test "UiColor validates hex rgba and token values and rejects injection" effects [alloc]
+  do
+    assertEq(isValidHexColor("#fff"), true)
+    assertEq(isValidHexColor("#ffff"), true)
+    assertEq(isValidHexColor("#171b20"), true)
+    assertEq(isValidHexColor("#171B20CC"), true)
+    assertEq(isValidHexColor(""), false)
+    assertEq(isValidHexColor("#12"), false)
+    assertEq(isValidHexColor("#12345"), false)
+    assertEq(isValidHexColor("#1234567"), false)
+    assertEq(isValidHexColor("#gggggg"), false)
+    assertEq(isValidHexColor("171b20"), false)
+    assertEq(isValidHexColor("#fff;color:red"), false)
+
+    assertEq(isValidRgbaColor("rgba(0,0,0,0)"), true)
+    assertEq(isValidRgbaColor("rgba(255,255,255,1)"), true)
+    assertEq(isValidRgbaColor("rgba(255, 0, 128, 0.5)"), true)
+    assertEq(isValidRgbaColor("rgba(244,235,217,0.64)"), true)
+    assertEq(isValidRgbaColor("rgba(256,0,0,1)"), false)
+    assertEq(isValidRgbaColor("rgba(-1,0,0,1)"), false)
+    assertEq(isValidRgbaColor("rgba(0,0,0,1.5)"), false)
+    assertEq(isValidRgbaColor("rgba(0,0,0,2)"), false)
+    assertEq(isValidRgbaColor("rgba(0,0,0,0.5);url(x)"), false)
+    assertEq(isValidRgbaColor("rgb(0,0,0)"), false)
+
+    assertEq(isValidTokenName("primary"), true)
+    assertEq(isValidTokenName("fg-muted"), true)
+    assertEq(isValidTokenName("surface-raised"), true)
+    assertEq(isValidTokenName("space-1"), true)
+    assertEq(isValidTokenName(""), false)
+    assertEq(isValidTokenName("-primary"), false)
+    assertEq(isValidTokenName("primary-"), false)
+    assertEq(isValidTokenName("fg--muted"), false)
+    assertEq(isValidTokenName("Primary"), false)
+    assertEq(isValidTokenName("x);color:red"), false)
+
+    assertEq(isValidColorStr("var(--spur-primary)"), true)
+    assertEq(isValidColorStr("var(--spur-fg-muted)"), true)
+    assertEq(isValidColorStr("var(--evil)"), false)
+    assertEq(isValidColorStr("var(--spur-x);color:red"), false)
+    assertEq(isValidColorStr("expression(alert(1))"), false)
+    assertEq(isValidColorStr("url(javascript:alert(1))"), false)
+
+    assertEq(formatColor(colorHex("#3b82f6")), "#3b82f6")
+    assertEq(formatColor(colorHex("#fff;background:red")), "")
+    assertEq(formatColor(UiColor::Hex(value: "red;color:blue")), "")
+    assertEq(formatColor(colorRgb(12, 34, 56)), "rgba(12,34,56,1)")
+    assertEq(formatColor(colorRgba(255, 0, 128, 50)), "rgba(255,0,128,0.5)")
+    assertEq(formatColor(colorRgba(10, 20, 30, 5)), "rgba(10,20,30,0.05)")
+    assertEq(formatColor(colorRgba(10, 20, 30, 0)), "rgba(10,20,30,0)")
+    assertEq(formatColor(colorRgba(999, -5, 12, 150)), "rgba(255,0,12,1)")
+    assertEq(formatColor(colorToken("surface-raised")), "var(--spur-surface-raised)")
+    assertEq(formatColor(colorToken("bad);x")), "")
+    assertEq(formatColor(UiColor::Token(name: "bad);x")), "")
+  end
+
+  test "UiLength formats packs unpacks and validates all length units" effects [alloc]
+  do
+    assertEq(formatLength(UiLength::Unset), "")
+    assertEq(formatLength(lenAuto()), "auto")
+    assertEq(formatLength(lenFit()), "fit-content")
+    assertEq(formatLength(lenPx(320)), "320px")
+    assertEq(formatLength(lenPx(0)), "0px")
+    assertEq(formatLength(lenPx(-12)), "-12px")
+    assertEq(formatLength(lenRem(2)), "2rem")
+    assertEq(formatLength(lenRemDec(1, 5)), "1.5rem")
+    assertEq(formatLength(lenRemDec(0, 5)), "0.5rem")
+    assertEq(formatLength(lenRemDec(2, 0)), "2rem")
+    assertEq(formatLength(lenRemDec(-1, 5)), "-1.5rem")
+    assertEq(formatLength(lenPct(100)), "100%")
+    assertEq(formatLength(lenVw(50)), "50vw")
+    assertEq(formatLength(lenVh(100)), "100vh")
+    assertEq(formatLength(lenDvh(100)), "100dvh")
+
+    assertEq(formatLength(unpackLength(packLength(lenAuto()))), "auto")
+    assertEq(formatLength(unpackLength(packLength(lenFit()))), "fit-content")
+    assertEq(formatLength(unpackLength(packLength(lenPx(-4000)))), "-4000px")
+    assertEq(formatLength(unpackLength(packLength(lenPx(0)))), "0px")
+    assertEq(formatLength(unpackLength(packLength(lenPx(10000)))), "10000px")
+    assertEq(formatLength(unpackLength(packLength(lenRemDec(-1, 5)))), "-1.5rem")
+    assertEq(formatLength(unpackLength(packLength(lenPct(75)))), "75%")
+    assertEq(formatLength(unpackLength(packLength(lenVw(80)))), "80vw")
+    assertEq(formatLength(unpackLength(packLength(lenVh(90)))), "90vh")
+    assertEq(formatLength(unpackLength(packLength(lenDvh(100)))), "100dvh")
+
+    assertEq(isValidLengthStr("auto"), true)
+    assertEq(isValidLengthStr("fit-content"), true)
+    assertEq(isValidLengthStr("16px"), true)
+    assertEq(isValidLengthStr("-8px"), true)
+    assertEq(isValidLengthStr("1.5rem"), true)
+    assertEq(isValidLengthStr("100%"), true)
+    assertEq(isValidLengthStr("50vw"), true)
+    assertEq(isValidLengthStr("100vh"), true)
+    assertEq(isValidLengthStr("100dvh"), true)
+    assertEq(isValidLengthStr(""), false)
+    assertEq(isValidLengthStr("10em"), false)
+    assertEq(isValidLengthStr("1.5px"), false)
+    assertEq(isValidLengthStr("calc(100% - 8px)"), false)
+    assertEq(isValidLengthStr("10px;color:red"), false)
+  end
+
+  test "StylePatch encodes every visual sizing spacing layout typography and motion key" effects [alloc]
+  do
+    var p = sxEmpty()
+    assertEq(isPatchEmpty(p), true)
+    p = sxBg(p, colorHex("#112233"))
+    p = sxFg(p, colorToken("fg"))
+    p = sxGradient(p, 135, colorHex("#3b82f6"), colorRgba(139, 92, 246, 80))
+    p = sxBorder(p, 2, UiBorderStyle::Dashed, colorToken("border-strong"))
+    p = sxShadow(p, UiShadow::Glow)
+    p = sxOpacity(p, 90)
+    p = sxBlur(p, 4)
+    p = sxBackdropBlur(p, 12)
+    p = sxRadiusPx(p, 20)
+    p = sxSize(p, lenPct(100), lenPx(240))
+    p = sxMinMax(p, lenPx(200), lenPx(1200), lenPx(120), lenDvh(100))
+    p = sxAspect(p, UiAspect::Wide)
+    p = sxPadXY(p, lenRem(2), lenRemDec(1, 5))
+    p = sxPadSides(p, lenPx(4), lenPx(6), lenPx(8), lenPx(10))
+    p = sxMargin(p, lenAuto())
+    p = sxMarginXY(p, lenPx(12), lenPx(16))
+    p = sxMarginSides(p, lenPx(1), lenPx(2), lenPx(3), lenPx(4))
+    p = sxGapPx(p, 14)
+    p = sxDisplay(p, UiDisplay::Grid)
+    p = sxCols(p, 3)
+    p = sxColSpan(p, 2)
+    p = sxRowSpan(p, 2)
+    p = sxPosition(p, UiPosition::Absolute, lenPx(8), lenPx(10), lenPx(12), lenPx(14))
+    p = sxZ(p, 50)
+    p = sxOverflow(p, UiOverflow::Hidden)
+    p = sxShrink(p, 0)
+    p = sxTextAlign(p, UiTextAlign::Center)
+    p = sxFontPx(p, 18)
+    p = sxLineHeight(p, 140)
+    p = sxTrack(p, -5)
+    p = sxLineClamp(p, 3)
+    p = sxItalic(p)
+    p = sxUnderline(p)
+    p = sxUppercase(p)
+    p = sxTruncate(p)
+    p = sxCursor(p, UiCursor::Pointer)
+    p = sxTransition(p, UiTransition::Spring)
+    p = sxScale(p, 105)
+    p = sxTranslate(p, -10, 20)
+    p = sxRotate(p, -15)
+    assertEq(isPatchEmpty(p), false)
+
+    var t = uiTreeNew()
+    let n = box(edit t, defaultStyle())
+    assertEq(setPatch(edit t, n, p), true)
+    let wire = encodeFrame(frameNew("sx-all", t, n))
+    assert(parseJsonOk(wire))
+
+    assert(stdlib::text::contains(wire, "\"bg\":\"#112233\""))
+    assert(stdlib::text::contains(wire, "\"fg\":\"var(--spur-fg)\""))
+    assert(stdlib::text::contains(wire, "\"borderColor\":\"var(--spur-border-strong)\""))
+    assert(stdlib::text::contains(wire, "\"gradient\":{\"angle\":135,\"from\":\"#3b82f6\",\"to\":\"rgba(139,92,246,0.8)\"}"))
+    assert(stdlib::text::contains(wire, "\"borderW\":2"))
+    assert(stdlib::text::contains(wire, "\"borderStyle\":\"dashed\""))
+    assert(stdlib::text::contains(wire, "\"shadow\":\"glow\""))
+    assert(stdlib::text::contains(wire, "\"opacity\":90"))
+    assert(stdlib::text::contains(wire, "\"blur\":4"))
+    assert(stdlib::text::contains(wire, "\"backdropBlur\":12"))
+    assert(stdlib::text::contains(wire, "\"radiusPx\":20"))
+    assert(stdlib::text::contains(wire, "\"w\":\"100%\",\"h\":\"240px\",\"minW\":\"200px\",\"maxW\":\"1200px\",\"minH\":\"120px\",\"maxH\":\"100dvh\",\"aspect\":\"16/9\""))
+    assert(stdlib::text::contains(wire, "\"padX\":\"2rem\",\"padY\":\"1.5rem\",\"padT\":\"4px\",\"padR\":\"6px\",\"padB\":\"8px\",\"padL\":\"10px\""))
+    assert(stdlib::text::contains(wire, "\"m\":\"auto\",\"mX\":\"12px\",\"mY\":\"16px\",\"mT\":\"1px\",\"mR\":\"2px\",\"mB\":\"3px\",\"mL\":\"4px\",\"gapPx\":14"))
+    assert(stdlib::text::contains(wire, "\"display\":\"grid\",\"cols\":3,\"colSpan\":2,\"rowSpan\":2"))
+    assert(stdlib::text::contains(wire, "\"pos\":\"absolute\",\"top\":\"8px\",\"right\":\"10px\",\"bottom\":\"12px\",\"left\":\"14px\",\"z\":50,\"overflow\":\"hidden\",\"shrink\":0"))
+    assert(stdlib::text::contains(wire, "\"textAlign\":\"center\",\"fontPx\":18,\"lineH\":140,\"track\":-5,\"lineClamp\":3,\"italic\":true,\"underline\":true,\"uppercase\":true,\"truncate\":true"))
+    assert(stdlib::text::contains(wire, "\"cursor\":\"pointer\",\"transition\":\"spring\",\"scale\":105,\"tx\":-10,\"ty\":20,\"rot\":-15"))
+  end
+
+  test "ResponsiveStyle encodes states breakpoints sxHoverLift ordering and omits empty" effects [alloc]
+  do
+    var rs = sxHoverLift(sxStickyTop(sxBg(sxEmpty(), colorToken("surface")), lenPx(0)))
+    rs = rsFocus(rs, sxBorder(sxEmpty(), 2, UiBorderStyle::Solid, colorToken("focus")))
+    rs = rsActive(rs, sxScale(sxEmpty(), 98))
+    rs = rsSm(rs, sxCols(sxEmpty(), 2))
+    rs = rsMd(rs, sxCols(sxEmpty(), 3))
+    rs = rsLg(rs, sxCols(sxEmpty(), 4))
+    rs = rsXl(rs, sxWidth(sxEmpty(), lenPx(1280)))
+    assertEq(isResponsiveEmpty(rs), false)
+
+    var t = uiTreeNew()
+    let parent = col(edit t, cardStyle())
+    let child = text(edit t, "hi", defaultStyle())
+    assertEq(addChild(edit t, parent, child), true)
+    assertEq(setCustomStyle(edit t, parent, rs), true)
+    assertEq(setCustomStyle(edit t, 999, rs), false)
+    assertEq(setCustomStyle(edit t, -1, rs), false)
+    assertEq(setPatch(edit t, 999, sxEmpty()), false)
+
+    let wire = encodeFrame(frameNew("rs", t, parent))
+    assert(parseJsonOk(wire))
+    let expectedSx = ",\"s\":{\"surface\":\"card\",\"pad\":\"lg\",\"gap\":\"md\",\"radius\":\"lg\"},\"sx\":{\"base\":{\"bg\":\"var(--spur-surface)\",\"pos\":\"sticky\",\"top\":\"0px\",\"transition\":\"fast\"},\"hover\":{\"shadow\":\"lg\",\"ty\":-2},\"focus\":{\"borderColor\":\"var(--spur-focus)\",\"borderW\":2,\"borderStyle\":\"solid\"},\"active\":{\"scale\":98},\"sm\":{\"cols\":2},\"md\":{\"cols\":3},\"lg\":{\"cols\":4},\"xl\":{\"w\":\"1280px\"}},\"c\":[{\"k\":\"text\",\"text\":\"hi\"}]"
+    assert(stdlib::text::contains(wire, expectedSx))
+
+    assertEq(setCustomStyle(edit t, parent, rsEmpty()), true)
+    let wireCleared = encodeFrame(frameNew("rs-clear", t, parent))
+    assertEq(stdlib::text::contains(wireCleared, "\"sx\""), false)
+
+    var hostile = sxEmpty()
+    hostile.bg = UiColor::Hex(value: "red;background:url(evil)")
+    hostile.gradient = linearGradient(90, colorHex("#fff"), UiColor::Token(name: "bad);x"))
+    assertEq(isPatchEmpty(hostile), true)
+    assertEq(setPatch(edit t, parent, hostile), true)
+    let wireHostile = encodeFrame(frameNew("rs-hostile", t, parent))
+    assertEq(stdlib::text::contains(wireHostile, "\"sx\""), false)
+  end
+
+  test "StylePatch preserves explicit zeros and clamps out-of-range integers" effects [alloc]
+  do
+    var p = sxEmpty()
+    p = sxBorder(p, 0, UiBorderStyle::NoBorder, UiColor::Unset)
+    p = sxOpacity(p, 0)
+    p = sxBlur(p, 0)
+    p = sxBackdropBlur(p, 0)
+    p = sxRadiusPx(p, 0)
+    p = sxGapPx(p, 0)
+    p = sxZ(p, 0)
+    p = sxTrack(p, 0)
+    p = sxTranslate(p, 0, 0)
+    p = sxRotate(p, 0)
+    var t = uiTreeNew()
+    let b = box(edit t, defaultStyle())
+    assertEq(setPatch(edit t, b, p), true)
+    let w0 = encodeFrame(frameNew("zeros", t, b))
+    assert(parseJsonOk(w0))
+    assert(stdlib::text::contains(w0, "\"borderW\":0,\"borderStyle\":\"none\",\"opacity\":0,\"blur\":0,\"backdropBlur\":0,\"radiusPx\":0,\"gapPx\":0,\"z\":0,\"track\":0,\"tx\":0,\"ty\":0,\"rot\":0"))
+
+    var clamped = sxEmpty()
+    clamped = sxBorder(clamped, 99, UiBorderStyle::Solid, colorHex("#000"))
+    clamped = sxOpacity(clamped, 500)
+    clamped = sxZ(clamped, 999999)
+    clamped = sxFontPx(clamped, 4)
+    clamped = sxLineHeight(clamped, 900)
+    clamped = sxCols(clamped, 99)
+    clamped = sxScale(clamped, 5)
+    clamped = sxRotate(clamped, -999)
+    assertEq(setPatch(edit t, b, clamped), true)
+    let wc = encodeFrame(frameNew("clamped", t, b))
+    assert(stdlib::text::contains(wc, "\"borderW\":16"))
+    assert(stdlib::text::contains(wc, "\"opacity\":100"))
+    assert(stdlib::text::contains(wc, "\"cols\":12"))
+    assert(stdlib::text::contains(wc, "\"z\":9999"))
+    assert(stdlib::text::contains(wc, "\"fontPx\":8"))
+    assert(stdlib::text::contains(wc, "\"lineH\":300"))
+    assert(stdlib::text::contains(wc, "\"scale\":50"))
+    assert(stdlib::text::contains(wc, "\"rot\":-360"))
+  end
+
+  test "NodeKind Svg encodes viewBox and svgPath before style and rejects children" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = row(edit t, defaultStyle())
+    let icon = svg(edit t, "0 0 24 24", "M5 12h14M12 5l7 7-7 7", pillStyle())
+    assertEq(setPatch(edit t, icon, sxSize(sxFg(sxEmpty(), colorToken("primary")), lenPx(20), lenPx(20))), true)
+    let bare = svg(edit t, "", "", defaultStyle())
+    let stray = text(edit t, "nope", defaultStyle())
+    assertEq(addChild(edit t, icon, stray), false)
+    assertEq(addChild(edit t, root, icon), true)
+    assertEq(addChild(edit t, root, bare), true)
+    assertEq(countKind(t, NodeKind::Svg), 2)
+
+    let wire = encodeFrame(frameNew("svg", t, root))
+    assert(parseJsonOk(wire))
+    let wantIcon = "{\"k\":\"svg\",\"viewBox\":\"0 0 24 24\",\"svgPath\":\"M5 12h14M12 5l7 7-7 7\",\"s\":{\"surface\":\"pill\",\"pad\":\"xs\",\"radius\":\"full\",\"size\":\"sm\",\"weight\":\"medium\"},\"sx\":{\"base\":{\"fg\":\"var(--spur-primary)\",\"w\":\"20px\",\"h\":\"20px\"}}}"
+    assert(stdlib::text::contains(wire, wantIcon))
+    assert(stdlib::text::contains(wire, ",{\"k\":\"svg\"}]"))
+  end
+
+  private function verifyPresetTheme(th: UiTheme, wantScheme: String, wantRadius: String) returns Bool effects [alloc]
+  do
+    let raw = encodeThemeJson(th)
+    return match stdlib::json::parse(raw)
+      case Err(_)
+        false
+      case Ok(doc)
+        let root = stdlib::json::root(doc)
+        let keyCount = unwrapOr(stdlib::json::objectLen(doc, root), 0)
+        let ok = keyCount == 21 and jsonStrField(doc, root, "colorScheme") == wantScheme and jsonStrField(doc, root, "radiusScale") == wantRadius and isValidColorStr(jsonStrField(doc, root, "bg")) and isValidColorStr(jsonStrField(doc, root, "fg")) and isValidColorStr(jsonStrField(doc, root, "primary")) and isValidColorStr(jsonStrField(doc, root, "border")) and stringLength(jsonStrField(doc, root, "fontSans")) > 0 and stringLength(jsonStrField(doc, root, "fontMono")) > 0
+        stdlib::json::docDrop(take doc)
+        ok
+    end
+  end
+
+  test "all 8 UiTheme presets round-trip through JSON and hostile values are stripped" effects [alloc]
+  do
+    assertEq(verifyPresetTheme(themeNeutralDark(), "dark", "default"), true)
+    assertEq(verifyPresetTheme(themeNeutralLight(), "light", "default"), true)
+    assertEq(verifyPresetTheme(themeMidnight(), "dark", "rounded"), true)
+    assertEq(verifyPresetTheme(themeForest(), "dark", "default"), true)
+    assertEq(verifyPresetTheme(themeRose(), "dark", "rounded"), true)
+    assertEq(verifyPresetTheme(themeHighContrast(), "dark", "sharp"), true)
+    assertEq(verifyPresetTheme(themeApolloDark(), "dark", "default"), true)
+    assertEq(verifyPresetTheme(themeApolloLight(), "light", "default"), true)
+    assertEq(encodeThemeJson(themeEmpty()), "{}")
+
+    var hostile = themeEmpty()
+    hostile.colorScheme = "neon"
+    hostile.bg = "red; } body { display: none"
+    hostile.primary = "#3b82f6"
+    hostile.fontSans = "Inter; url(https://evil.test/x.css)"
+    hostile.fontMono = "\"JetBrains Mono\", monospace"
+    hostile.radiusScale = "huge"
+    hostile.density = "compact"
+    let encoded = encodeThemeJson(hostile)
+    assertEq(encoded, "{\"primary\":\"#3b82f6\",\"fontMono\":\"\\\"JetBrains Mono\\\", monospace\",\"density\":\"compact\"}")
+  end
+
+  test "SetThemeTokens command and pageApplyTheme encode valid nested theme JSON" effects [alloc]
+  do
+    var page = pageNew("Themed")
+    pageApplyTheme(edit page, themeNeutralDark())
+    let root = box(edit page.tree, defaultStyle())
+    let frame = pageFinish(take page, root)
+    assertEq(cmdCount(frame), 1)
+    assertEq(hasCmdKind(frame, "set_theme_tokens"), true)
+
+    let wire = encodeFrame(frame)
+    assert(parseJsonOk(wire))
+    match stdlib::json::parse(wire)
+      case Err(_)
+        assert(false)
+      case Ok(doc)
+        let top = stdlib::json::root(doc)
+        let cmdsOpt = stdlib::json::objectGet(doc, top, "cmds")
+        assert(isSome(cmdsOpt))
+        let cmd0Opt = stdlib::json::arrayGet(doc, unwrapOr(cmdsOpt, -1), 0)
+        assert(isSome(cmd0Opt))
+        let cmd0 = unwrapOr(cmd0Opt, -1)
+        assertEq(jsonStrField(doc, cmd0, "k"), "set_theme_tokens")
+        let innerRaw = jsonStrField(doc, cmd0, "value")
+        assert(parseJsonOk(innerRaw))
+        assert(stdlib::text::contains(innerRaw, "\"colorScheme\":\"dark\""))
+        assert(stdlib::text::contains(innerRaw, "\"bg\":\"#09090b\""))
+        stdlib::json::docDrop(take doc)
+    end
+  end
+end

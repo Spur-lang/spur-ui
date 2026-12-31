@@ -23,7 +23,7 @@ test("initial render of the 17 original UiNode kinds (+5 form kinds in dom_cases
     { k: "island", id: "isl", island: "chart", chunk: "/c/chart.js" },
     { k: "spacer" },
   ] };
-  assert.equal(UI_KINDS.length, 22);
+  assert.equal(UI_KINDS.length, 23);
   const el = patchTree(root, null, tree, { onIslandMount: (e, n) => mounted.push([e, n.island]) });
   assert.equal(el.className, "spur-col spur-pad-4 spur-gap-3");
   assert.deepEqual(tags(el), ["div", "div", "div", "div", "div", "p", "h4", "h1", "h2", "button", "input",

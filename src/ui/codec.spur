@@ -96,7 +96,12 @@ namespace spur.ui
     if n.open
       putBool(edit doc, o, "open", true)
     end
+    putOptStr(edit doc, o, "viewBox", n.viewBox)
+    putOptStr(edit doc, o, "svgPath", n.svgPath)
     putStyle(edit doc, o, n.style)
+    if n.hasSx
+      putResponsiveStyle(edit doc, o, n.sx)
+    end
     return o
   end
 

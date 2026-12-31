@@ -17,6 +17,7 @@ export function tagFor(node, parentK) {
     case "image": return "img";
     case "textarea": case "select": case "option": case "dialog": return normalizeKind(node.k);
     case "divider": return "hr";
+    case "svg": return "svg";
     default: return "div";
   }
 }

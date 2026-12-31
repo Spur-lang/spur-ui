@@ -9,6 +9,7 @@ import { afterChildren, syncDialog } from "./dom_forms.mjs";
 import { isConfigChunk } from "./islands_builtin.mjs";
 
 export { UI_KINDS, computeClassName, headingLevel, isSafeUrl, normalizeKind } from "./dom_style.mjs";
+export { applyCustomStyle, compileCustomStyleRules, ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
 export { attachDelegatedEvents } from "./dom_events.mjs";
 
 /** Fire `onIslandUnmount` for every island in a subtree that is about to go away. */

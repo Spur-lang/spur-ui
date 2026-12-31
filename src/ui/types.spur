@@ -22,6 +22,7 @@ namespace spur.ui
     SelectOption
     Dialog
     Divider
+    Svg
   end
 
   record UiNodeRec
@@ -41,7 +42,11 @@ namespace spur.ui
     chunk: String
     ariaLabel: String
     open: Bool
+    viewBox: String
+    svgPath: String
     style: UiStyle
+    hasSx: Bool
+    sx: ResponsiveStyle
     parent: Int
     firstChild: Int
     lastChild: Int
@@ -69,6 +74,7 @@ namespace spur.ui
     PrefetchChunk(chunk: String)
     ClipboardCopy(id: String, text: String)
     SetTheme(theme: String)
+    SetThemeTokens(value: String)
     SetTimeout(id: String, ms: Int)
     CancelTimer(id: String)
     Focus(id: String)
@@ -169,6 +175,8 @@ namespace spur.ui
         "dialog"
       case NodeKind::Divider
         "divider"
+      case NodeKind::Svg
+        "svg"
     end
   end
 

@@ -1,15 +1,79 @@
-// Browser UX commands for `cmds.mjs`: `set_theme`, `set_timeout` / `cancel_timer`, `focus`,
-// `scroll_to`, `set_meta`. Element lookups never interpolate app strings into CSS selectors.
+// Browser UX commands for `cmds.mjs`: `set_theme`, `set_theme_tokens`, `set_timeout` /
+// `cancel_timer`, `focus`, `scroll_to`, `set_meta`. Element lookups never interpolate app strings
+// into CSS selectors, and theme tokens pass strict allowlists.
 
+import { isSafeColor } from "./dom_custom_style.mjs";
 import { reply, safeGet, str, validKey } from "./cmds_util.mjs";
 
 const THEMES = new Set(["dark", "light", "system"]);
+const COLOR_SCHEMES = new Set(["dark", "light"]);
+const PRESETS = new Set(["default", "neutral", "apollo"]);
 const META_NAMES = new Set(["description", "theme-color", "og:title", "og:description", "og:image", "robots"]);
 const CONTROL_ALL = /[\u0000-\u001f\u007f]/g;
+const SAFE_FONT_RE = /^[a-zA-Z0-9 ,'"_.-]+$/;
+const MAX_FONT_LEN = 256;
 export const MAX_TIMERS = 64;
 export const MAX_TIMER_MS = 3_600_000;
 const MAX_META_LEN = 512;
-const KINDS = new Set(["set_theme", "set_timeout", "cancel_timer", "focus", "scroll_to", "set_meta"]);
+const KINDS = new Set(["set_theme", "set_theme_tokens", "set_timeout", "cancel_timer", "focus", "scroll_to", "set_meta"]);
+
+const COLOR_TOKEN_MAP = Object.freeze({
+  bg: "--spur-bg",
+  fg: "--spur-fg",
+  fgMuted: "--spur-fg-muted",
+  surface: "--spur-surface",
+  surfaceRaised: "--spur-surface-raised",
+  surfaceSunken: "--spur-surface-sunken",
+  border: "--spur-border",
+  borderStrong: "--spur-border-strong",
+  glass: "--spur-glass",
+  primary: "--spur-primary",
+  accent: "--spur-accent",
+  info: "--spur-info",
+  success: "--spur-success",
+  warn: "--spur-warn",
+  warning: "--spur-warn",
+  danger: "--spur-danger",
+  onPrimary: "--spur-on-primary",
+  focus: "--spur-focus",
+});
+
+const FONT_TOKEN_MAP = Object.freeze({
+  font: "--spur-font",
+  fontSans: "--spur-font",
+  mono: "--spur-mono",
+  fontMono: "--spur-mono",
+});
+
+const RADIUS_SCALES = Object.freeze({
+  sharp: Object.freeze({ "--spur-radius-sm": "0px", "--spur-radius-md": "2px", "--spur-radius-lg": "4px" }),
+  default: Object.freeze({ "--spur-radius-sm": "4px", "--spur-radius-md": "8px", "--spur-radius-lg": "14px" }),
+  rounded: Object.freeze({ "--spur-radius-sm": "8px", "--spur-radius-md": "12px", "--spur-radius-lg": "20px" }),
+  pill: Object.freeze({ "--spur-radius-sm": "12px", "--spur-radius-md": "20px", "--spur-radius-lg": "999px" }),
+});
+
+const DENSITY_SCALES = Object.freeze({
+  compact: Object.freeze({
+    "--spur-space-1": "0.1875rem", "--spur-space-2": "0.375rem", "--spur-space-3": "0.5625rem",
+    "--spur-space-4": "0.75rem", "--spur-space-5": "1.125rem", "--spur-space-6": "1.875rem",
+  }),
+  default: Object.freeze({
+    "--spur-space-1": "0.25rem", "--spur-space-2": "0.5rem", "--spur-space-3": "0.75rem",
+    "--spur-space-4": "1rem", "--spur-space-5": "1.5rem", "--spur-space-6": "2.5rem",
+  }),
+  comfortable: Object.freeze({
+    "--spur-space-1": "0.375rem", "--spur-space-2": "0.75rem", "--spur-space-3": "1rem",
+    "--spur-space-4": "1.375rem", "--spur-space-5": "2rem", "--spur-space-6": "3.25rem",
+  }),
+});
+
+function isSafeFontFamily(v) {
+  if (typeof v !== "string" || v.length === 0 || v.length > MAX_FONT_LEN) return false;
+  if (v.trim().length === 0 || !SAFE_FONT_RE.test(v)) return false;
+  const dq = (v.match(/"/g) ?? []).length;
+  const sq = (v.match(/'/g) ?? []).length;
+  return dq % 2 === 0 && sq % 2 === 0;
+}
 
 /** First element under `scope` (a constant selector, then exact attribute compare) matching `test`. */
 export function findElement(scope, selector, test) {
@@ -24,6 +88,51 @@ function applyTheme({ win, doc, root }, value) {
   const sysLight = () => safeGet(() => win?.matchMedia?.("(prefers-color-scheme: light)")?.matches) === true;
   const theme = value === "system" ? (sysLight() ? "light" : "dark") : value;
   for (const el of [safeGet(() => doc?.documentElement), root]) safeGet(() => el?.setAttribute?.("data-spur-theme", theme));
+}
+
+function applyThemeTokens({ doc, root }, raw) {
+  let data = null;
+  if (typeof raw === "string") {
+    try { data = JSON.parse(raw); } catch { return; }
+  } else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    data = raw;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return;
+
+  const docEl = safeGet(() => doc?.documentElement);
+  const setProp = (name, value) => {
+    safeGet(() => docEl?.style?.setProperty?.(name, value));
+  };
+
+  for (const [key, cssVar] of Object.entries(COLOR_TOKEN_MAP)) {
+    if (!Object.hasOwn(data, key)) continue;
+    if (isSafeColor(data[key])) setProp(cssVar, data[key]);
+  }
+
+  for (const [key, cssVar] of Object.entries(FONT_TOKEN_MAP)) {
+    if (!Object.hasOwn(data, key)) continue;
+    if (isSafeFontFamily(data[key])) setProp(cssVar, data[key]);
+  }
+
+  if (typeof data.colorScheme === "string" && COLOR_SCHEMES.has(data.colorScheme)) {
+    setProp("color-scheme", data.colorScheme);
+    for (const el of [docEl, root]) safeGet(() => el?.setAttribute?.("data-spur-theme", data.colorScheme));
+  }
+
+  if (typeof data.preset === "string" && PRESETS.has(data.preset)) {
+    for (const el of [docEl, root]) {
+      if (data.preset === "apollo") safeGet(() => el?.setAttribute?.("data-spur-preset", "apollo"));
+      else safeGet(() => el?.removeAttribute?.("data-spur-preset"));
+    }
+  }
+
+  if (typeof data.radiusScale === "string" && Object.hasOwn(RADIUS_SCALES, data.radiusScale)) {
+    for (const [cssVar, val] of Object.entries(RADIUS_SCALES[data.radiusScale])) setProp(cssVar, val);
+  }
+
+  if (typeof data.density === "string" && Object.hasOwn(DENSITY_SCALES, data.density)) {
+    for (const [cssVar, val] of Object.entries(DENSITY_SCALES[data.density])) setProp(cssVar, val);
+  }
 }
 
 function scrollTo({ win, doc, root }, target, value) {
@@ -81,9 +190,14 @@ export function createUx(opts) {
     return null;
   }
 
+  function setThemeTokens(value) {
+    applyThemeTokens(env, value);
+  }
+
   function run(cmd) {
     switch (cmd.k) {
       case "set_theme": applyTheme(env, cmd.value); return null;
+      case "set_theme_tokens": setThemeTokens(cmd.value); return null;
       case "set_timeout": return setTimer(cmd);
       case "cancel_timer": if (typeof cmd.id === "string") cancel(cmd.id); return null;
       case "focus": {
@@ -102,5 +216,5 @@ export function createUx(opts) {
     for (const id of [...timers.keys()]) cancel(id);
   }
 
-  return { kinds: KINDS, run, dispose, get timerCount() { return timers.size; } };
+  return { kinds: KINDS, run, dispose, setThemeTokens, get timerCount() { return timers.size; } };
 }

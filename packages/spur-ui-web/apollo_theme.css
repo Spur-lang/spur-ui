@@ -1,31 +1,33 @@
-/* Apollo design system: color + spacing tokens (dark default, light opt-in). */
+/* Spur UI design system: neutral modern default palette + opt-in Apollo preset. */
 
 :root,
 [data-spur-theme="dark"] {
+  /* Legacy Apollo palette constants (kept defined for utility/preset references). */
   --apollo-slate: #171b20;
   --apollo-cream: #f4ebd9;
   --apollo-terracotta: #d86036;
   --apollo-ochre: #c99536;
   --apollo-teal: #477f91;
 
-  --spur-bg: var(--apollo-slate);
-  --spur-fg: var(--apollo-cream);
-  --spur-fg-muted: rgb(244 235 217 / 0.64);
-  --spur-surface: #1f242b;
-  --spur-surface-raised: #262c34;
-  --spur-surface-sunken: #12151a;
-  --spur-border: rgb(244 235 217 / 0.12);
-  --spur-border-strong: rgb(244 235 217 / 0.24);
-  --spur-glass: rgb(31 36 43 / 0.62);
-  --spur-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.28);
-  --spur-primary: var(--apollo-terracotta);
-  --spur-accent: var(--apollo-ochre);
-  --spur-info: var(--apollo-teal);
-  --spur-success: #6fa36b;
-  --spur-warn: var(--apollo-ochre);
-  --spur-danger: #e0533f;
-  --spur-on-primary: #fff8ee;
-  --spur-focus: #e9a77f;
+  /* Neutral modern dark palette (default). */
+  --spur-bg: #0b0d10;
+  --spur-fg: #f4f4f5;
+  --spur-fg-muted: rgb(244 244 245 / 0.64);
+  --spur-surface: #14171c;
+  --spur-surface-raised: #1d2128;
+  --spur-surface-sunken: #08090c;
+  --spur-border: rgb(244 244 245 / 0.12);
+  --spur-border-strong: rgb(244 244 245 / 0.24);
+  --spur-glass: rgb(20 23 28 / 0.66);
+  --spur-shadow: 0 1px 2px rgb(0 0 0 / 0.45), 0 8px 24px rgb(0 0 0 / 0.32);
+  --spur-primary: #3b82f6;
+  --spur-accent: #8b5cf6;
+  --spur-info: #06b6d4;
+  --spur-success: #22c55e;
+  --spur-warn: #f59e0b;
+  --spur-danger: #ef4444;
+  --spur-on-primary: #ffffff;
+  --spur-focus: #60a5fa;
 
   --spur-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --spur-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -44,6 +46,53 @@
 }
 
 [data-spur-theme="light"] {
+  /* Neutral modern light palette. */
+  --spur-bg: #ffffff;
+  --spur-fg: #09090b;
+  --spur-fg-muted: rgb(9 9 11 / 0.6);
+  --spur-surface: #f4f4f5;
+  --spur-surface-raised: #ffffff;
+  --spur-surface-sunken: #e4e4e7;
+  --spur-border: rgb(9 9 11 / 0.12);
+  --spur-border-strong: rgb(9 9 11 / 0.24);
+  --spur-glass: rgb(255 255 255 / 0.72);
+  --spur-shadow: 0 1px 2px rgb(9 9 11 / 0.06), 0 8px 24px rgb(9 9 11 / 0.08);
+  --spur-primary: #2563eb;
+  --spur-accent: #7c3aed;
+  --spur-info: #0891b2;
+  --spur-success: #16a34a;
+  --spur-warn: #d97706;
+  --spur-danger: #dc2626;
+  --spur-on-primary: #ffffff;
+  --spur-focus: #2563eb;
+  color-scheme: light;
+}
+
+/* Opt-in Apollo preset: slate / cream / terracotta / ochre / teal. */
+[data-spur-preset="apollo"],
+[data-spur-preset="apollo"][data-spur-theme="dark"] {
+  --spur-bg: var(--apollo-slate);
+  --spur-fg: var(--apollo-cream);
+  --spur-fg-muted: rgb(244 235 217 / 0.64);
+  --spur-surface: #1f242b;
+  --spur-surface-raised: #262c34;
+  --spur-surface-sunken: #12151a;
+  --spur-border: rgb(244 235 217 / 0.12);
+  --spur-border-strong: rgb(244 235 217 / 0.24);
+  --spur-glass: rgb(31 36 43 / 0.62);
+  --spur-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.28);
+  --spur-primary: var(--apollo-terracotta);
+  --spur-accent: var(--apollo-ochre);
+  --spur-info: var(--apollo-teal);
+  --spur-success: #6fa36b;
+  --spur-warn: var(--apollo-ochre);
+  --spur-danger: #e0533f;
+  --spur-on-primary: #fff8ee;
+  --spur-focus: #e9a77f;
+  color-scheme: dark;
+}
+
+[data-spur-preset="apollo"][data-spur-theme="light"] {
   --spur-bg: var(--apollo-cream);
   --spur-fg: var(--apollo-slate);
   --spur-fg-muted: rgb(23 27 32 / 0.62);
@@ -60,6 +109,7 @@
   --spur-success: #4c7f49;
   --spur-warn: #a97a22;
   --spur-danger: #b8392a;
+  --spur-on-primary: #fff8ee;
   --spur-focus: var(--apollo-teal);
   color-scheme: light;
 }

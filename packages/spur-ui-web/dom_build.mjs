@@ -1,16 +1,48 @@
 // Element creation and in-place attribute/text updates for the spur-ui-web DOM patcher.
-// Text only ever goes through `textContent`; URLs only through `isSafeUrl`.
+// Text only ever goes through `textContent`; URLs only through `isSafeUrl`; SVG paths and custom
+// `sx` rules pass strict allowlists (zero `innerHTML`).
 import { CONTAINERS, computeClassName, normalizeKind } from "./dom_style.mjs";
+import { ensureCustomStyleClass } from "./dom_custom_style.mjs";
 import { afterChildren } from "./dom_forms.mjs";
 import { META, keyOf, kids, nonEmpty, safeOrNull, setAttr, setProp, setText, strOrNull, tagFor, textOf } from "./dom_util.mjs";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const VIEWBOX_RE = /^-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?$/;
+const SVG_PATH_RE = /^[0-9a-zA-Z.,\-\s]+$/;
+const MAX_SVG_PATH_LEN = 4096;
 
 /** A `button` / `link` with no children renders its `text`; with children, the children are its label. */
 export const textOnly = (k, node) => (k === "button" || k === "link") && kids(node).length === 0;
 
+function createSvgNode(doc, tag) {
+  return typeof doc.createElementNS === "function" ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
+}
+
+function safeViewBox(v) {
+  if (typeof v !== "string") return "0 0 24 24";
+  const trimmed = v.trim();
+  return VIEWBOX_RE.test(trimmed) ? trimmed : "0 0 24 24";
+}
+
+function safeSvgPath(node) {
+  const raw = node.svgPath !== undefined ? node.svgPath
+    : node.d !== undefined ? node.d
+      : node.path !== undefined ? node.path
+        : node.text;
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_SVG_PATH_LEN) return null;
+  return SVG_PATH_RE.test(raw) ? raw : null;
+}
+
 export function updateEl(el, node, k, tag) {
   META.set(el, { node, k, tag, island: strOrNull(node.island), chunk: strOrNull(node.chunk) });
-  const cls = computeClassName(node);
-  if (el.className !== cls) el.className = cls;
+  const baseCls = computeClassName(node);
+  const customCls = node.sx ? ensureCustomStyleClass(el.ownerDocument, node.sx) : "";
+  const cls = customCls ? `${baseCls} ${customCls}` : baseCls;
+  if (k === "svg") {
+    setAttr(el, "class", cls);
+  } else if (el.className !== cls) {
+    el.className = cls;
+  }
   setAttr(el, "data-spur-id", strOrNull(node.id));
   setAttr(el, "data-spur-key", keyOf(node));
   let label = nonEmpty(node.aria); // `aria` on any node -> `aria-label`
@@ -61,6 +93,11 @@ export function updateEl(el, node, k, tag) {
       setAttr(el, "src", safeOrNull(node.src));
       setAttr(el, "alt", strOrNull(node.alt) ?? "");
       break;
+    case "svg":
+      setAttr(el, "viewBox", safeViewBox(node.viewBox));
+      if (el.firstChild) setAttr(el.firstChild, "d", safeSvgPath(node));
+      setAttr(el, "aria-hidden", label ? null : "true");
+      break;
     case "island":
       setAttr(el, "data-spur-island", strOrNull(node.island));
       setAttr(el, "data-spur-chunk", strOrNull(node.chunk));
@@ -74,7 +111,7 @@ export function updateEl(el, node, k, tag) {
 export function createEl(node, st, parentK) {
   const k = normalizeKind(node.k);
   const tag = tagFor(node, parentK);
-  const el = st.doc.createElement(tag);
+  const el = k === "svg" ? createSvgNode(st.doc, "svg") : st.doc.createElement(tag);
   if (k === "button") el.setAttribute("type", "button");
   else if (k === "input") el.setAttribute("type", "text");
   else if (k === "toggle") {
@@ -86,6 +123,13 @@ export function createEl(node, st, parentK) {
   else if (k === "image") {
     el.setAttribute("loading", "lazy");
     el.setAttribute("decoding", "async");
+  } else if (k === "svg") {
+    el.setAttribute("fill", "none");
+    el.setAttribute("stroke", "currentColor");
+    el.setAttribute("stroke-width", "2");
+    el.setAttribute("stroke-linecap", "round");
+    el.setAttribute("stroke-linejoin", "round");
+    el.appendChild(createSvgNode(st.doc, "path"));
   } else if (k === "spacer") el.setAttribute("aria-hidden", "true");
   updateEl(el, node, k, tag);
   if (CONTAINERS.has(k)) for (const child of kids(node)) el.appendChild(createEl(child, st, k));

@@ -1,0 +1,347 @@
+namespace spur.ui
+  function shadowName(s: UiShadow) returns String
+  do
+    return match s
+      case UiShadow::Unset
+        ""
+      case UiShadow::NoShadow
+        "none"
+      case UiShadow::Xs
+        "xs"
+      case UiShadow::Sm
+        "sm"
+      case UiShadow::Md
+        "md"
+      case UiShadow::Lg
+        "lg"
+      case UiShadow::Xl
+        "xl"
+      case UiShadow::Inner
+        "inner"
+      case UiShadow::Glow
+        "glow"
+    end
+  end
+
+  function borderStyleName(b: UiBorderStyle) returns String
+  do
+    return match b
+      case UiBorderStyle::Unset
+        ""
+      case UiBorderStyle::NoBorder
+        "none"
+      case UiBorderStyle::Solid
+        "solid"
+      case UiBorderStyle::Dashed
+        "dashed"
+      case UiBorderStyle::Dotted
+        "dotted"
+    end
+  end
+
+  function positionName(p: UiPosition) returns String
+  do
+    return match p
+      case UiPosition::Unset
+        ""
+      case UiPosition::Static
+        "static"
+      case UiPosition::Relative
+        "relative"
+      case UiPosition::Absolute
+        "absolute"
+      case UiPosition::Fixed
+        "fixed"
+      case UiPosition::Sticky
+        "sticky"
+    end
+  end
+
+  function overflowName(o: UiOverflow) returns String
+  do
+    return match o
+      case UiOverflow::Unset
+        ""
+      case UiOverflow::Visible
+        "visible"
+      case UiOverflow::Hidden
+        "hidden"
+      case UiOverflow::Auto
+        "auto"
+      case UiOverflow::Scroll
+        "scroll"
+      case UiOverflow::Clip
+        "clip"
+    end
+  end
+
+  function textAlignName(a: UiTextAlign) returns String
+  do
+    return match a
+      case UiTextAlign::Unset
+        ""
+      case UiTextAlign::Left
+        "left"
+      case UiTextAlign::Center
+        "center"
+      case UiTextAlign::Right
+        "right"
+      case UiTextAlign::Justify
+        "justify"
+    end
+  end
+
+  function cursorName(c: UiCursor) returns String
+  do
+    return match c
+      case UiCursor::Unset
+        ""
+      case UiCursor::Default
+        "default"
+      case UiCursor::Pointer
+        "pointer"
+      case UiCursor::Text
+        "text"
+      case UiCursor::Grab
+        "grab"
+      case UiCursor::Grabbing
+        "grabbing"
+      case UiCursor::Move
+        "move"
+      case UiCursor::NotAllowed
+        "not-allowed"
+    end
+  end
+
+  function transitionName(t: UiTransition) returns String
+  do
+    return match t
+      case UiTransition::Unset
+        ""
+      case UiTransition::NoTransition
+        "none"
+      case UiTransition::Fast
+        "fast"
+      case UiTransition::Normal
+        "normal"
+      case UiTransition::Slow
+        "slow"
+      case UiTransition::Spring
+        "spring"
+    end
+  end
+
+  function displayName(d: UiDisplay) returns String
+  do
+    return match d
+      case UiDisplay::Unset
+        ""
+      case UiDisplay::Hidden
+        "none"
+      case UiDisplay::Block
+        "block"
+      case UiDisplay::FlexRow
+        "flex-row"
+      case UiDisplay::FlexCol
+        "flex-col"
+      case UiDisplay::Grid
+        "grid"
+    end
+  end
+
+  function aspectName(a: UiAspect) returns String
+  do
+    return match a
+      case UiAspect::Unset
+        ""
+      case UiAspect::Square
+        "1/1"
+      case UiAspect::Standard
+        "4/3"
+      case UiAspect::Classic
+        "3/2"
+      case UiAspect::Wide
+        "16/9"
+      case UiAspect::Ultrawide
+        "21/9"
+    end
+  end
+
+  private function putOptColor(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, c: UiColor) effects [alloc]
+  do
+    putOptStr(edit doc, obj, key, formatColor(c))
+  end
+
+  private function putOptLen(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, packed: Int) effects [alloc]
+  do
+    if packed != 0
+      putOptStr(edit doc, obj, key, formatLength(unpackLength(packed)))
+    end
+  end
+
+  private function putPatchVisuals(edit doc: stdlib::json::JsonDoc, o: Int, p: StylePatch) effects [alloc]
+  do
+    putOptColor(edit doc, o, "bg", p.bg)
+    putOptColor(edit doc, o, "fg", p.fg)
+    putOptColor(edit doc, o, "borderColor", p.borderColor)
+    if p.gradient.hasGradient
+      let fromStr = formatColor(p.gradient.from)
+      let toStr = formatColor(p.gradient.to)
+      if stringLength(fromStr) > 0 and stringLength(toStr) > 0
+        let g = stdlib::json::addObject(edit doc)
+        putInt(edit doc, g, "angle", clampRange(p.gradient.angle, -360, 360))
+        putStr(edit doc, g, "from", fromStr)
+        putStr(edit doc, g, "to", toStr)
+        let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "gradient", valueId: g))
+      end
+    end
+    if p.borderW >= 0
+      putInt(edit doc, o, "borderW", clampRange(p.borderW, 0, 16))
+    end
+    putOptStr(edit doc, o, "borderStyle", borderStyleName(p.borderStyle))
+    putOptStr(edit doc, o, "shadow", shadowName(p.shadow))
+    if p.opacity >= 0
+      putInt(edit doc, o, "opacity", clampRange(p.opacity, 0, 100))
+    end
+    if p.blur >= 0
+      putInt(edit doc, o, "blur", clampRange(p.blur, 0, 40))
+    end
+    if p.backdropBlur >= 0
+      putInt(edit doc, o, "backdropBlur", clampRange(p.backdropBlur, 0, 40))
+    end
+    if p.radiusPx >= 0
+      putInt(edit doc, o, "radiusPx", clampRange(p.radiusPx, 0, 999))
+    end
+  end
+
+  private function putPatchBox(edit doc: stdlib::json::JsonDoc, o: Int, p: StylePatch) effects [alloc]
+  do
+    putOptLen(edit doc, o, "w", p.w)
+    putOptLen(edit doc, o, "h", p.h)
+    putOptLen(edit doc, o, "minW", p.minW)
+    putOptLen(edit doc, o, "maxW", p.maxW)
+    putOptLen(edit doc, o, "minH", p.minH)
+    putOptLen(edit doc, o, "maxH", p.maxH)
+    putOptStr(edit doc, o, "aspect", aspectName(p.aspect))
+    putOptLen(edit doc, o, "padX", p.padX)
+    putOptLen(edit doc, o, "padY", p.padY)
+    putOptLen(edit doc, o, "padT", p.padT)
+    putOptLen(edit doc, o, "padR", p.padR)
+    putOptLen(edit doc, o, "padB", p.padB)
+    putOptLen(edit doc, o, "padL", p.padL)
+    putOptLen(edit doc, o, "m", p.m)
+    putOptLen(edit doc, o, "mX", p.mX)
+    putOptLen(edit doc, o, "mY", p.mY)
+    putOptLen(edit doc, o, "mT", p.mT)
+    putOptLen(edit doc, o, "mR", p.mR)
+    putOptLen(edit doc, o, "mB", p.mB)
+    putOptLen(edit doc, o, "mL", p.mL)
+    if p.gapPx >= 0
+      putInt(edit doc, o, "gapPx", clampRange(p.gapPx, 0, 256))
+    end
+  end
+
+  private function putPatchLayoutTypeMotion(edit doc: stdlib::json::JsonDoc, o: Int, p: StylePatch) effects [alloc]
+  do
+    putOptStr(edit doc, o, "display", displayName(p.display))
+    if p.cols > 0
+      putInt(edit doc, o, "cols", clampRange(p.cols, 1, 12))
+    end
+    if p.colSpan > 0
+      putInt(edit doc, o, "colSpan", clampRange(p.colSpan, 1, 12))
+    end
+    if p.rowSpan > 0
+      putInt(edit doc, o, "rowSpan", clampRange(p.rowSpan, 1, 12))
+    end
+    putOptStr(edit doc, o, "pos", positionName(p.pos))
+    putOptLen(edit doc, o, "top", p.top)
+    putOptLen(edit doc, o, "right", p.right)
+    putOptLen(edit doc, o, "bottom", p.bottom)
+    putOptLen(edit doc, o, "left", p.left)
+    if p.hasZ
+      putInt(edit doc, o, "z", clampRange(p.z, -10, 9999))
+    end
+    putOptStr(edit doc, o, "overflow", overflowName(p.overflow))
+    if p.shrink >= 0
+      putInt(edit doc, o, "shrink", clampRange(p.shrink, 0, 1))
+    end
+    putOptStr(edit doc, o, "textAlign", textAlignName(p.textAlign))
+    if p.fontPx > 0
+      putInt(edit doc, o, "fontPx", clampRange(p.fontPx, 8, 144))
+    end
+    if p.lineH > 0
+      putInt(edit doc, o, "lineH", clampRange(p.lineH, 80, 300))
+    end
+    if p.hasTrack
+      putInt(edit doc, o, "track", clampRange(p.track, -20, 50))
+    end
+    if p.lineClamp > 0
+      putInt(edit doc, o, "lineClamp", clampRange(p.lineClamp, 1, 12))
+    end
+    if p.italic
+      putBool(edit doc, o, "italic", true)
+    end
+    if p.underline
+      putBool(edit doc, o, "underline", true)
+    end
+    if p.uppercase
+      putBool(edit doc, o, "uppercase", true)
+    end
+    if p.truncate
+      putBool(edit doc, o, "truncate", true)
+    end
+    putOptStr(edit doc, o, "cursor", cursorName(p.cursor))
+    putOptStr(edit doc, o, "transition", transitionName(p.transition))
+    if p.scale > 0
+      putInt(edit doc, o, "scale", clampRange(p.scale, 50, 200))
+    end
+    if p.hasTx
+      putInt(edit doc, o, "tx", clampRange(p.tx, -2000, 2000))
+    end
+    if p.hasTy
+      putInt(edit doc, o, "ty", clampRange(p.ty, -2000, 2000))
+    end
+    if p.hasRot
+      putInt(edit doc, o, "rot", clampRange(p.rot, -360, 360))
+    end
+  end
+
+  private function putSlotPatch(edit doc: stdlib::json::JsonDoc, sxObj: Int, slotKey: String, p: StylePatch) effects [alloc]
+  do
+    if isPatchEmpty(p)
+      return
+    end
+    let o = stdlib::json::addObject(edit doc)
+    putPatchVisuals(edit doc, o, p)
+    putPatchBox(edit doc, o, p)
+    putPatchLayoutTypeMotion(edit doc, o, p)
+    if unwrapOr(stdlib::json::objectLen(doc, o), 0) > 0
+      let _ = stdlib::json::objectSet(edit doc, sxObj, stdlib::json::ObjectEntry(key: slotKey, valueId: o))
+    end
+  end
+
+  function encodeResponsiveStyle(edit doc: stdlib::json::JsonDoc, rs: ResponsiveStyle) returns Int effects [alloc]
+  do
+    let sxObj = stdlib::json::addObject(edit doc)
+    putSlotPatch(edit doc, sxObj, "base", rs.base)
+    putSlotPatch(edit doc, sxObj, "hover", rs.hover)
+    putSlotPatch(edit doc, sxObj, "focus", rs.focus)
+    putSlotPatch(edit doc, sxObj, "active", rs.active)
+    putSlotPatch(edit doc, sxObj, "sm", rs.sm)
+    putSlotPatch(edit doc, sxObj, "md", rs.md)
+    putSlotPatch(edit doc, sxObj, "lg", rs.lg)
+    putSlotPatch(edit doc, sxObj, "xl", rs.xl)
+    return sxObj
+  end
+
+  private function putResponsiveStyle(edit doc: stdlib::json::JsonDoc, obj: Int, rs: ResponsiveStyle) effects [alloc]
+  do
+    if isResponsiveEmpty(rs)
+      return
+    end
+    let sxObj = encodeResponsiveStyle(edit doc, rs)
+    if unwrapOr(stdlib::json::objectLen(doc, sxObj), 0) > 0
+      let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: "sx", valueId: sxObj))
+    end
+  end
+end

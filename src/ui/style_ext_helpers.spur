@@ -1,0 +1,403 @@
+namespace spur.ui
+  function sxBg(p: StylePatch, color: UiColor) returns StylePatch
+  do
+    var out = p
+    out.bg = color
+    return out
+  end
+
+  function sxFg(p: StylePatch, color: UiColor) returns StylePatch
+  do
+    var out = p
+    out.fg = color
+    return out
+  end
+
+  function sxGradient(p: StylePatch, angle: Int, from: UiColor, to: UiColor) returns StylePatch
+  do
+    var out = p
+    out.gradient = linearGradient(angle, from, to)
+    return out
+  end
+
+  function sxBorder(p: StylePatch, width: Int, style: UiBorderStyle, color: UiColor) returns StylePatch
+  do
+    var out = p
+    out.borderW = clampRange(width, 0, 16)
+    out.borderStyle = style
+    out.borderColor = color
+    return out
+  end
+
+  function sxShadow(p: StylePatch, shadow: UiShadow) returns StylePatch
+  do
+    var out = p
+    out.shadow = shadow
+    return out
+  end
+
+  function sxOpacity(p: StylePatch, pct: Int) returns StylePatch
+  do
+    var out = p
+    out.opacity = clampRange(pct, 0, 100)
+    return out
+  end
+
+  function sxBlur(p: StylePatch, px: Int) returns StylePatch
+  do
+    var out = p
+    out.blur = clampRange(px, 0, 40)
+    return out
+  end
+
+  function sxBackdropBlur(p: StylePatch, px: Int) returns StylePatch
+  do
+    var out = p
+    out.backdropBlur = clampRange(px, 0, 40)
+    return out
+  end
+
+  function sxRadiusPx(p: StylePatch, px: Int) returns StylePatch
+  do
+    var out = p
+    out.radiusPx = clampRange(px, 0, 999)
+    return out
+  end
+
+  function sxWidth(p: StylePatch, w: UiLength) returns StylePatch
+  do
+    var out = p
+    out.w = packLength(w)
+    return out
+  end
+
+  function sxHeight(p: StylePatch, h: UiLength) returns StylePatch
+  do
+    var out = p
+    out.h = packLength(h)
+    return out
+  end
+
+  function sxSize(p: StylePatch, w: UiLength, h: UiLength) returns StylePatch
+  do
+    var out = p
+    out.w = packLength(w)
+    out.h = packLength(h)
+    return out
+  end
+
+  function sxMinMax(p: StylePatch, minW: UiLength, maxW: UiLength, minH: UiLength, maxH: UiLength) returns StylePatch
+  do
+    var out = p
+    out.minW = packLength(minW)
+    out.maxW = packLength(maxW)
+    out.minH = packLength(minH)
+    out.maxH = packLength(maxH)
+    return out
+  end
+
+  function sxAspect(p: StylePatch, aspect: UiAspect) returns StylePatch
+  do
+    var out = p
+    out.aspect = aspect
+    return out
+  end
+
+  function sxPadXY(p: StylePatch, x: UiLength, y: UiLength) returns StylePatch
+  do
+    var out = p
+    out.padX = packLength(x)
+    out.padY = packLength(y)
+    return out
+  end
+
+  function sxPadSides(p: StylePatch, t: UiLength, r: UiLength, b: UiLength, l: UiLength) returns StylePatch
+  do
+    var out = p
+    out.padT = packLength(t)
+    out.padR = packLength(r)
+    out.padB = packLength(b)
+    out.padL = packLength(l)
+    return out
+  end
+
+  function sxMargin(p: StylePatch, all: UiLength) returns StylePatch
+  do
+    var out = p
+    out.m = packLength(all)
+    return out
+  end
+
+  function sxMarginXY(p: StylePatch, x: UiLength, y: UiLength) returns StylePatch
+  do
+    var out = p
+    out.mX = packLength(x)
+    out.mY = packLength(y)
+    return out
+  end
+
+  function sxMarginSides(p: StylePatch, t: UiLength, r: UiLength, b: UiLength, l: UiLength) returns StylePatch
+  do
+    var out = p
+    out.mT = packLength(t)
+    out.mR = packLength(r)
+    out.mB = packLength(b)
+    out.mL = packLength(l)
+    return out
+  end
+
+  function sxGapPx(p: StylePatch, px: Int) returns StylePatch
+  do
+    var out = p
+    out.gapPx = clampRange(px, 0, 256)
+    return out
+  end
+
+  function sxDisplay(p: StylePatch, display: UiDisplay) returns StylePatch
+  do
+    var out = p
+    out.display = display
+    return out
+  end
+
+  function sxCols(p: StylePatch, cols: Int) returns StylePatch
+  do
+    var out = p
+    out.cols = clampRange(cols, 1, 12)
+    return out
+  end
+
+  function sxColSpan(p: StylePatch, span: Int) returns StylePatch
+  do
+    var out = p
+    out.colSpan = clampRange(span, 1, 12)
+    return out
+  end
+
+  function sxRowSpan(p: StylePatch, span: Int) returns StylePatch
+  do
+    var out = p
+    out.rowSpan = clampRange(span, 1, 12)
+    return out
+  end
+
+  function sxPosition(
+    p: StylePatch,
+    pos: UiPosition,
+    top: UiLength,
+    right: UiLength,
+    bottom: UiLength,
+    left: UiLength
+  ) returns StylePatch
+  do
+    var out = p
+    out.pos = pos
+    out.top = packLength(top)
+    out.right = packLength(right)
+    out.bottom = packLength(bottom)
+    out.left = packLength(left)
+    return out
+  end
+
+  function sxStickyTop(p: StylePatch, top: UiLength) returns StylePatch
+  do
+    var out = p
+    out.pos = UiPosition::Sticky
+    out.top = packLength(top)
+    return out
+  end
+
+  function sxZ(p: StylePatch, z: Int) returns StylePatch
+  do
+    var out = p
+    out.hasZ = true
+    out.z = clampRange(z, -10, 9999)
+    return out
+  end
+
+  function sxOverflow(p: StylePatch, overflow: UiOverflow) returns StylePatch
+  do
+    var out = p
+    out.overflow = overflow
+    return out
+  end
+
+  function sxShrink(p: StylePatch, shrink: Int) returns StylePatch
+  do
+    var out = p
+    out.shrink = clampRange(shrink, 0, 1)
+    return out
+  end
+
+  function sxTextAlign(p: StylePatch, align: UiTextAlign) returns StylePatch
+  do
+    var out = p
+    out.textAlign = align
+    return out
+  end
+
+  function sxFontPx(p: StylePatch, px: Int) returns StylePatch
+  do
+    var out = p
+    out.fontPx = clampRange(px, 8, 144)
+    return out
+  end
+
+  function sxLineHeight(p: StylePatch, pct: Int) returns StylePatch
+  do
+    var out = p
+    out.lineH = clampRange(pct, 80, 300)
+    return out
+  end
+
+  function sxTrack(p: StylePatch, track: Int) returns StylePatch
+  do
+    var out = p
+    out.hasTrack = true
+    out.track = clampRange(track, -20, 50)
+    return out
+  end
+
+  function sxLineClamp(p: StylePatch, lines: Int) returns StylePatch
+  do
+    var out = p
+    out.lineClamp = clampRange(lines, 1, 12)
+    return out
+  end
+
+  function sxTruncate(p: StylePatch) returns StylePatch
+  do
+    var out = p
+    out.truncate = true
+    return out
+  end
+
+  function sxItalic(p: StylePatch) returns StylePatch
+  do
+    var out = p
+    out.italic = true
+    return out
+  end
+
+  function sxUnderline(p: StylePatch) returns StylePatch
+  do
+    var out = p
+    out.underline = true
+    return out
+  end
+
+  function sxUppercase(p: StylePatch) returns StylePatch
+  do
+    var out = p
+    out.uppercase = true
+    return out
+  end
+
+  function sxCursor(p: StylePatch, cursor: UiCursor) returns StylePatch
+  do
+    var out = p
+    out.cursor = cursor
+    return out
+  end
+
+  function sxTransition(p: StylePatch, transition: UiTransition) returns StylePatch
+  do
+    var out = p
+    out.transition = transition
+    return out
+  end
+
+  function sxScale(p: StylePatch, pct: Int) returns StylePatch
+  do
+    var out = p
+    out.scale = clampRange(pct, 50, 200)
+    return out
+  end
+
+  function sxTranslate(p: StylePatch, tx: Int, ty: Int) returns StylePatch
+  do
+    var out = p
+    out.hasTx = true
+    out.tx = clampRange(tx, -2000, 2000)
+    out.hasTy = true
+    out.ty = clampRange(ty, -2000, 2000)
+    return out
+  end
+
+  function sxRotate(p: StylePatch, deg: Int) returns StylePatch
+  do
+    var out = p
+    out.hasRot = true
+    out.rot = clampRange(deg, -360, 360)
+    return out
+  end
+
+  function rsOf(base: StylePatch) returns ResponsiveStyle
+  do
+    var r = rsEmpty()
+    r.base = base
+    return r
+  end
+
+  function rsHover(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.hover = patch
+    return out
+  end
+
+  function rsFocus(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.focus = patch
+    return out
+  end
+
+  function rsActive(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.active = patch
+    return out
+  end
+
+  function rsSm(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.sm = patch
+    return out
+  end
+
+  function rsMd(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.md = patch
+    return out
+  end
+
+  function rsLg(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.lg = patch
+    return out
+  end
+
+  function rsXl(r: ResponsiveStyle, patch: StylePatch) returns ResponsiveStyle
+  do
+    var out = r
+    out.xl = patch
+    return out
+  end
+
+  function sxHoverLift(base: StylePatch) returns ResponsiveStyle
+  do
+    var b = base
+    if b.transition == UiTransition::Unset
+      b.transition = UiTransition::Fast
+    end
+    var h = sxEmpty()
+    h.hasTy = true
+    h.ty = -2
+    h.shadow = UiShadow::Lg
+    return rsHover(rsOf(b), h)
+  end
+end

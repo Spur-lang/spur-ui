@@ -14,9 +14,10 @@ import { cases as uxCases } from "./cmds_cases_ux.mjs";
 import { cases as keyCases } from "./cmds_cases_keys.mjs";
 import { cases as rtCases } from "./cmds_cases_rt.mjs";
 import { cases as lowCases } from "./cmds_cases_low.mjs";
+import { cases as themeCases } from "./cmds_cases_theme.mjs";
 
 const all = [...cmdCases, ...cmdCases2, ...fileCases, ...islandCases, ...appCases, ...appDomCases, ...cmdAudit, ...chunkAudit, ...appAudit,
-  ...appState, ...uxCases, ...keyCases, ...rtCases, ...lowCases];
+  ...appState, ...uxCases, ...keyCases, ...rtCases, ...lowCases, ...themeCases];
 let failed = 0;
 for (const { name, fn } of all) {
   try {

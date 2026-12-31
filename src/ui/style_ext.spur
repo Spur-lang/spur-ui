@@ -1,0 +1,412 @@
+namespace spur.ui
+  choice UiColor
+    Unset
+    Hex(value: String)
+    Rgba(r: Int, g: Int, b: Int, aPct: Int)
+    Token(name: String)
+  end
+
+  choice UiLength
+    Unset
+    Auto
+    FitContent
+    Px(value: Int)
+    Rem(value: Int)
+    RemTenths(tenths: Int)
+    Pct(value: Int)
+    Vw(value: Int)
+    Vh(value: Int)
+    Dvh(value: Int)
+  end
+
+  record UiGradient
+    hasGradient: Bool
+    angle: Int
+    from: UiColor
+    to: UiColor
+  end
+
+  choice UiShadow
+    Unset
+    NoShadow
+    Xs
+    Sm
+    Md
+    Lg
+    Xl
+    Inner
+    Glow
+  end
+
+  choice UiBorderStyle
+    Unset
+    NoBorder
+    Solid
+    Dashed
+    Dotted
+  end
+
+  choice UiPosition
+    Unset
+    Static
+    Relative
+    Absolute
+    Fixed
+    Sticky
+  end
+
+  choice UiOverflow
+    Unset
+    Visible
+    Hidden
+    Auto
+    Scroll
+    Clip
+  end
+
+  choice UiTextAlign
+    Unset
+    Left
+    Center
+    Right
+    Justify
+  end
+
+  choice UiCursor
+    Unset
+    Default
+    Pointer
+    Text
+    Grab
+    Grabbing
+    Move
+    NotAllowed
+  end
+
+  choice UiTransition
+    Unset
+    NoTransition
+    Fast
+    Normal
+    Slow
+    Spring
+  end
+
+  choice UiDisplay
+    Unset
+    Hidden
+    Block
+    FlexRow
+    FlexCol
+    Grid
+  end
+
+  choice UiAspect
+    Unset
+    Square
+    Standard
+    Classic
+    Wide
+    Ultrawide
+  end
+
+  record StylePatch
+    bg: UiColor
+    fg: UiColor
+    borderColor: UiColor
+    gradient: UiGradient
+    borderW: Int
+    borderStyle: UiBorderStyle
+    shadow: UiShadow
+    opacity: Int
+    blur: Int
+    backdropBlur: Int
+    radiusPx: Int
+    w: Int
+    h: Int
+    minW: Int
+    maxW: Int
+    minH: Int
+    maxH: Int
+    aspect: UiAspect
+    padX: Int
+    padY: Int
+    padT: Int
+    padR: Int
+    padB: Int
+    padL: Int
+    m: Int
+    mX: Int
+    mY: Int
+    mT: Int
+    mR: Int
+    mB: Int
+    mL: Int
+    gapPx: Int
+    display: UiDisplay
+    cols: Int
+    colSpan: Int
+    rowSpan: Int
+    pos: UiPosition
+    top: Int
+    right: Int
+    bottom: Int
+    left: Int
+    hasZ: Bool
+    z: Int
+    overflow: UiOverflow
+    shrink: Int
+    textAlign: UiTextAlign
+    fontPx: Int
+    lineH: Int
+    hasTrack: Bool
+    track: Int
+    lineClamp: Int
+    italic: Bool
+    underline: Bool
+    uppercase: Bool
+    truncate: Bool
+    cursor: UiCursor
+    transition: UiTransition
+    scale: Int
+    hasTx: Bool
+    tx: Int
+    hasTy: Bool
+    ty: Int
+    hasRot: Bool
+    rot: Int
+  end
+
+  record ResponsiveStyle
+    base: StylePatch
+    hover: StylePatch
+    focus: StylePatch
+    active: StylePatch
+    sm: StylePatch
+    md: StylePatch
+    lg: StylePatch
+    xl: StylePatch
+  end
+
+  function clampRange(val: Int, lo: Int, hi: Int) returns Int
+  do
+    if val < lo
+      return lo
+    end
+    if val > hi
+      return hi
+    end
+    return val
+  end
+
+  function colorHex(hex: String) returns UiColor
+  do
+    if not isValidHexColor(hex)
+      return UiColor::Unset
+    end
+    return UiColor::Hex(value: hex)
+  end
+
+  function colorRgb(r: Int, g: Int, b: Int) returns UiColor
+  do
+    return UiColor::Rgba(r: clampRange(r, 0, 255), g: clampRange(g, 0, 255), b: clampRange(b, 0, 255), aPct: 100)
+  end
+
+  function colorRgba(r: Int, g: Int, b: Int, aPct: Int) returns UiColor
+  do
+    return UiColor::Rgba(
+      r: clampRange(r, 0, 255),
+      g: clampRange(g, 0, 255),
+      b: clampRange(b, 0, 255),
+      aPct: clampRange(aPct, 0, 100),
+    )
+  end
+
+  function colorToken(name: String) returns UiColor
+  do
+    if not isValidTokenName(name)
+      return UiColor::Unset
+    end
+    return UiColor::Token(name: name)
+  end
+
+  function lenPx(n: Int) returns UiLength
+  do
+    return UiLength::Px(value: clampRange(n, -4000, 10000))
+  end
+
+  function lenRem(n: Int) returns UiLength
+  do
+    return UiLength::Rem(value: clampRange(n, -200, 200))
+  end
+
+  function lenRemDec(whole: Int, tenths: Int) returns UiLength
+  do
+    let frac = clampRange(tenths, 0, 9)
+    var total = whole * 10 + frac
+    if whole < 0
+      total = whole * 10 - frac
+    end
+    return UiLength::RemTenths(tenths: clampRange(total, -2000, 2000))
+  end
+
+  function lenPct(n: Int) returns UiLength
+  do
+    return UiLength::Pct(value: clampRange(n, -1000, 1000))
+  end
+
+  function lenVw(n: Int) returns UiLength
+  do
+    return UiLength::Vw(value: clampRange(n, 0, 1000))
+  end
+
+  function lenVh(n: Int) returns UiLength
+  do
+    return UiLength::Vh(value: clampRange(n, 0, 1000))
+  end
+
+  function lenDvh(n: Int) returns UiLength
+  do
+    return UiLength::Dvh(value: clampRange(n, 0, 1000))
+  end
+
+  function lenAuto() returns UiLength
+  do
+    return UiLength::Auto
+  end
+
+  function lenFit() returns UiLength
+  do
+    return UiLength::FitContent
+  end
+
+  function noGradient() returns UiGradient
+  do
+    return UiGradient(hasGradient: false, angle: 0, from: UiColor::Unset, to: UiColor::Unset)
+  end
+
+  function linearGradient(angle: Int, from: UiColor, to: UiColor) returns UiGradient
+  do
+    return UiGradient(hasGradient: true, angle: clampRange(angle, -360, 360), from: from, to: to)
+  end
+
+  function sxEmpty() returns StylePatch
+  do
+    return StylePatch(
+      bg: UiColor::Unset,
+      fg: UiColor::Unset,
+      borderColor: UiColor::Unset,
+      gradient: noGradient(),
+      borderW: -1,
+      borderStyle: UiBorderStyle::Unset,
+      shadow: UiShadow::Unset,
+      opacity: -1,
+      blur: -1,
+      backdropBlur: -1,
+      radiusPx: -1,
+      w: 0,
+      h: 0,
+      minW: 0,
+      maxW: 0,
+      minH: 0,
+      maxH: 0,
+      aspect: UiAspect::Unset,
+      padX: 0,
+      padY: 0,
+      padT: 0,
+      padR: 0,
+      padB: 0,
+      padL: 0,
+      m: 0,
+      mX: 0,
+      mY: 0,
+      mT: 0,
+      mR: 0,
+      mB: 0,
+      mL: 0,
+      gapPx: -1,
+      display: UiDisplay::Unset,
+      cols: 0,
+      colSpan: 0,
+      rowSpan: 0,
+      pos: UiPosition::Unset,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      hasZ: false,
+      z: 0,
+      overflow: UiOverflow::Unset,
+      shrink: -1,
+      textAlign: UiTextAlign::Unset,
+      fontPx: 0,
+      lineH: 0,
+      hasTrack: false,
+      track: 0,
+      lineClamp: 0,
+      italic: false,
+      underline: false,
+      uppercase: false,
+      truncate: false,
+      cursor: UiCursor::Unset,
+      transition: UiTransition::Unset,
+      scale: 0,
+      hasTx: false,
+      tx: 0,
+      hasTy: false,
+      ty: 0,
+      hasRot: false,
+      rot: 0,
+    )
+  end
+
+  function rsEmpty() returns ResponsiveStyle
+  do
+    let empty = sxEmpty()
+    return ResponsiveStyle(base: empty, hover: empty, focus: empty, active: empty, sm: empty, md: empty, lg: empty, xl: empty)
+  end
+
+  private function isSetColor(c: UiColor) returns Bool
+  do
+    return match c
+      case UiColor::Unset
+        false
+      case UiColor::Hex(v)
+        isValidHexColor(v)
+      case UiColor::Rgba(_, _, _, _)
+        true
+      case UiColor::Token(name)
+        isValidTokenName(name)
+    end
+  end
+
+  private function isSetGradient(g: UiGradient) returns Bool
+  do
+    return g.hasGradient and isSetColor(g.from) and isSetColor(g.to)
+  end
+
+  private function isPatchVisualSet(p: StylePatch) returns Bool
+  do
+    return isSetColor(p.bg) or isSetColor(p.fg) or isSetColor(p.borderColor) or isSetGradient(p.gradient) or p.borderW >= 0 or p.borderStyle != UiBorderStyle::Unset or p.shadow != UiShadow::Unset or p.opacity >= 0 or p.blur >= 0 or p.backdropBlur >= 0 or p.radiusPx >= 0
+  end
+
+  private function isPatchBoxSet(p: StylePatch) returns Bool
+  do
+    return p.w != 0 or p.h != 0 or p.minW != 0 or p.maxW != 0 or p.minH != 0 or p.maxH != 0 or p.aspect != UiAspect::Unset or p.padX != 0 or p.padY != 0 or p.padT != 0 or p.padR != 0 or p.padB != 0 or p.padL != 0 or p.m != 0 or p.mX != 0 or p.mY != 0 or p.mT != 0 or p.mR != 0 or p.mB != 0 or p.mL != 0 or p.gapPx >= 0
+  end
+
+  private function isPatchLayoutTypeMotionSet(p: StylePatch) returns Bool
+  do
+    return p.display != UiDisplay::Unset or p.cols > 0 or p.colSpan > 0 or p.rowSpan > 0 or p.pos != UiPosition::Unset or p.top != 0 or p.right != 0 or p.bottom != 0 or p.left != 0 or p.hasZ or p.overflow != UiOverflow::Unset or p.shrink >= 0 or p.textAlign != UiTextAlign::Unset or p.fontPx > 0 or p.lineH > 0 or p.hasTrack or p.lineClamp > 0 or p.italic or p.underline or p.uppercase or p.truncate or p.cursor != UiCursor::Unset or p.transition != UiTransition::Unset or p.scale > 0 or p.hasTx or p.hasTy or p.hasRot
+  end
+
+  function isPatchEmpty(p: StylePatch) returns Bool
+  do
+    return not isPatchVisualSet(p) and not isPatchBoxSet(p) and not isPatchLayoutTypeMotionSet(p)
+  end
+
+  function isResponsiveEmpty(r: ResponsiveStyle) returns Bool
+  do
+    return isPatchEmpty(r.base) and isPatchEmpty(r.hover) and isPatchEmpty(r.focus) and isPatchEmpty(r.active) and isPatchEmpty(r.sm) and isPatchEmpty(r.md) and isPatchEmpty(r.lg) and isPatchEmpty(r.xl)
+  end
+end

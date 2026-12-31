@@ -35,6 +35,11 @@ namespace spur.ui.app
     pageEmit(edit page, cmdSetTheme(theme))
   end
 
+  function pageApplyTheme(edit page: Page, theme: spur::ui::theme::UiTheme) effects [alloc]
+  do
+    pageEmit(edit page, spur::ui::theme::cmdSetThemeTokens(theme))
+  end
+
   function pageFocus(edit page: Page, id: String) effects [alloc]
   do
     pageEmit(edit page, cmdFocus(id))

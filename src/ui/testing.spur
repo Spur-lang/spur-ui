@@ -137,6 +137,8 @@ namespace spur.ui.testing
         "clipboard_copy"
       case AppCmd::SetTheme(_)
         "set_theme"
+      case AppCmd::SetThemeTokens(_)
+        "set_theme_tokens"
       case AppCmd::SetTimeout(_, _)
         "set_timeout"
       case AppCmd::CancelTimer(_)

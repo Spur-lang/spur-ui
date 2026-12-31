@@ -1,0 +1,383 @@
+namespace spur.ui.theme
+  use spur::ui
+
+  record UiTheme
+    colorScheme: String
+    bg: String
+    fg: String
+    fgMuted: String
+    surface: String
+    surfaceRaised: String
+    surfaceSunken: String
+    border: String
+    borderStrong: String
+    primary: String
+    onPrimary: String
+    accent: String
+    info: String
+    success: String
+    warn: String
+    danger: String
+    focus: String
+    fontSans: String
+    fontMono: String
+    radiusScale: String
+    density: String
+  end
+
+  private function defaultFontSans() returns String
+  do
+    return "\"Inter\", ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
+  end
+
+  private function defaultFontMono() returns String
+  do
+    return "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+  end
+
+  function themeEmpty() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "",
+      bg: "",
+      fg: "",
+      fgMuted: "",
+      surface: "",
+      surfaceRaised: "",
+      surfaceSunken: "",
+      border: "",
+      borderStrong: "",
+      primary: "",
+      onPrimary: "",
+      accent: "",
+      info: "",
+      success: "",
+      warn: "",
+      danger: "",
+      focus: "",
+      fontSans: "",
+      fontMono: "",
+      radiusScale: "",
+      density: "",
+    )
+  end
+
+  function themeNeutralDark() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "dark",
+      bg: "#09090b",
+      fg: "#fafafa",
+      fgMuted: "#a1a1aa",
+      surface: "#18181b",
+      surfaceRaised: "#27272a",
+      surfaceSunken: "#050507",
+      border: "rgba(255,255,255,0.12)",
+      borderStrong: "rgba(255,255,255,0.22)",
+      primary: "#3b82f6",
+      onPrimary: "#ffffff",
+      accent: "#8b5cf6",
+      info: "#38bdf8",
+      success: "#22c55e",
+      warn: "#f59e0b",
+      danger: "#ef4444",
+      focus: "#60a5fa",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "default",
+      density: "default",
+    )
+  end
+
+  function themeNeutralLight() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "light",
+      bg: "#ffffff",
+      fg: "#09090b",
+      fgMuted: "#52525b",
+      surface: "#f4f4f5",
+      surfaceRaised: "#ffffff",
+      surfaceSunken: "#e4e4e7",
+      border: "rgba(9,9,11,0.12)",
+      borderStrong: "rgba(9,9,11,0.24)",
+      primary: "#2563eb",
+      onPrimary: "#ffffff",
+      accent: "#7c3aed",
+      info: "#0284c7",
+      success: "#16a34a",
+      warn: "#d97706",
+      danger: "#dc2626",
+      focus: "#2563eb",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "default",
+      density: "default",
+    )
+  end
+
+  function themeMidnight() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "dark",
+      bg: "#0b1020",
+      fg: "#e6edf7",
+      fgMuted: "#94a3b8",
+      surface: "#121a30",
+      surfaceRaised: "#1b2644",
+      surfaceSunken: "#070b16",
+      border: "rgba(148,163,184,0.16)",
+      borderStrong: "rgba(148,163,184,0.3)",
+      primary: "#6366f1",
+      onPrimary: "#ffffff",
+      accent: "#22d3ee",
+      info: "#38bdf8",
+      success: "#34d399",
+      warn: "#fbbf24",
+      danger: "#f87171",
+      focus: "#818cf8",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "rounded",
+      density: "default",
+    )
+  end
+
+  function themeForest() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "dark",
+      bg: "#0c1411",
+      fg: "#e7f3ec",
+      fgMuted: "#93b0a0",
+      surface: "#13201b",
+      surfaceRaised: "#1b2d26",
+      surfaceSunken: "#080e0c",
+      border: "rgba(147,176,160,0.16)",
+      borderStrong: "rgba(147,176,160,0.3)",
+      primary: "#10b981",
+      onPrimary: "#052e1e",
+      accent: "#84cc16",
+      info: "#2dd4bf",
+      success: "#4ade80",
+      warn: "#eab308",
+      danger: "#f87171",
+      focus: "#34d399",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "default",
+      density: "default",
+    )
+  end
+
+  function themeRose() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "dark",
+      bg: "#160d12",
+      fg: "#fdf2f8",
+      fgMuted: "#cba6b9",
+      surface: "#23141d",
+      surfaceRaised: "#311c29",
+      surfaceSunken: "#0e080b",
+      border: "rgba(253,242,248,0.14)",
+      borderStrong: "rgba(253,242,248,0.26)",
+      primary: "#f43f5e",
+      onPrimary: "#ffffff",
+      accent: "#fb7185",
+      info: "#38bdf8",
+      success: "#34d399",
+      warn: "#fbbf24",
+      danger: "#ef4444",
+      focus: "#fda4af",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "rounded",
+      density: "comfortable",
+    )
+  end
+
+  function themeHighContrast() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "dark",
+      bg: "#000000",
+      fg: "#ffffff",
+      fgMuted: "#e5e5e5",
+      surface: "#0a0a0a",
+      surfaceRaised: "#1a1a1a",
+      surfaceSunken: "#000000",
+      border: "#ffffff",
+      borderStrong: "#ffff00",
+      primary: "#00e5ff",
+      onPrimary: "#000000",
+      accent: "#ffff00",
+      info: "#00e5ff",
+      success: "#00ff66",
+      warn: "#ffcc00",
+      danger: "#ff3355",
+      focus: "#ffff00",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "sharp",
+      density: "comfortable",
+    )
+  end
+
+  function themeApolloDark() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "dark",
+      bg: "#171b20",
+      fg: "#f4ebd9",
+      fgMuted: "rgba(244,235,217,0.64)",
+      surface: "#1f242b",
+      surfaceRaised: "#262c34",
+      surfaceSunken: "#12151a",
+      border: "rgba(244,235,217,0.12)",
+      borderStrong: "rgba(244,235,217,0.24)",
+      primary: "#d86036",
+      onPrimary: "#fff8ee",
+      accent: "#c99536",
+      info: "#477f91",
+      success: "#6fa36b",
+      warn: "#c99536",
+      danger: "#e0533f",
+      focus: "#e9a77f",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "default",
+      density: "default",
+    )
+  end
+
+  function themeApolloLight() returns UiTheme
+  do
+    return UiTheme(
+      colorScheme: "light",
+      bg: "#f4ebd9",
+      fg: "#171b20",
+      fgMuted: "rgba(23,27,32,0.62)",
+      surface: "#fbf6ec",
+      surfaceRaised: "#ffffff",
+      surfaceSunken: "#ebe0ca",
+      border: "rgba(23,27,32,0.12)",
+      borderStrong: "rgba(23,27,32,0.26)",
+      primary: "#c4532b",
+      onPrimary: "#fff8ee",
+      accent: "#a97a22",
+      info: "#3a6b7b",
+      success: "#4c7f49",
+      warn: "#a97a22",
+      danger: "#b8392a",
+      focus: "#477f91",
+      fontSans: defaultFontSans(),
+      fontMono: defaultFontMono(),
+      radiusScale: "default",
+      density: "default",
+    )
+  end
+
+  private function isFontByteOk(c: Int) returns Bool
+  do
+    let alphaNum = c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122
+    return alphaNum or c == 32 or c == 34 or c == 39 or c == 44 or c == 45 or c == 46 or c == 95
+  end
+
+  function isValidFontStack(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n < 1 or n > 200
+      return false
+    end
+    var doubleQuotes = 0
+    var singleQuotes = 0
+    for i in 0..n
+      let c = stringByteAt(s, i)
+      if not isFontByteOk(c)
+        return false
+      end
+      if c == 34
+        doubleQuotes = doubleQuotes + 1
+      end
+      if c == 39
+        singleQuotes = singleQuotes + 1
+      end
+    end
+    return doubleQuotes % 2 == 0 and singleQuotes % 2 == 0
+  end
+
+  private function isValidColorScheme(s: String) returns Bool
+  do
+    return s == "dark" or s == "light"
+  end
+
+  private function isValidRadiusScale(s: String) returns Bool
+  do
+    return s == "sharp" or s == "default" or s == "rounded" or s == "pill"
+  end
+
+  private function isValidDensity(s: String) returns Bool
+  do
+    return s == "compact" or s == "default" or s == "comfortable"
+  end
+
+  private function putThemeStr(edit doc: stdlib::json::JsonDoc, o: Int, key: String, val: String) effects [alloc]
+  do
+    let v = stdlib::json::addString(edit doc, val)
+    let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: key, valueId: v))
+  end
+
+  private function putThemeColor(edit doc: stdlib::json::JsonDoc, o: Int, key: String, val: String) effects [alloc]
+  do
+    if isValidColorStr(val)
+      putThemeStr(edit doc, o, key, val)
+    end
+  end
+
+  function encodeThemeJson(theme: UiTheme) returns String effects [alloc]
+  do
+    var doc = stdlib::json::docNew()
+    let o = stdlib::json::addObject(edit doc)
+    if isValidColorScheme(theme.colorScheme)
+      putThemeStr(edit doc, o, "colorScheme", theme.colorScheme)
+    end
+    putThemeColor(edit doc, o, "bg", theme.bg)
+    putThemeColor(edit doc, o, "fg", theme.fg)
+    putThemeColor(edit doc, o, "fgMuted", theme.fgMuted)
+    putThemeColor(edit doc, o, "surface", theme.surface)
+    putThemeColor(edit doc, o, "surfaceRaised", theme.surfaceRaised)
+    putThemeColor(edit doc, o, "surfaceSunken", theme.surfaceSunken)
+    putThemeColor(edit doc, o, "border", theme.border)
+    putThemeColor(edit doc, o, "borderStrong", theme.borderStrong)
+    putThemeColor(edit doc, o, "primary", theme.primary)
+    putThemeColor(edit doc, o, "onPrimary", theme.onPrimary)
+    putThemeColor(edit doc, o, "accent", theme.accent)
+    putThemeColor(edit doc, o, "info", theme.info)
+    putThemeColor(edit doc, o, "success", theme.success)
+    putThemeColor(edit doc, o, "warn", theme.warn)
+    putThemeColor(edit doc, o, "danger", theme.danger)
+    putThemeColor(edit doc, o, "focus", theme.focus)
+    if isValidFontStack(theme.fontSans)
+      putThemeStr(edit doc, o, "fontSans", theme.fontSans)
+    end
+    if isValidFontStack(theme.fontMono)
+      putThemeStr(edit doc, o, "fontMono", theme.fontMono)
+    end
+    if isValidRadiusScale(theme.radiusScale)
+      putThemeStr(edit doc, o, "radiusScale", theme.radiusScale)
+    end
+    if isValidDensity(theme.density)
+      putThemeStr(edit doc, o, "density", theme.density)
+    end
+    let _ = stdlib::json::setRoot(edit doc, o)
+    let out = stdlib::json::stringify(doc)
+    stdlib::json::docDrop(take doc)
+    return out
+  end
+
+  function cmdSetThemeTokens(theme: UiTheme) returns spur::ui::AppCmd effects [alloc]
+  do
+    return spur::ui::cmdSetThemeTokensRaw(encodeThemeJson(theme))
+  end
+end

@@ -33,10 +33,21 @@ export class FakeNode {
   }
 }
 
+export class FakeText extends FakeNode {
+  constructor(doc, data) {
+    super(doc);
+    this.nodeType = 3;
+    this._text = String(data);
+  }
+  get textContent() { return this._text; }
+  set textContent(v) { this._text = String(v); }
+}
+
 export class FakeEl extends FakeNode {
-  constructor(doc, tag) {
+  constructor(doc, tag, ns = null) {
     super(doc);
     this.tagName = tag.toUpperCase();
+    this.namespaceURI = ns;
     this.attrs = new Map();
     this.className = "";
     this.checked = false;
@@ -48,11 +59,24 @@ export class FakeEl extends FakeNode {
     this.selectionStart = 0;
     const classes = new Set();
     this.classList = { add: (c) => classes.add(c), contains: (c) => classes.has(c) };
+    const styleProps = new Map();
+    this.style = {
+      setProperty: (k, v) => { styleProps.set(String(k), String(v)); },
+      getPropertyValue: (k) => styleProps.get(String(k)) ?? "",
+      removeProperty: (k) => { const prev = styleProps.get(String(k)) ?? ""; styleProps.delete(String(k)); return prev; },
+      _props: styleProps,
+    };
   }
-  setAttribute(n, v) { this.attrs.set(n, String(v)); }
+  setAttribute(n, v) {
+    this.attrs.set(n, String(v));
+    if (n === "class") this.className = String(v);
+  }
   getAttribute(n) { return this.attrs.has(n) ? this.attrs.get(n) : null; }
   hasAttribute(n) { return this.attrs.has(n); }
-  removeAttribute(n) { this.attrs.delete(n); }
+  removeAttribute(n) {
+    this.attrs.delete(n);
+    if (n === "class") this.className = "";
+  }
   get value() { return this._value; }
   set value(v) { this._value = String(v); this.valueWrites += 1; this.selectionStart = this._value.length; }
   get textContent() { return this.childNodes.length ? this.childNodes.map((c) => c.textContent).join("") : this._text; }
@@ -72,9 +96,13 @@ export class FakeDoc extends FakeNode {
     super(null);
     this.ownerDocument = this;
     this.activeElement = null;
-    this.body = this.appendChild(this.createElement("body"));
+    this.documentElement = this.appendChild(this.createElement("html"));
+    this.head = this.documentElement.appendChild(this.createElement("head"));
+    this.body = this.documentElement.appendChild(this.createElement("body"));
   }
   createElement(tag) { return new FakeEl(this, tag); }
+  createElementNS(ns, tag) { return new FakeEl(this, tag, ns); }
+  createTextNode(text) { return new FakeText(this, text); }
   getElementById() { return null; }
 }
 

@@ -1,0 +1,75 @@
+namespace spur.ui.icons
+  use spur::ui
+
+  use spur::ui::layout
+
+  function icon(edit tree: UiTree, pathData: String, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    let node = svg(edit tree, "0 0 24 24", pathData, defaultStyle())
+    var p = sxSquare(sxEmpty(), sizePx)
+    p = sxFg(p, color)
+    p = sxShrink(p, 0)
+    let _ = setPatch(edit tree, node, p)
+    return node
+  end
+
+  function iconSearch(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M21 21l-4.35-4.35", sizePx, color)
+  end
+
+  function iconPlus(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M12 5v14M5 12h14", sizePx, color)
+  end
+
+  function iconCheck(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M20 6L9 17l-5-5", sizePx, color)
+  end
+
+  function iconClose(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M18 6L6 18M6 6l12 12", sizePx, color)
+  end
+
+  function iconSun(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41", sizePx, color)
+  end
+
+  function iconMoon(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z", sizePx, color)
+  end
+
+  function iconArrowRight(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M5 12h14M12 5l7 7-7 7", sizePx, color)
+  end
+
+  function iconSparkles(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3zM19 15l0.9 2.1L22 18l-2.1 0.9L19 21l-0.9-2.1L16 18l2.1-0.9L19 15z", sizePx, color)
+  end
+
+  function iconPalette(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M12 2a10 10 0 0 0 0 20h1.5a2.5 2.5 0 0 0 0-5H13a1.5 1.5 0 0 1 0-3h3a6 6 0 0 0 6-6a6 6 0 0 0-10-6zM7.5 10.5h0.01M10.5 7.5h0.01M14.5 7.5h0.01", sizePx, color)
+  end
+
+  function iconSliders(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6", sizePx, color)
+  end
+
+  function iconLayers(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5", sizePx, color)
+  end
+
+  function iconMenu(edit tree: UiTree, sizePx: Int, color: UiColor) returns Int effects [alloc]
+  do
+    return icon(edit tree, "M4 6h16M4 12h16M4 18h16", sizePx, color)
+  end
+end
