@@ -1,6 +1,6 @@
 # Spur UI — Complete LLM Reference (`llms-full.txt`)
 
-> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (52 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
+> Self-contained, ground-truth reference generated directly from the live `Spur-lang/spur-ui` codebase (53 non-test `.spur` modules across 32 namespaces + zero-dependency `packages/spur-ui-web/` ES2022 host). Every `choice`, `record`, and public `function` signature below is extracted verbatim from source; `private` helpers are excluded.
 
 ---
 
@@ -44,7 +44,7 @@
 
 ### `spur.ui` (`use spur::ui`)
 
-Source files: `src/ui/types.spur`, `src/ui/style.spur`, `src/ui/style_ext.spur`, `src/ui/style_ext_helpers.spur`, `src/ui/style_ext_format.spur`, `src/ui/style_ext_codec.spur`, `src/ui/style_compose.spur`, `src/ui/a11y.spur`, `src/ui/svg_shapes.spur`, `src/ui/builders.spur`, `src/ui/builders_ext.spur`, `src/ui/codec.spur`, `src/ui/codec_lite.spur`
+Source files: `src/ui/types.spur`, `src/ui/style.spur`, `src/ui/style_ext.spur`, `src/ui/style_ext_helpers.spur`, `src/ui/style_ext_format.spur`, `src/ui/style_ext_codec.spur`, `src/ui/style_compose.spur`, `src/ui/a11y.spur`, `src/ui/svg_shapes.spur`, `src/ui/builders.spur`, `src/ui/builders_ext.spur`, `src/ui/codec.spur`, `src/ui/codec_lite.spur`, `src/ui/codec_lite_decode.spur`
 
 #### `src/ui/types.spur`
 
@@ -945,10 +945,11 @@ function encodeFrame(frame: UiFrame) returns String effects [alloc]
 function decodeEvent(raw: String) returns Result<UiEvent, String> effects [alloc]
 ```
 
-#### `src/ui/codec_lite.spur`
+#### `src/ui/codec_lite.spur` & `src/ui/codec_lite_decode.spur` (Zero-`stdlib::json`)
 
 ```spur
 function encodeFrameLite(frame: UiFrame) returns String effects [alloc]
+function decodeEventLite(raw: String) returns Result<UiEvent, String> effects [alloc]
 ```
 
 ### `spur.ui.theme` (`use spur::ui::theme`)

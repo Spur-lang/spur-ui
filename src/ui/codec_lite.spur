@@ -1,232 +1,262 @@
 namespace spur.ui
-  private function litePutStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  private function litePushQuoted(edit out: Bytes, s: String) effects [alloc]
   do
-    let v = stdlib::json::addString(edit doc, value)
-    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
+    let hex = "0123456789abcdef"
+    let ctrl = "btn?fr"
+    bytesPush(edit out, 34)
+    for k in 0..stringLength(s)
+      let b = stringByteAt(s, k)
+      if b == 34 or b == 92
+        bytesPush(edit out, 92)
+        bytesPush(edit out, b as UInt8)
+      else if b >= 8 and b <= 13 and b != 11
+        bytesPush(edit out, 92)
+        bytesPush(edit out, stringByteAt(ctrl, b - 8) as UInt8)
+      else if b < 32
+        stdlib::bytes::bytesPushString(edit out, "\\u00")
+        bytesPush(edit out, stringByteAt(hex, b / 16) as UInt8)
+        bytesPush(edit out, stringByteAt(hex, b % 16) as UInt8)
+      else
+        bytesPush(edit out, b as UInt8)
+      end
+    end
+    bytesPush(edit out, 34)
   end
 
-  private function litePutOptStr(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: String) effects [alloc]
+  private function liteStr(edit out: Bytes, prefix: String, value: String) effects [alloc]
+  do
+    stdlib::bytes::bytesPushString(edit out, prefix)
+    litePushQuoted(edit out, value)
+  end
+
+  private function liteOptStr(edit out: Bytes, prefix: String, value: String) effects [alloc]
   do
     if stringLength(value) > 0
-      litePutStr(edit doc, obj, key, value)
+      liteStr(edit out, prefix, value)
     end
   end
 
-  private function litePutInt(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Int) effects [alloc]
+  private function liteOptFlag(edit out: Bytes, literal: String, on: Bool) effects [alloc]
   do
-    let v = stdlib::json::addInt(edit doc, value as Int64)
-    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
-  end
-
-  private function litePutBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Bool) effects [alloc]
-  do
-    let v = stdlib::json::addBool(edit doc, value)
-    let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: key, valueId: v))
-  end
-
-  private function litePutOptBool(edit doc: stdlib::json::JsonDoc, obj: Int, key: String, value: Bool) effects [alloc]
-  do
-    if value
-      litePutBool(edit doc, obj, key, true)
+    if on
+      stdlib::bytes::bytesPushString(edit out, literal)
     end
   end
 
-  private function litePutStyle(edit doc: stdlib::json::JsonDoc, obj: Int, st: UiStyle) effects [alloc]
+  private function liteInt(edit out: Bytes, prefix: String, value: Int) effects [alloc]
   do
-    let s = stdlib::json::addObject(edit doc)
+    stdlib::bytes::bytesPushString(edit out, prefix)
+    stdlib::bytes::bytesPushString(edit out, stdlib::text::formatInt64(value as Int64))
+  end
+
+  private function liteStyleOpen(edit out: Bytes, edit open: Bool, key: String) effects [alloc]
+  do
+    stdlib::bytes::bytesPushString(edit out, if open
+      ",\""
+    else
+      ",\"s\":{\""
+    end)
+    open = true
+    stdlib::bytes::bytesPushString(edit out, key)
+    stdlib::bytes::bytesPushString(edit out, "\":")
+  end
+
+  private function liteStyleStr(edit out: Bytes, edit open: Bool, key: String, value: String) effects [alloc]
+  do
+    if stringLength(value) > 0
+      liteStyleOpen(edit out, edit open, key)
+      litePushQuoted(edit out, value)
+    end
+  end
+
+  private function liteStyleBool(edit out: Bytes, edit open: Bool, key: String, on: Bool) effects [alloc]
+  do
+    if on
+      liteStyleOpen(edit out, edit open, key)
+      stdlib::bytes::bytesPushString(edit out, "true")
+    end
+  end
+
+  private function liteWriteStyle(edit out: Bytes, st: UiStyle) effects [alloc]
+  do
+    var open = false
     if st.tone != Tone::Default
-      litePutStr(edit doc, s, "tone", toneName(st.tone))
+      liteStyleStr(edit out, edit open, "tone", toneName(st.tone))
     end
-    litePutOptStr(edit doc, s, "surface", surfaceName(st.surface))
-    litePutOptStr(edit doc, s, "pad", spaceName(st.pad))
-    litePutOptStr(edit doc, s, "gap", spaceName(st.gap))
-    litePutOptStr(edit doc, s, "radius", radiusName(st.radius))
-    litePutOptStr(edit doc, s, "align", alignName(st.align))
-    litePutOptStr(edit doc, s, "justify", justifyName(st.justify))
-    litePutOptStr(edit doc, s, "size", textSizeName(st.size))
-    litePutOptStr(edit doc, s, "weight", fontWeightName(st.weight))
+    liteStyleStr(edit out, edit open, "surface", surfaceName(st.surface))
+    liteStyleStr(edit out, edit open, "pad", spaceName(st.pad))
+    liteStyleStr(edit out, edit open, "gap", spaceName(st.gap))
+    liteStyleStr(edit out, edit open, "radius", radiusName(st.radius))
+    liteStyleStr(edit out, edit open, "align", alignName(st.align))
+    liteStyleStr(edit out, edit open, "justify", justifyName(st.justify))
+    liteStyleStr(edit out, edit open, "size", textSizeName(st.size))
+    liteStyleStr(edit out, edit open, "weight", fontWeightName(st.weight))
     if st.cols > 0
-      litePutInt(edit doc, s, "cols", clampCols(st.cols))
+      liteStyleOpen(edit out, edit open, "cols")
+      stdlib::bytes::bytesPushString(edit out, stdlib::text::formatInt64(clampCols(st.cols) as Int64))
     end
-    litePutOptBool(edit doc, s, "grow", st.grow)
-    litePutOptBool(edit doc, s, "wrap", st.wrap)
-    litePutOptBool(edit doc, s, "mono", st.mono)
-    litePutOptStr(edit doc, s, "maxW", maxWidthName(st.maxW))
-    if unwrapOr(stdlib::json::objectLen(doc, s), 0) > 0
-      let _ = stdlib::json::objectSet(edit doc, obj, stdlib::json::ObjectEntry(key: "s", valueId: s))
+    liteStyleBool(edit out, edit open, "grow", st.grow)
+    liteStyleBool(edit out, edit open, "wrap", st.wrap)
+    liteStyleBool(edit out, edit open, "mono", st.mono)
+    liteStyleStr(edit out, edit open, "maxW", maxWidthName(st.maxW))
+    if open
+      bytesPush(edit out, 125)
     end
   end
 
-  private function liteEncodeNode(edit doc: stdlib::json::JsonDoc, n: UiNodeRec) returns Int effects [alloc]
+  private function liteWriteNode(edit out: Bytes, tree: UiTree, id: Int, edit visited: List<Int>, depth: Int) effects [alloc]
   do
-    let o = stdlib::json::addObject(edit doc)
-    litePutStr(edit doc, o, "k", nodeKindName(n.kind))
-    litePutOptStr(edit doc, o, "key", n.key)
-    litePutOptStr(edit doc, o, "id", n.id)
-    litePutOptStr(edit doc, o, "text", n.text)
-    litePutOptStr(edit doc, o, "href", n.href)
-    litePutOptStr(edit doc, o, "src", n.src)
-    litePutOptStr(edit doc, o, "alt", n.alt)
-    litePutOptStr(edit doc, o, "placeholder", n.placeholder)
-    litePutOptStr(edit doc, o, "value", n.value)
-    litePutOptStr(edit doc, o, "inputType", inputTypeName(n.inputType))
-    litePutOptBool(edit doc, o, "checked", n.checked)
-    litePutOptBool(edit doc, o, "disabled", n.disabled)
-    litePutOptBool(edit doc, o, "readOnly", n.readOnly)
-    litePutOptBool(edit doc, o, "reload", n.reload)
-    litePutOptBool(edit doc, o, "newTab", n.newTab)
+    listSet(edit visited, id, 1)
+    let n = listGet(tree.nodes, id)
+    liteStr(edit out, "{\"k\":", nodeKindName(n.kind))
+    liteOptStr(edit out, ",\"key\":", n.key)
+    liteOptStr(edit out, ",\"id\":", n.id)
+    liteOptStr(edit out, ",\"text\":", n.text)
+    liteOptStr(edit out, ",\"href\":", n.href)
+    liteOptStr(edit out, ",\"src\":", n.src)
+    liteOptStr(edit out, ",\"alt\":", n.alt)
+    liteOptStr(edit out, ",\"placeholder\":", n.placeholder)
+    liteOptStr(edit out, ",\"value\":", n.value)
+    liteOptStr(edit out, ",\"inputType\":", inputTypeName(n.inputType))
+    liteOptFlag(edit out, ",\"checked\":true", n.checked)
+    liteOptFlag(edit out, ",\"disabled\":true", n.disabled)
+    liteOptFlag(edit out, ",\"readOnly\":true", n.readOnly)
+    liteOptFlag(edit out, ",\"reload\":true", n.reload)
+    liteOptFlag(edit out, ",\"newTab\":true", n.newTab)
     if n.level > 0
-      litePutInt(edit doc, o, "level", n.level)
+      liteInt(edit out, ",\"level\":", n.level)
     end
-    litePutOptStr(edit doc, o, "island", n.island)
-    litePutOptStr(edit doc, o, "chunk", n.chunk)
-    litePutOptStr(edit doc, o, "aria", n.ariaLabel)
-    litePutOptStr(edit doc, o, "dir", textDirName(n.dir))
-    litePutOptBool(edit doc, o, "open", n.open)
-    litePutOptStr(edit doc, o, "viewBox", n.viewBox)
-    litePutOptStr(edit doc, o, "svgPath", n.svgPath)
-    litePutStyle(edit doc, o, n.style)
+    liteOptStr(edit out, ",\"island\":", n.island)
+    liteOptStr(edit out, ",\"chunk\":", n.chunk)
+    liteOptStr(edit out, ",\"aria\":", n.ariaLabel)
+    liteOptStr(edit out, ",\"dir\":", textDirName(n.dir))
+    liteOptFlag(edit out, ",\"open\":true", n.open)
+    liteOptStr(edit out, ",\"viewBox\":", n.viewBox)
+    liteOptStr(edit out, ",\"svgPath\":", n.svgPath)
+    liteWriteStyle(edit out, n.style)
     if n.eventMask > 0
-      litePutInt(edit doc, o, "ev", n.eventMask)
+      liteInt(edit out, ",\"ev\":", n.eventMask)
     end
-    return o
-  end
-
-  private record LiteTreeSlots
-    objOf: List<Int>
-    arrOf: List<Int>
-    order: List<Int>
-  end
-
-  private function liteEncodeTree(edit doc: stdlib::json::JsonDoc, tree: UiTree, root: Int) returns Int effects [alloc]
-  do
-    if not isNodeId(tree, root)
-      let empty = stdlib::json::addObject(edit doc)
-      litePutStr(edit doc, empty, "k", "box")
-      return empty
-    end
-    var slots = LiteTreeSlots(objOf: listNew(), arrOf: listNew(), order: listNew())
-    for i in 0..listLength(tree.nodes)
-      listPush(edit slots.objOf, -1)
-      listPush(edit slots.arrOf, -1)
-    end
-    listPush(edit slots.order, root)
-    var head = 0
-    while head < listLength(slots.order)
-      let id = listGet(slots.order, head)
-      head = head + 1
-      let n = listGet(tree.nodes, id)
-      let o = liteEncodeNode(edit doc, n)
-      listSet(edit slots.objOf, id, o)
-      if n.parent >= 0 and id != root
-        let _ = stdlib::json::arrayPush(edit doc, listGet(slots.arrOf, n.parent), o)
-      end
-      if n.childCount > 0
-        let arr = stdlib::json::addArray(edit doc)
-        let _ = stdlib::json::objectSet(edit doc, o, stdlib::json::ObjectEntry(key: "c", valueId: arr))
-        listSet(edit slots.arrOf, id, arr)
-        var c = n.firstChild
-        while c >= 0 and listGet(slots.objOf, c) < 0
-          listPush(edit slots.order, c)
-          listSet(edit slots.objOf, c, 0)
-          c = listGet(tree.nodes, c).nextSibling
+    if n.childCount > 0
+      stdlib::bytes::bytesPushString(edit out, ",\"c\":[")
+      var c = n.firstChild
+      var first = true
+      while c >= 0 and c < listLength(tree.nodes) and listGet(visited, c) == 0 and depth < 128
+        if not first
+          bytesPush(edit out, 44)
         end
+        first = false
+        liteWriteNode(edit out, tree, c, edit visited, depth + 1)
+        c = listGet(tree.nodes, c).nextSibling
       end
+      bytesPush(edit out, 93)
     end
-    let LiteTreeSlots(objOf, arrOf, order) = take slots
-    let rootObj = listGet(objOf, root)
-    let _ = listDrop(take objOf)
-    let _ = listDrop(take arrOf)
-    let _ = listDrop(take order)
-    return rootObj
+    bytesPush(edit out, 125)
   end
 
-  private function liteEncodeCmd(edit doc: stdlib::json::JsonDoc, cmd: AppCmd) returns Int effects [alloc]
+  private function liteCmdStart(edit out: Bytes, edit any: Bool, head: String) effects [alloc]
   do
-    let o = stdlib::json::addObject(edit doc)
+    if any
+      bytesPush(edit out, 44)
+    end
+    any = true
+    stdlib::bytes::bytesPushString(edit out, head)
+  end
+
+  private function liteCmd1(edit out: Bytes, edit any: Bool, head: String, v1: String) effects [alloc]
+  do
+    liteCmdStart(edit out, edit any, head)
+    litePushQuoted(edit out, v1)
+    bytesPush(edit out, 125)
+  end
+
+  private function liteCmd2(edit out: Bytes, edit any: Bool, head: String, v1: String, k2: String, v2: String) effects [alloc]
+  do
+    liteCmdStart(edit out, edit any, head)
+    litePushQuoted(edit out, v1)
+    liteStr(edit out, k2, v2)
+    bytesPush(edit out, 125)
+  end
+
+  private function liteWriteCmd(edit out: Bytes, edit any: Bool, cmd: AppCmd) effects [alloc]
+  do
     match cmd
       case AppCmd::Navigate(path, replace)
-        litePutStr(edit doc, o, "k", "navigate")
-        litePutStr(edit doc, o, "path", path)
-        litePutBool(edit doc, o, "replace", replace)
+        liteCmdStart(edit out, edit any, "{\"k\":\"navigate\",\"path\":")
+        litePushQuoted(edit out, path)
+        stdlib::bytes::bytesPushString(edit out, if replace
+          ",\"replace\":true}"
+        else
+          ",\"replace\":false}"
+        end)
       case AppCmd::Title(text)
-        litePutStr(edit doc, o, "k", "title")
-        litePutStr(edit doc, o, "text", text)
+        liteCmd1(edit out, edit any, "{\"k\":\"title\",\"text\":", text)
       case AppCmd::SetTheme(theme)
-        litePutStr(edit doc, o, "k", "set_theme")
-        litePutStr(edit doc, o, "value", theme)
+        liteCmd1(edit out, edit any, "{\"k\":\"set_theme\",\"value\":", theme)
       case AppCmd::SetMeta(key, value)
-        litePutStr(edit doc, o, "k", "set_meta")
-        litePutStr(edit doc, o, "key", key)
-        litePutStr(edit doc, o, "value", value)
+        liteCmd2(edit out, edit any, "{\"k\":\"set_meta\",\"key\":", key, ",\"value\":", value)
       case AppCmd::HttpFetch(id, method, url, body)
-        litePutStr(edit doc, o, "k", "http_fetch")
-        litePutStr(edit doc, o, "id", id)
-        litePutStr(edit doc, o, "method", method)
-        litePutStr(edit doc, o, "url", url)
-        litePutStr(edit doc, o, "body", body)
+        liteCmdStart(edit out, edit any, "{\"k\":\"http_fetch\",\"id\":")
+        litePushQuoted(edit out, id)
+        liteStr(edit out, ",\"method\":", method)
+        liteStr(edit out, ",\"url\":", url)
+        liteStr(edit out, ",\"body\":", body)
+        bytesPush(edit out, 125)
       case AppCmd::KvGet(id, key)
-        litePutStr(edit doc, o, "k", "kv_get")
-        litePutStr(edit doc, o, "id", id)
-        litePutStr(edit doc, o, "key", key)
+        liteCmd2(edit out, edit any, "{\"k\":\"kv_get\",\"id\":", id, ",\"key\":", key)
       case AppCmd::KvSet(id, key, value)
-        litePutStr(edit doc, o, "k", "kv_set")
-        litePutStr(edit doc, o, "id", id)
-        litePutStr(edit doc, o, "key", key)
-        litePutStr(edit doc, o, "value", value)
+        liteCmdStart(edit out, edit any, "{\"k\":\"kv_set\",\"id\":")
+        litePushQuoted(edit out, id)
+        liteStr(edit out, ",\"key\":", key)
+        liteStr(edit out, ",\"value\":", value)
+        bytesPush(edit out, 125)
       case AppCmd::KvDel(id, key)
-        litePutStr(edit doc, o, "k", "kv_del")
-        litePutStr(edit doc, o, "id", id)
-        litePutStr(edit doc, o, "key", key)
+        liteCmd2(edit out, edit any, "{\"k\":\"kv_del\",\"id\":", id, ",\"key\":", key)
       case AppCmd::Focus(id)
-        litePutStr(edit doc, o, "k", "focus")
-        litePutStr(edit doc, o, "id", id)
+        liteCmd1(edit out, edit any, "{\"k\":\"focus\",\"id\":", id)
       case AppCmd::ScrollTo(target, behavior)
-        litePutStr(edit doc, o, "k", "scroll_to")
-        litePutStr(edit doc, o, "target", target)
-        litePutStr(edit doc, o, "value", behavior)
+        liteCmd2(edit out, edit any, "{\"k\":\"scroll_to\",\"target\":", target, ",\"value\":", behavior)
       case AppCmd::ClipboardCopy(id, text)
-        litePutStr(edit doc, o, "k", "clipboard_copy")
-        litePutStr(edit doc, o, "id", id)
-        litePutStr(edit doc, o, "text", text)
+        liteCmd2(edit out, edit any, "{\"k\":\"clipboard_copy\",\"id\":", id, ",\"text\":", text)
       case AppCmd::PrefetchChunk(chunk)
-        litePutStr(edit doc, o, "k", "prefetch_chunk")
-        litePutStr(edit doc, o, "chunk", chunk)
+        liteCmd1(edit out, edit any, "{\"k\":\"prefetch_chunk\",\"chunk\":", chunk)
       case AppCmd::SetTimeout(id, ms)
-        litePutStr(edit doc, o, "k", "set_timeout")
-        litePutStr(edit doc, o, "id", id)
-        litePutInt(edit doc, o, "ms", ms)
+        liteCmdStart(edit out, edit any, "{\"k\":\"set_timeout\",\"id\":")
+        litePushQuoted(edit out, id)
+        liteInt(edit out, ",\"ms\":", ms)
+        bytesPush(edit out, 125)
       case AppCmd::CancelTimer(id)
-        litePutStr(edit doc, o, "k", "cancel_timer")
-        litePutStr(edit doc, o, "id", id)
+        liteCmd1(edit out, edit any, "{\"k\":\"cancel_timer\",\"id\":", id)
       else
-        return -1
+        let _ = 0
     end
-    return o
   end
 
   function encodeFrameLite(frame: UiFrame) returns String effects [alloc]
   do
-    var doc = stdlib::json::docNew()
-    let top = stdlib::json::addObject(edit doc)
-    litePutInt(edit doc, top, "v", 1)
-    litePutStr(edit doc, top, "title", frame.title)
+    var out = bytesNew()
+    stdlib::bytes::bytesPushString(edit out, "{\"v\":1")
+    liteStr(edit out, ",\"title\":", frame.title)
     if frame.hasState
-      litePutStr(edit doc, top, "state", frame.state)
+      liteStr(edit out, ",\"state\":", frame.state)
     end
-    let treeObj = liteEncodeTree(edit doc, frame.tree, frame.root)
-    let _ = stdlib::json::objectSet(edit doc, top, stdlib::json::ObjectEntry(key: "tree", valueId: treeObj))
-    let arr = stdlib::json::addArray(edit doc)
-    for i in 0..listLength(frame.cmds)
-      let c = liteEncodeCmd(edit doc, listGet(frame.cmds, i))
-      if c >= 0
-        let _ = stdlib::json::arrayPush(edit doc, arr, c)
+    stdlib::bytes::bytesPushString(edit out, ",\"tree\":")
+    if not isNodeId(frame.tree, frame.root)
+      stdlib::bytes::bytesPushString(edit out, "{\"k\":\"box\"}")
+    else
+      var visited: List<Int> = listNew()
+      for i in 0..listLength(frame.tree.nodes)
+        listPush(edit visited, 0)
       end
+      liteWriteNode(edit out, frame.tree, frame.root, edit visited, 0)
+      let _ = listDrop(take visited)
     end
-    let _ = stdlib::json::objectSet(edit doc, top, stdlib::json::ObjectEntry(key: "cmds", valueId: arr))
-    let _ = stdlib::json::setRoot(edit doc, top)
-    let out = stdlib::json::stringify(doc)
-    stdlib::json::docDrop(take doc)
-    return out
+    stdlib::bytes::bytesPushString(edit out, ",\"cmds\":[")
+    var any = false
+    for i in 0..listLength(frame.cmds)
+      liteWriteCmd(edit out, edit any, listGet(frame.cmds, i))
+    end
+    stdlib::bytes::bytesPushString(edit out, "]}")
+    return stdlib::bytes::bytesIntoString(take out)
   end
 end

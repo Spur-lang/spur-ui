@@ -1,0 +1,390 @@
+namespace spur.ui
+  private function liteSkipWs(raw: String, edit pos: Int)
+  do
+    while pos < stringLength(raw) and (stringByteAt(raw, pos) == 32 or stringByteAt(raw, pos) == 9 or stringByteAt(raw, pos) == 10 or stringByteAt(raw, pos) == 13)
+      pos = pos + 1
+    end
+  end
+
+  private function liteMatchLit(raw: String, edit pos: Int, word: String) returns Bool
+  do
+    let wl = stringLength(word)
+    if pos + wl > stringLength(raw)
+      return false
+    end
+    for k in 0..wl
+      if stringByteAt(raw, pos + k) != stringByteAt(word, k)
+        return false
+      end
+    end
+    pos = pos + wl
+    return true
+  end
+
+  private function liteReadHex4(raw: String, pos: Int) returns Int
+  do
+    if pos + 4 > stringLength(raw)
+      return -1
+    end
+    var acc = 0
+    for k in 0..4
+      let b = stringByteAt(raw, pos + k)
+      let d = if b >= 48 and b <= 57
+        b - 48
+      else if b >= 65 and b <= 70
+        b - 55
+      else if b >= 97 and b <= 102
+        b - 87
+      else
+        -1
+      end
+      if d < 0
+        return -1
+      end
+      acc = acc * 16 + d
+    end
+    return acc
+  end
+
+  private function litePushUtf8(edit out: Bytes, cp: Int) effects [alloc]
+  do
+    if cp < 128
+      bytesPush(edit out, cp as UInt8)
+    else if cp < 2048
+      bytesPush(edit out, (192 + cp / 64) as UInt8)
+      bytesPush(edit out, (128 + cp % 64) as UInt8)
+    else if cp < 65536
+      bytesPush(edit out, (224 + cp / 4096) as UInt8)
+      bytesPush(edit out, (128 + cp / 64 % 64) as UInt8)
+      bytesPush(edit out, (128 + cp % 64) as UInt8)
+    else
+      bytesPush(edit out, (240 + cp / 262144) as UInt8)
+      bytesPush(edit out, (128 + cp / 4096 % 64) as UInt8)
+      bytesPush(edit out, (128 + cp / 64 % 64) as UInt8)
+      bytesPush(edit out, (128 + cp % 64) as UInt8)
+    end
+  end
+
+  private function liteScanStrInto(raw: String, edit pos: Int, edit out: Bytes, emit: Bool) returns Result<Unit, String>
+    effects [alloc]
+  do
+    let n = stringLength(raw)
+    if pos >= n or stringByteAt(raw, pos) != 34
+      return Err("malformed event JSON")
+    end
+    pos = pos + 1
+    while pos < n
+      let b = stringByteAt(raw, pos)
+      if b == 34
+        pos = pos + 1
+        return Ok()
+      end
+      if b < 32
+        return Err("malformed event JSON")
+      end
+      if b == 92
+        pos = pos + 1
+        if pos >= n
+          return Err("malformed event JSON")
+        end
+        let e = stringByteAt(raw, pos)
+        pos = pos + 1
+        if e == 34 or e == 92 or e == 47
+          if emit
+            bytesPush(edit out, e as UInt8)
+          end
+        else if e == 98 or e == 102 or e == 110 or e == 114 or e == 116
+          if emit
+            bytesPush(edit out, (if e == 98
+              8
+            else if e == 102
+              12
+            else if e == 110
+              10
+            else if e == 114
+              13
+            else
+              9
+            end) as UInt8)
+          end
+        else if e == 117
+          let hi = liteReadHex4(raw, pos)
+          if hi < 0 or hi >= 56320 and hi <= 57343
+            return Err("malformed event JSON")
+          end
+          pos = pos + 4
+          var cp = hi
+          if hi >= 55296 and hi <= 56319
+            if pos + 6 > n or stringByteAt(raw, pos) != 92 or stringByteAt(raw, pos + 1) != 117
+              return Err("malformed event JSON")
+            end
+            let lo = liteReadHex4(raw, pos + 2)
+            if lo < 56320 or lo > 57343
+              return Err("malformed event JSON")
+            end
+            pos = pos + 6
+            cp = 65536 + (hi - 55296) * 1024 + (lo - 56320)
+          end
+          if emit
+            litePushUtf8(edit out, cp)
+          end
+        else
+          return Err("malformed event JSON")
+        end
+      else
+        if emit
+          bytesPush(edit out, b as UInt8)
+        end
+        pos = pos + 1
+      end
+    end
+    return Err("malformed event JSON")
+  end
+
+  private function liteReadStr(raw: String, edit pos: Int) returns Result<String, String> effects [alloc]
+  do
+    var buf = bytesNew()
+    return match liteScanStrInto(raw, edit pos, edit buf, true)
+      case Ok(_)
+        Ok(stdlib::bytes::bytesIntoString(take buf))
+      case Err(e)
+        let _ = bytesDrop(take buf)
+        Err(e)
+    end
+  end
+
+  private function liteSkipDigits(raw: String, edit i: Int) returns Int
+  do
+    let start = i
+    while i < stringLength(raw) and stringByteAt(raw, i) >= 48 and stringByteAt(raw, i) <= 57
+      i = i + 1
+    end
+    return i - start
+  end
+
+  private function liteScanNum(raw: String, edit pos: Int) returns Result<Bool, String>
+  do
+    let n = stringLength(raw)
+    var i = pos
+    if i < n and stringByteAt(raw, i) == 45
+      i = i + 1
+    end
+    if i >= n
+      return Err("malformed event JSON")
+    end
+    let lead = stringByteAt(raw, i)
+    if lead == 48
+      i = i + 1
+      if i < n and stringByteAt(raw, i) >= 48 and stringByteAt(raw, i) <= 57
+        return Err("malformed event JSON")
+      end
+    else if lead >= 49 and lead <= 57
+      let _ = liteSkipDigits(raw, edit i)
+    else
+      return Err("malformed event JSON")
+    end
+    var isInt = true
+    if i < n and stringByteAt(raw, i) == 46
+      isInt = false
+      i = i + 1
+      if liteSkipDigits(raw, edit i) == 0
+        return Err("malformed event JSON")
+      end
+    end
+    if i < n and (stringByteAt(raw, i) == 101 or stringByteAt(raw, i) == 69)
+      isInt = false
+      i = i + 1
+      if i < n and (stringByteAt(raw, i) == 43 or stringByteAt(raw, i) == 45)
+        i = i + 1
+      end
+      if liteSkipDigits(raw, edit i) == 0
+        return Err("malformed event JSON")
+      end
+    end
+    pos = i
+    return Ok(isInt)
+  end
+
+  private function liteReadStatus(raw: String, edit pos: Int) returns Result<Int, String> effects [alloc]
+  do
+    let start = pos
+    let isInt = match liteScanNum(raw, edit pos)
+      case Ok(v)
+        v
+      case Err(_)
+        return Err("event field is not an int: status")
+    end
+    if not isInt
+      return Err("event field is not an int: status")
+    end
+    var buf = bytesNew()
+    for k in start..pos
+      bytesPush(edit buf, stringByteAt(raw, k) as UInt8)
+    end
+    return match stdlib::text::parseInt64(stdlib::bytes::bytesIntoString(take buf))
+      case Ok(v)
+        if v >= 0 and v <= 999
+          Ok(v as Int)
+        else
+          Err("event status out of range")
+        end
+      case Err(_)
+        Err("event status out of range")
+    end
+  end
+
+  private function liteSkipVal(raw: String, edit pos: Int, depth: Int, edit scratch: Bytes) returns Result<Unit, String>
+    effects [alloc]
+  do
+    let n = stringLength(raw)
+    liteSkipWs(raw, edit pos)
+    if pos >= n or depth > 32
+      return Err("malformed event JSON")
+    end
+    let b = stringByteAt(raw, pos)
+    if b == 34
+      return liteScanStrInto(raw, edit pos, edit scratch, false)
+    end
+    if liteMatchLit(raw, edit pos, "true") or liteMatchLit(raw, edit pos, "false") or liteMatchLit(raw, edit pos, "null")
+      return Ok()
+    end
+    if b == 123 or b == 91
+      let close = if b == 123
+        125
+      else
+        93
+      end
+      pos = pos + 1
+      liteSkipWs(raw, edit pos)
+      if pos < n and stringByteAt(raw, pos) == close
+        pos = pos + 1
+        return Ok()
+      end
+      while true
+        if b == 123
+          liteSkipWs(raw, edit pos)
+          try liteScanStrInto(raw, edit pos, edit scratch, false)
+          liteSkipWs(raw, edit pos)
+          if pos >= n or stringByteAt(raw, pos) != 58
+            return Err("malformed event JSON")
+          end
+          pos = pos + 1
+        end
+        try liteSkipVal(raw, edit pos, depth + 1, edit scratch)
+        liteSkipWs(raw, edit pos)
+        if pos >= n
+          return Err("malformed event JSON")
+        end
+        let sep = stringByteAt(raw, pos)
+        pos = pos + 1
+        if sep == close
+          return Ok()
+        end
+        if sep != 44
+          return Err("malformed event JSON")
+        end
+      end
+    end
+    let _ = try liteScanNum(raw, edit pos)
+    return Ok()
+  end
+
+  function decodeEventLite(raw: String) returns Result<UiEvent, String> effects [alloc]
+  do
+    let n = stringLength(raw)
+    var pos = 0
+    liteSkipWs(raw, edit pos)
+    if pos >= n or stringByteAt(raw, pos) != 123
+      return Err("event must be a JSON object")
+    end
+    pos = pos + 1
+    liteSkipWs(raw, edit pos)
+    var hasKind = false
+    var kindName = ""
+    var id = ""
+    var value = ""
+    var checked = false
+    var ok = false
+    var status = 0
+    var keys = 0
+    if pos < n and stringByteAt(raw, pos) == 125
+      pos = pos + 1
+    else
+      var more = true
+      while more
+        liteSkipWs(raw, edit pos)
+        let key = try liteReadStr(raw, edit pos)
+        keys = keys + 1
+        if keys > 16
+          return Err("event has too many fields")
+        end
+        liteSkipWs(raw, edit pos)
+        if pos >= n or stringByteAt(raw, pos) != 58
+          return Err("malformed event JSON")
+        end
+        pos = pos + 1
+        liteSkipWs(raw, edit pos)
+        if key == "kind" or key == "id" or key == "value"
+          if pos >= n or stringByteAt(raw, pos) != 34
+            return Err("event field is not a string")
+          end
+          let s = try liteReadStr(raw, edit pos)
+          if key == "kind"
+            kindName = s
+            hasKind = true
+          else if key == "id"
+            id = s
+          else
+            value = s
+          end
+        else if key == "checked" or key == "ok"
+          let bv = if liteMatchLit(raw, edit pos, "true")
+            true
+          else if liteMatchLit(raw, edit pos, "false")
+            false
+          else
+            return Err("event field is not a bool")
+          end
+          if key == "checked"
+            checked = bv
+          else
+            ok = bv
+          end
+        else if key == "status"
+          status = try liteReadStatus(raw, edit pos)
+        else
+          var scratch = bytesNew()
+          let sr = liteSkipVal(raw, edit pos, 0, edit scratch)
+          let _ = bytesDrop(take scratch)
+          try sr
+        end
+        liteSkipWs(raw, edit pos)
+        if pos >= n
+          return Err("malformed event JSON")
+        end
+        let sep = stringByteAt(raw, pos)
+        if sep == 44
+          pos = pos + 1
+        else if sep == 125
+          pos = pos + 1
+          more = false
+        else
+          return Err("malformed event JSON")
+        end
+      end
+    end
+    liteSkipWs(raw, edit pos)
+    if pos != n
+      return Err("malformed event JSON")
+    end
+    if not hasKind
+      return Err("event is missing kind")
+    end
+    return match eventKindFromName(kindName)
+      case Some(k)
+        Ok(UiEvent(kind: k, id: id, value: value, checked: checked, ok: ok, status: status))
+      case None
+        Err(stringConcat("unknown event kind: ", kindName))
+    end
+  end
+end

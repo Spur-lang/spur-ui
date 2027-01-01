@@ -640,6 +640,125 @@ end
   assertZeroLiveBlocks(app, "binary_counter_app");
 }
 
+async function runCounterLiteSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave }) {
+  const entryFile = path.join(tmpDir, "counter_lite_app.spur");
+  const liteAppSource = `namespace smoke.counter_lite
+  use spur::ui
+  use spur::ui::app
+
+  private function parseCount(state: String) returns Int
+  do
+    return match stdlib::text::parseInt64(state)
+      case Ok(n)
+        n as Int
+      case Err(_)
+        0
+    end
+  end
+
+  private function render(count: Int) returns String effects [alloc]
+  do
+    let countStr = stdlib::text::formatInt64(count as Int64)
+    var page = pageNew("Spur Counter Lite")
+    pageWithState(edit page, countStr)
+    let root = col(edit page.tree, defaultStyle())
+    let label = text(edit page.tree, countStr, defaultStyle())
+    let incBtn = button(edit page.tree, "inc", "+1", buttonPrimaryStyle())
+    let _ = addChild(edit page.tree, root, label)
+    let _ = addChild(edit page.tree, root, incBtn)
+    return pageEncodeLite(take page, root)
+  end
+
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    let _ = route
+    return render(0)
+  end
+
+  function spurAppEvent(state: String, rawEvent: String) returns String effects [alloc]
+  do
+    var count = parseCount(state)
+    match decodeEventLite(rawEvent)
+      case Ok(ev)
+        if isClick(ev, "inc")
+          count = count + 1
+        end
+      case Err(_)
+        let _ = 0
+    end
+    return render(count)
+  end
+end
+`;
+  fs.writeFileSync(entryFile, liteAppSource, "utf8");
+
+  const outWasmPath = path.join(tmpDir, "counter_lite.wasm");
+  const { wasmPath, loaderPath, rawBytes, gzipBytes, loaderRawBytes, loaderGzipBytes } = buildWasm({
+    spur3Bin,
+    stdlibDir,
+    libFiles,
+    entryFile,
+    outWasmPath,
+  });
+  logAndCheckSizes({
+    label: "counter_lite_app",
+    rawBytes,
+    gzipBytes,
+    loaderRawBytes,
+    loaderGzipBytes,
+    hasWasmOptWave,
+    limits: { strictRawKb: 80, strictGzipKb: 24, legacyRawKb: 160, legacyGzipKb: 42 },
+  });
+
+  const { doc, root, win } = createFakeBrowserEnv("https://app.example/");
+  const { fetchImpl, importImpl } = createDiskLoader(
+    new Map([
+      ["/counter_lite.wasm", wasmPath],
+      ["/counter_lite.wasm.mjs", loaderPath],
+    ]),
+  );
+
+  const errors = [];
+  const app = await mountSpurApp({
+    root,
+    doc,
+    win,
+    wasmUrl: "./counter_lite.wasm",
+    bridgeUrl: "./counter_lite.wasm.mjs",
+    fetchImpl,
+    importImpl,
+    onError: (err) => errors.push(err),
+  });
+
+  try {
+    await flushMicrotasks();
+    assert.equal(app.trapped, false, "counter_lite app must not trap on init");
+    assert.deepEqual(errors, [], `unexpected runtime errors on lite init: ${errors.map(String).join("; ")}`);
+    assert.equal(app.appState, "0");
+    assert.ok(hasExactTextNode(root, "0"), 'initial counter_lite DOM should display "0"');
+
+    const incBtn = () => root.querySelector('[data-spur-id="inc"]');
+    assert.ok(incBtn(), 'expected button with data-spur-id="inc"');
+
+    fire(incBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "1");
+    assert.ok(hasExactTextNode(root, "1"), 'after first inc click, counter_lite DOM should display "1"');
+
+    fire(incBtn(), "click");
+    await flushMicrotasks();
+    assert.equal(app.appState, "2");
+    assert.ok(hasExactTextNode(root, "2"), 'after second inc click, counter_lite DOM should display "2"');
+
+    assert.equal(app.trapped, false, "counter_lite app must not trap after clicks");
+    assert.deepEqual(errors, [], `unexpected runtime errors on lite clicks: ${errors.map(String).join("; ")}`);
+  } finally {
+    app.destroy();
+  }
+
+  assertZeroLiveBlocks(app, "counter_lite_app");
+}
+
 const spur3Bin = resolveSpur3Bin();
 const stdlibDir = resolveStdlibDir();
 const libFiles = collectUiLibFiles();
@@ -655,6 +774,7 @@ const tests = [
   ["examples/custom_studio_app.spur WASM + mountSpurApp", runCustomStudioSmokeTest],
   ["examples/custom_studio_app.spur Zero-FOUC SSR prerender + hydration", runZeroFoucSsrHydrationSmokeTest],
   ["SPURBP01 + SPBF live binary patch transport (spurAppInitBin/spurAppEventBin)", runBinaryPatchTransportSmokeTest],
+  ["Zero-stdlib::json lite codec app (pageEncodeLite + decodeEventLite)", runCounterLiteSmokeTest],
 ];
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "spur-wasm-smoke-"));

@@ -23,6 +23,22 @@ namespace spur.ui.codec_lite_tests
     )
   end
 
+  private function buildControlText() returns String effects [alloc]
+  do
+    var out = bytesNew()
+    stdlib::bytes::bytesPushString(edit out, "quote:\" slash:\\ ")
+    bytesPush(edit out, 8)
+    bytesPush(edit out, 9)
+    bytesPush(edit out, 10)
+    bytesPush(edit out, 11)
+    bytesPush(edit out, 12)
+    bytesPush(edit out, 13)
+    bytesPush(edit out, 0)
+    bytesPush(edit out, 1)
+    bytesPush(edit out, 31)
+    return stdlib::bytes::bytesIntoString(take out)
+  end
+
   private function buildCoreFrame() returns UiFrame effects [alloc]
   do
     var tree = uiTreeNew()
@@ -30,13 +46,13 @@ namespace spur.ui.codec_lite_tests
     let _ = setKey(edit tree, root, "page-root")
     let _ = setDir(edit tree, root, TextDir::Ltr)
 
-    let h = heading(edit tree, 1, "Spur Lite", fullStyleFixture())
+    let h = heading(edit tree, 1, buildControlText(), fullStyleFixture())
     let _ = addChild(edit tree, root, h)
 
-    let inp = input(edit tree, "email", "hi@spur.dev", "Email", defaultStyle())
+    let inp = input(edit tree, "email", "hi@spur.dev", "Email \"addr\"", defaultStyle())
     let _ = setInputType(edit tree, inp, InputType::Email)
     let _ = setReadOnly(edit tree, inp, true)
-    let _ = setAriaLabel(edit tree, inp, "Email address")
+    let _ = setAriaLabel(edit tree, inp, "Email\taddress\nline2")
     let _ = onFocus(edit tree, inp)
     let _ = addChild(edit tree, root, inp)
 
@@ -60,8 +76,8 @@ namespace spur.ui.codec_lite_tests
     let dlg = dialog(edit tree, "modal", "Notice", true, cardStyle())
     let _ = addChild(edit tree, root, dlg)
 
-    var frame = frameNew("Landing", tree, root)
-    setFrameState(edit frame, "v1")
+    var frame = frameNew("Landing \"v1\" \\ ok", tree, root)
+    setFrameState(edit frame, "v1\nline2")
     pushCmd(edit frame, cmdNavigate("/pricing", false))
     pushCmd(edit frame, cmdTitle("Pricing"))
     pushCmd(edit frame, cmdSetTheme("dark"))
@@ -79,26 +95,38 @@ namespace spur.ui.codec_lite_tests
     return frame
   end
 
-  test "encodeFrameLite matches encodeFrame byte-for-byte for core nodes, all 14 style tokens, and all 14 core cmds" effects [alloc]
+  private function assertDecodeParity(raw: String) effects [alloc]
+  do
+    let full = decodeEvent(raw)
+    let lite = decodeEventLite(raw)
+    match full
+      case Ok(evFull)
+        match lite
+          case Ok(evLite)
+            assertEq(evLite, evFull)
+          case Err(_)
+            assert(false)
+        end
+      case Err(_)
+        match lite
+          case Ok(_)
+            assert(false)
+          case Err(_)
+            assert(true)
+        end
+    end
+  end
+
+  test "encodeFrameLite matches encodeFrame byte-for-byte with escapes, control chars, all 14 style tokens, and all 14 core cmds" effects [alloc]
   do
     let frame = buildCoreFrame()
     let fullJson = encodeFrame(frame)
     let liteJson = encodeFrameLite(frame)
     assertEq(liteJson, fullJson)
-
-    match stdlib::json::parse(liteJson)
-      case Err(_)
-        assert(false)
-      case Ok(doc)
-        let top = stdlib::json::root(doc)
-        assertEq(stdlib::json::asInt(doc, unwrapOr(stdlib::json::objectGet(doc, top, "v"), -1)), Some(1 as Int64))
-        assertEq(stdlib::json::asString(doc, unwrapOr(stdlib::json::objectGet(doc, top, "title"), -1)), Some("Landing"))
-        assertEq(stdlib::json::asString(doc, unwrapOr(stdlib::json::objectGet(doc, top, "state"), -1)), Some("v1"))
-        let cmdsId = unwrapOr(stdlib::json::objectGet(doc, top, "cmds"), -1)
-        assertEq(stdlib::json::arrayLen(doc, cmdsId), Some(14))
-        assert(isSome(stdlib::json::objectGet(doc, top, "tree")))
-        stdlib::json::docDrop(take doc)
-    end
+    assert(stdlib::text::contains(liteJson, "\\u0000"))
+    assert(stdlib::text::contains(liteJson, "\\u000b"))
+    assert(stdlib::text::contains(liteJson, "\\u001f"))
+    assert(stdlib::text::contains(liteJson, "\\b\\t\\n\\u000b\\f\\r"))
   end
 
   test "encodeFrameLite handles invalid root, omits state when unset, and skips non-core extensions" effects [alloc]
@@ -142,5 +170,47 @@ namespace spur.ui.codec_lite_tests
     let _ = addChild(edit p2.tree, r2, b2)
 
     assertEq(pageEncodeLite(take p1, r1), pageEncode(take p2, r2))
+  end
+
+  test "decodeEventLite matches decodeEvent across valid shapes, escapes, unicode, and skipped unknown keys" effects [alloc]
+  do
+    assertDecodeParity("{\"kind\":\"click\",\"id\":\"inc\"}")
+    assertDecodeParity("  { \"kind\" : \"input\" , \"id\" : \"email\" , \"value\" : \"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20ac\\ud83d\\ude00\" }  ")
+    assertDecodeParity("{\"kind\":\"toggle\",\"id\":\"agree\",\"checked\":true}")
+    assertDecodeParity("{\"kind\":\"http\",\"id\":\"req1\",\"ok\":true,\"status\":200,\"value\":\"ok\"}")
+    assertDecodeParity("{\"kind\":\"http\",\"id\":\"req2\",\"ok\":false,\"status\":0}")
+    assertDecodeParity("{\"kind\":\"http\",\"id\":\"req3\",\"ok\":false,\"status\":999}")
+    assertDecodeParity("{\"kind\":\"route\",\"value\":\"/docs\",\"extraNum\":-12.5e+2,\"extraArr\":[1,true,false,null,{\"nested\":[[]]}],\"extraObj\":{\"a\":\"b\",\"c\":{}},\"extraNull\":null}")
+    assertDecodeParity("{\"kind\":\"pointer\",\"id\":\"list\",\"value\":\"10,20\"}")
+  end
+
+  test "decodeEventLite fails closed on malformed, mistyped, out-of-range, and hostile inputs" effects [alloc]
+  do
+    assertDecodeParity("")
+    assertDecodeParity("[]")
+    assertDecodeParity("{}")
+    assertDecodeParity("null")
+    assertDecodeParity("{\"kind\":\"CLICK\"}")
+    assertDecodeParity("{\"kind\":\"bogus\"}")
+    assertDecodeParity("{\"kind\":123}")
+    assertDecodeParity("{\"kind\":\"click\",\"id\":42}")
+    assertDecodeParity("{\"kind\":\"click\",\"value\":true}")
+    assertDecodeParity("{\"kind\":\"toggle\",\"checked\":\"true\"}")
+    assertDecodeParity("{\"kind\":\"http\",\"ok\":1}")
+    assertDecodeParity("{\"kind\":\"http\",\"status\":-1}")
+    assertDecodeParity("{\"kind\":\"http\",\"status\":1000}")
+    assertDecodeParity("{\"kind\":\"http\",\"status\":200.5}")
+    assertDecodeParity("{\"kind\":\"http\",\"status\":\"200\"}")
+    assertDecodeParity("{\"kind\":\"click\"} trailing")
+    assertDecodeParity("{\"kind\":\"click\",}")
+    assertDecodeParity("{\"kind\":\"click\",\"value\":\"\\uD800\"}")
+    assertDecodeParity("{\"kind\":\"click\",\"value\":\"\\x20\"}")
+    assertDecodeParity("{\"kind\":\"click\",\"k1\":1,\"k2\":2,\"k3\":3,\"k4\":4,\"k5\":5,\"k6\":6,\"k7\":7,\"k8\":8,\"k9\":9,\"k10\":10,\"k11\":11,\"k12\":12,\"k13\":13,\"k14\":14,\"k15\":15,\"k16\":16}")
+    match decodeEventLite("{\"kind\":\"click\",\"deep\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}")
+      case Ok(_)
+        assert(false)
+      case Err(_)
+        assert(true)
+    end
   end
 end

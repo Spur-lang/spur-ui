@@ -12,6 +12,7 @@ sources = [
   "src/ui/builders_ext.spur",
   "src/ui/codec.spur",
   "src/ui/codec_lite.spur",
+  "src/ui/codec_lite_decode.spur",
   "src/ui/command_palette.spur",
   "src/ui/components.spur",
   "src/ui/components_ext.spur",

@@ -297,6 +297,36 @@ namespace spur.ui.diff
     end
   end
 
+  private function buildMatchedPrev(
+    prevTree: UiTree,
+    prevKids: List<Int>,
+    nextTree: UiTree,
+    nextKids: List<Int>,
+    edit prevUsed: List<Bool>
+  ) returns List<Int>
+    effects [alloc]
+  do
+    var matchedPrev: List<Int> = listNew()
+    for j in 0..listLength(nextKids)
+      listPush(edit matchedPrev, matchChild(prevTree, prevKids, edit prevUsed, listGet(nextTree.nodes, listGet(nextKids, j)), j))
+    end
+    return matchedPrev
+  end
+
+  private function buildDomOrder(edit ctx: DiffCtx, prevKids: List<Int>, prevUsed: List<Bool>) returns List<Int> effects [alloc]
+  do
+    var domOrder: List<Int> = listNew()
+    for i in 0..listLength(prevKids)
+      let pc = listGet(prevKids, i)
+      if listGet(prevUsed, i)
+        listPush(edit domOrder, pc)
+      else
+        listPush(edit ctx.ops, PatchOp::RemoveNode(nodeId: pc))
+      end
+    end
+    return domOrder
+  end
+
   private function diffNode(edit ctx: DiffCtx, prevTree: UiTree, prevId: Int, nextTree: UiTree, nextId: Int) effects [alloc]
   do
     let prev = listGet(prevTree.nodes, prevId)
@@ -329,19 +359,8 @@ namespace spur.ui.diff
     for i in 0..pLen
       listPush(edit prevUsed, false)
     end
-    var matchedPrev: List<Int> = listNew()
-    for j in 0..nLen
-      listPush(edit matchedPrev, matchChild(prevTree, prevKids, edit prevUsed, listGet(nextTree.nodes, listGet(nextKids, j)), j))
-    end
-    var domOrder: List<Int> = listNew()
-    for i in 0..pLen
-      let pc = listGet(prevKids, i)
-      if listGet(prevUsed, i)
-        listPush(edit domOrder, pc)
-      else
-        listPush(edit ctx.ops, PatchOp::RemoveNode(nodeId: pc))
-      end
-    end
+    var matchedPrev = buildMatchedPrev(prevTree, prevKids, nextTree, nextKids, edit prevUsed)
+    var domOrder = buildDomOrder(edit ctx, prevKids, prevUsed)
     for j in 0..nLen
       let nc = listGet(nextKids, j)
       let mp = listGet(matchedPrev, j)
