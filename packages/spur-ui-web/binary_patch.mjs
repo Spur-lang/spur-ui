@@ -3,7 +3,7 @@
 import { UI_KINDS, computeClassName, isSafeUrl } from "./dom_style.mjs";
 import { ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
 import { applyA11y, syncReferencedA11yIds } from "./dom_a11y.mjs";
-import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES, safeRangeBound, safeRangeStep } from "./dom_build.mjs";
+import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES, isSvgImageSrc, safeRangeBound, safeRangeStep } from "./dom_build.mjs";
 import { syncDialog } from "./dom_forms.mjs";
 import { META, nonEmpty, setAttr, setProp, setText, tagFor } from "./dom_util.mjs";
 
@@ -550,7 +550,15 @@ export function createBinaryPatcher(rootEl, opts = {}) {
         break;
       case ATTR.SRC:
         if (meta.k === "image") {
-          setAttr(el, "src", isSafeUrl(val) ? val : null);
+          const safe = isSafeUrl(val) ? val : null;
+          if (isSvgImageSrc(safe)) {
+            setAttr(el, "loading", null);
+            setAttr(el, "decoding", "sync");
+          } else {
+            setAttr(el, "loading", "lazy");
+            setAttr(el, "decoding", "async");
+          }
+          setAttr(el, "src", safe);
         }
         break;
       case ATTR.ALT:
@@ -657,9 +665,6 @@ export function createBinaryPatcher(rootEl, opts = {}) {
       el.appendChild(doc.createElement("span"));
     } else if (k === "code") {
       el.appendChild(doc.createElement("code"));
-    } else if (k === "image") {
-      el.setAttribute("loading", "lazy");
-      el.setAttribute("decoding", "async");
     } else if (k === "svg") {
       el.setAttribute("fill", "none");
       el.setAttribute("stroke", "currentColor");

@@ -7,7 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadSpur, resolveSpurApp } from "./app_boot.mjs";
 import { ALLOWED_ARIA_ROLES } from "./dom_a11y.mjs";
-import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES, safeRangeBound, safeRangeStep } from "./dom_build.mjs";
+import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES, isSvgImageSrc, safeRangeBound, safeRangeStep } from "./dom_build.mjs";
 import { compileCustomStyleRules, ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
 import { CONTAINERS, computeClassName, isSafeUrl, normalizeKind } from "./dom_style.mjs";
 import { isNode, keyOf, kids, nonEmpty, safeOrNull, strOrNull, tagFor, textOf } from "./dom_util.mjs";
@@ -303,7 +303,7 @@ function renderNode(node, parentK, selectValue, ctx, depth) {
     const src = isSafeUrl(node.src) ? node.src : null;
     if (src !== null) open += attrStr("src", src);
     open += attrAlways("alt", strOrNull(node.alt) ?? "");
-    open += ' loading="lazy" decoding="async"';
+    open += isSvgImageSrc(src) ? ' decoding="sync"' : ' loading="lazy" decoding="async"';
   } else if (k === "island") {
     open += attrStr("data-spur-island", strOrNull(node.island));
     open += attrStr("data-spur-chunk", strOrNull(node.chunk));

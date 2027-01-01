@@ -374,3 +374,73 @@ test("sx creative kit: 3-stop linear, radial gradients, textGradient, animations
   assert.ok(utilsCss.includes("@media (prefers-reduced-motion: reduce)"), "must respect prefers-reduced-motion");
   assert.ok(utilsCss.includes("animation-duration: 0.01ms !important"), "must disable animations under reduced motion");
 });
+
+test("ensureStyleEl preserves CSS cascade order before SSR styles on hydration", () => {
+  // 1) Both data-spur-ssr-sheet and data-spur-ssr-styles present: inserts before data-spur-ssr-sheet
+  {
+    const doc = new FakeDoc();
+    const baseLink = doc.createElement("link");
+    const ssrSheet = doc.createElement("style");
+    ssrSheet.setAttribute("data-spur-ssr-sheet", "1");
+    const ssrStyles = doc.createElement("style");
+    ssrStyles.setAttribute("data-spur-ssr-styles", "1");
+    doc.head.appendChild(baseLink);
+    doc.head.appendChild(ssrSheet);
+    doc.head.appendChild(ssrStyles);
+
+    const cls = ensureCustomStyleClass(doc, { base: { bg: "#112233" } });
+    assert.ok(cls.startsWith("spur-x-"));
+    const customStyle = doc.head.querySelector('style[data-spur-custom-styles="1"]');
+    assert.ok(customStyle, "custom style element created");
+    assert.deepEqual(
+      doc.head.childNodes,
+      [baseLink, customStyle, ssrSheet, ssrStyles],
+      "custom styles inserted directly before data-spur-ssr-sheet",
+    );
+
+    // After removeSsrSheets() removes data-spur-ssr-sheet, custom styles stay before data-spur-ssr-styles
+    doc.head.removeChild(ssrSheet);
+    assert.deepEqual(
+      doc.head.childNodes,
+      [baseLink, customStyle, ssrStyles],
+      "custom styles remain before data-spur-ssr-styles after SSR sheet removal",
+    );
+  }
+
+  // 2) Only data-spur-ssr-styles present (no data-spur-ssr-sheet): inserts before data-spur-ssr-styles
+  {
+    const doc = new FakeDoc();
+    const baseLink = doc.createElement("link");
+    const ssrStyles = doc.createElement("style");
+    ssrStyles.setAttribute("data-spur-ssr-styles", "1");
+    doc.head.appendChild(baseLink);
+    doc.head.appendChild(ssrStyles);
+
+    ensureCustomStyleClass(doc, { base: { fg: "#ffffff" } });
+    const customStyle = doc.head.querySelector('style[data-spur-custom-styles="1"]');
+    assert.ok(customStyle);
+    assert.deepEqual(
+      doc.head.childNodes,
+      [baseLink, customStyle, ssrStyles],
+      "custom styles inserted directly before data-spur-ssr-styles",
+    );
+  }
+
+  // 3) Neither SSR style anchor present: falls back to appendChild at end of head
+  {
+    const doc = new FakeDoc();
+    const baseLink = doc.createElement("link");
+    const otherStyle = doc.createElement("style");
+    doc.head.appendChild(baseLink);
+    doc.head.appendChild(otherStyle);
+
+    ensureCustomStyleClass(doc, { base: { fg: "#3b82f6" } });
+    const customStyle = doc.head.querySelector('style[data-spur-custom-styles="1"]');
+    assert.ok(customStyle);
+    assert.deepEqual(
+      doc.head.childNodes,
+      [baseLink, otherStyle, customStyle],
+      "custom styles appended to end of head when no SSR anchor exists",
+    );
+  }
+});

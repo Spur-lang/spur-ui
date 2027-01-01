@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { patchTree, UI_KINDS } from "../dom.mjs";
 import { createSpaRouter } from "../router.mjs";
+import { renderFrameToSsr } from "../ssr.mjs";
 import { FakeNode, fire, mount, tags } from "./dom_shim.mjs";
 
 export const cases = [];
@@ -186,4 +187,72 @@ test("link reload and newTab attributes render, update, clear, and bypass SPA ro
   assert.equal(tabLink.hasAttribute("rel"), false);
   assert.equal(extLink.hasAttribute("target"), false);
   assert.equal(extLink.getAttribute("rel"), "noopener noreferrer");
+});
+
+test("image loading/decoding: .svg uses eager + decoding=sync, raster keeps lazy + async in DOM and SSR", () => {
+  const { root } = mount();
+  const tree = {
+    k: "col",
+    c: [
+      { k: "image", src: "/brand/logo.svg", alt: "Logo" },
+      { k: "image", src: "/brand/lockup.SVG?v=3#mark", alt: "Lockup" },
+      { k: "image", src: "https://cdn.test/photo.png", alt: "Photo" },
+      { k: "image", src: "/media/hero.webp?format=.svg#x.svg", alt: "Hero" },
+    ],
+  };
+
+  // DOM build verification
+  const col = patchTree(root, null, tree);
+  const [svg1, svg2, png, webp] = col.childNodes;
+
+  assert.equal(svg1.getAttribute("src"), "/brand/logo.svg");
+  assert.equal(svg1.hasAttribute("loading"), false, ".svg must omit loading=lazy");
+  assert.equal(svg1.getAttribute("decoding"), "sync", ".svg must use decoding=sync");
+
+  assert.equal(svg2.getAttribute("src"), "/brand/lockup.SVG?v=3#mark");
+  assert.equal(svg2.hasAttribute("loading"), false, ".SVG with query/hash must omit loading=lazy");
+  assert.equal(svg2.getAttribute("decoding"), "sync", ".SVG with query/hash must use decoding=sync");
+
+  assert.equal(png.getAttribute("src"), "https://cdn.test/photo.png");
+  assert.equal(png.getAttribute("loading"), "lazy", ".png must keep loading=lazy");
+  assert.equal(png.getAttribute("decoding"), "async", ".png must keep decoding=async");
+
+  assert.equal(webp.getAttribute("src"), "/media/hero.webp?format=.svg#x.svg");
+  assert.equal(webp.getAttribute("loading"), "lazy", "raster with .svg only in query/hash must keep loading=lazy");
+  assert.equal(webp.getAttribute("decoding"), "async", "raster with .svg only in query/hash must keep decoding=async");
+
+  // Patching existing <img> between .png and .svg flips loading/decoding cleanly
+  const swapped = {
+    k: "col",
+    c: [
+      { k: "image", src: "/brand/logo.png", alt: "Logo" },
+      { k: "image", src: "/brand/lockup.SVG?v=3#mark", alt: "Lockup" },
+      { k: "image", src: "https://cdn.test/icon.svg?v=1", alt: "Icon" },
+      { k: "image", src: "/media/hero.webp?format=.svg#x.svg", alt: "Hero" },
+    ],
+  };
+  patchTree(root, tree, swapped);
+  assert.equal(svg1.getAttribute("loading"), "lazy");
+  assert.equal(svg1.getAttribute("decoding"), "async");
+  assert.equal(png.hasAttribute("loading"), false);
+  assert.equal(png.getAttribute("decoding"), "sync");
+
+  // SSR parity verification
+  const ssr = renderFrameToSsr({ v: 1, title: "Images", tree });
+  assert.ok(
+    ssr.html.includes('<img class="spur-img" src="/brand/logo.svg" alt="Logo" decoding="sync">'),
+    `expected eager sync SSR img for .svg, got: ${ssr.html}`,
+  );
+  assert.ok(
+    ssr.html.includes('<img class="spur-img" src="/brand/lockup.SVG?v=3#mark" alt="Lockup" decoding="sync">'),
+    `expected eager sync SSR img for .SVG?v=3#mark, got: ${ssr.html}`,
+  );
+  assert.ok(
+    ssr.html.includes('<img class="spur-img" src="https://cdn.test/photo.png" alt="Photo" loading="lazy" decoding="async">'),
+    `expected lazy async SSR img for .png, got: ${ssr.html}`,
+  );
+  assert.ok(
+    ssr.html.includes('<img class="spur-img" src="/media/hero.webp?format=.svg#x.svg" alt="Hero" loading="lazy" decoding="async">'),
+    `expected lazy async SSR img for raster with .svg query/hash, got: ${ssr.html}`,
+  );
 });

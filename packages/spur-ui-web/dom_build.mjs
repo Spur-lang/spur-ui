@@ -34,6 +34,14 @@ export function safeRangeStep(v) {
   return Number(s) > 0 ? s : null;
 }
 
+/** True when `src` path ends with `.svg` (case-insensitive, ignoring `?query` and `#hash`). */
+export function isSvgImageSrc(src) {
+  if (typeof src !== "string" || src.length === 0) return false;
+  const pathEnd = src.search(/[?#]/);
+  const pathPart = pathEnd >= 0 ? src.slice(0, pathEnd) : src;
+  return pathPart.toLowerCase().endsWith(".svg");
+}
+
 /** `button` / `link` / `text` with no children render `text`; `code` manages its inner `<code>` children. */
 export const textOnly = (k, node) =>
   k === "code" || ((k === "button" || k === "link" || k === "text") && kids(node).length === 0);
@@ -271,10 +279,19 @@ export function updateEl(el, node, k, tag) {
     case "dialog":
       label ??= nonEmpty(textOf(node)); // `open` is synced once the dialog is connected (`syncDialog`)
       break;
-    case "image":
-      setAttr(el, "src", safeOrNull(node.src));
+    case "image": {
+      const src = safeOrNull(node.src);
+      if (isSvgImageSrc(src)) {
+        setAttr(el, "loading", null);
+        setAttr(el, "decoding", "sync");
+      } else {
+        setAttr(el, "loading", "lazy");
+        setAttr(el, "decoding", "async");
+      }
+      setAttr(el, "src", src);
       setAttr(el, "alt", strOrNull(node.alt) ?? "");
       break;
+    }
     case "svg":
       setAttr(el, "viewBox", safeViewBox(node.viewBox));
       if (Array.isArray(node.shapes) && node.shapes.length > 0) {
@@ -320,10 +337,7 @@ export function createEl(node, st, parentK) {
     el.appendChild(box);
     el.appendChild(st.doc.createElement("span"));
   } else if (k === "code") el.appendChild(st.doc.createElement("code"));
-  else if (k === "image") {
-    el.setAttribute("loading", "lazy");
-    el.setAttribute("decoding", "async");
-  } else if (k === "svg") {
+  else if (k === "svg") {
     el.setAttribute("fill", "none");
     el.setAttribute("stroke", "currentColor");
     el.setAttribute("stroke-width", "2");

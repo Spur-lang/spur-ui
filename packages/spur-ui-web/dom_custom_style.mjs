@@ -359,7 +359,18 @@ function ensureStyleEl(doc, state) {
   if (!doc || typeof doc.createElement !== "function") return null;
   const styleEl = doc.createElement("style");
   styleEl.setAttribute("data-spur-custom-styles", "1");
-  const host = doc.head ?? doc.documentElement ?? doc.body ?? null;
+  const head = doc.head ?? null;
+  if (head && typeof head.querySelector === "function") {
+    const anchor = head.querySelector('style[data-spur-ssr-sheet="1"]')
+      ?? head.querySelector('style[data-spur-ssr-styles="1"]');
+    const parent = anchor?.parentNode ?? head;
+    if (anchor && typeof parent.insertBefore === "function") {
+      parent.insertBefore(styleEl, anchor);
+      state.styleEl = styleEl;
+      return styleEl;
+    }
+  }
+  const host = head ?? doc.documentElement ?? doc.body ?? null;
   if (host && typeof host.appendChild === "function") host.appendChild(styleEl);
   state.styleEl = styleEl;
   return styleEl;

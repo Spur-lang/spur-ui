@@ -471,6 +471,9 @@ test("zero-flicker hydration removes <style data-spur-ssr-sheet=\"1\"> after liv
     ssrStyle.setAttribute("data-spur-ssr-sheet", "1");
     ssrStyle.appendChild(doc.createTextNode(".spur-x-ssr{color:#fff}"));
     doc.head.appendChild(ssrStyle);
+    const ssrPageStyles = doc.createElement("style");
+    ssrPageStyles.setAttribute("data-spur-ssr-styles", "1");
+    doc.head.appendChild(ssrPageStyles);
     root.setAttribute("data-spur-ssr", "1");
     const placeholder = doc.createElement("p");
     placeholder.textContent = "SSR";
@@ -500,6 +503,10 @@ test("zero-flicker hydration removes <style data-spur-ssr-sheet=\"1\"> after liv
     const liveSheet = doc.head.querySelector('style[data-spur-custom-styles="1"]');
     assert.ok(liveSheet, "live custom style sheet populated before SSR sheet removal");
     assert.match(liveSheet.textContent, /background-color:#112233/);
+    assert.ok(
+      doc.head.childNodes.indexOf(liveSheet) < doc.head.childNodes.indexOf(ssrPageStyles),
+      "live custom style sheet stays before data-spur-ssr-styles after JSON hydration",
+    );
     app.destroy();
   }
 
@@ -510,6 +517,9 @@ test("zero-flicker hydration removes <style data-spur-ssr-sheet=\"1\"> after liv
     ssrStyle.setAttribute("data-spur-ssr-sheet", "1");
     ssrStyle.appendChild(doc.createTextNode(".spur-x-ssr{color:#fff}"));
     doc.head.appendChild(ssrStyle);
+    const ssrPageStyles = doc.createElement("style");
+    ssrPageStyles.setAttribute("data-spur-ssr-styles", "1");
+    doc.head.appendChild(ssrPageStyles);
     root.setAttribute("data-spur-ssr", "1");
     root.appendChild(doc.createElement("div"));
 
@@ -540,6 +550,10 @@ test("zero-flicker hydration removes <style data-spur-ssr-sheet=\"1\"> after liv
     const liveSheet = doc.head.querySelector('style[data-spur-custom-styles="1"]');
     assert.ok(liveSheet, "live custom style sheet populated in binary mode");
     assert.match(liveSheet.textContent, /background-color:#334455/);
+    assert.ok(
+      doc.head.childNodes.indexOf(liveSheet) < doc.head.childNodes.indexOf(ssrPageStyles),
+      "live custom style sheet stays before data-spur-ssr-styles after binary hydration",
+    );
     app.destroy();
   }
 });

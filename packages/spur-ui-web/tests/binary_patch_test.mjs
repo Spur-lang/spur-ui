@@ -650,6 +650,33 @@ test("decodeBinaryFrame decodes SPBF v1 envelope and fails closed on corruption"
   assert.throws(() => decodeBinaryFrame(trailing), /trailing/i);
 });
 
+test("binary patch image loading/decoding: .svg uses eager + sync, raster keeps lazy + async", () => {
+  const { doc, root } = mount();
+  const patcher = createBinaryPatcher(root, doc);
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.CREATE_NODE, nodeId: 0, kindId: KIND_ID.col },
+    { op: OP.CREATE_NODE, nodeId: 1, kindId: KIND_ID.image, src: "/brand/logo.svg?v=2#mark", alt: "Logo" },
+    { op: OP.CREATE_NODE, nodeId: 2, kindId: KIND_ID.image, src: "/media/hero.png", alt: "Hero" },
+    { op: OP.APPEND_CHILD, parentId: 0, childId: 1 },
+    { op: OP.APPEND_CHILD, parentId: 0, childId: 2 },
+    { op: OP.SET_ROOT, rootId: 0 },
+  ]));
+  const [svgImg, pngImg] = root.firstChild.childNodes;
+  assert.equal(svgImg.hasAttribute("loading"), false);
+  assert.equal(svgImg.getAttribute("decoding"), "sync");
+  assert.equal(pngImg.getAttribute("loading"), "lazy");
+  assert.equal(pngImg.getAttribute("decoding"), "async");
+
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.SRC, val: "/brand/logo.png" },
+    { op: OP.SET_ATTR, nodeId: 2, attrId: ATTR.SRC, val: "/media/hero.svg" },
+  ]));
+  assert.equal(svgImg.getAttribute("loading"), "lazy");
+  assert.equal(svgImg.getAttribute("decoding"), "async");
+  assert.equal(pngImg.hasAttribute("loading"), false);
+  assert.equal(pngImg.getAttribute("decoding"), "sync");
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try {
