@@ -77,7 +77,79 @@ namespace spur.ui.rich
     if w == "unit" or w == "package" or w == "override" or w == "allow_unsafe"
       return true
     end
+    if w == "gpu" or w == "gpu_layout" or w == "vertex" or w == "fragment" or w == "compute" or w == "workgroup" or w == "read"
+      return true
+    end
+    if w == "type" or w == "break" or w == "continue" or w == "law" or w == "spec" or w == "invariant" or w == "extern"
+      return true
+    end
     return w == "as" or w == "and" or w == "or" or w == "not" or w == "true" or w == "false"
+  end
+
+  private function isWgslKeyword(w: String) returns Bool
+  do
+    if w == "fn" or w == "var" or w == "let" or w == "const" or w == "struct" or w == "return"
+      return true
+    end
+    if w == "if" or w == "else" or w == "for" or w == "while" or w == "loop" or w == "break" or w == "continue"
+      return true
+    end
+    if w == "switch" or w == "case" or w == "default" or w == "uniform" or w == "storage"
+      return true
+    end
+    return w == "read" or w == "read_write" or w == "workgroup" or w == "true" or w == "false"
+  end
+
+  private function isWgslType(w: String) returns Bool
+  do
+    if w == "f32" or w == "i32" or w == "u32" or w == "bool" or w == "vec2" or w == "vec3" or w == "vec4"
+      return true
+    end
+    return w == "mat2x2" or w == "mat3x3" or w == "mat4x4" or w == "texture_2d" or w == "sampler"
+  end
+
+  private function isGlslKeyword(w: String) returns Bool
+  do
+    if w == "layout" or w == "uniform" or w == "in" or w == "out" or w == "inout" or w == "const"
+      return true
+    end
+    if w == "struct" or w == "void" or w == "return" or w == "if" or w == "else" or w == "for" or w == "while"
+      return true
+    end
+    if w == "break" or w == "continue" or w == "precision" or w == "highp" or w == "mediump" or w == "lowp"
+      return true
+    end
+    return w == "std140" or w == "location" or w == "true" or w == "false"
+  end
+
+  private function isGlslType(w: String) returns Bool
+  do
+    if w == "float" or w == "int" or w == "uint" or w == "bool" or w == "vec2" or w == "vec3" or w == "vec4"
+      return true
+    end
+    if w == "ivec2" or w == "ivec3" or w == "ivec4" or w == "uvec2" or w == "uvec3" or w == "uvec4"
+      return true
+    end
+    if w == "mat2" or w == "mat3" or w == "mat4" or w == "sampler2D"
+      return true
+    end
+    return stringLength(w) >= 3 and stringByteAt(w, 0) == 103 and stringByteAt(w, 1) == 108 and stringByteAt(w, 2) == 95
+  end
+
+  private function isTermCommand(w: String) returns Bool
+  do
+    return w == "spur" or w == "spur3" or w == "curl" or w == "irm" or w == "bash" or w == "git" or w == "node"
+  end
+
+  private function classifyTermStatusWord(w: String) returns Tone
+  do
+    if w == "OK" or w == "PROVED" or w == "PASS" or w == "PASSED"
+      return Tone::Success
+    end
+    if w == "FAIL" or w == "FAILED" or w == "ERROR" or w == "violated" or w == "counterexample"
+      return Tone::Danger
+    end
+    return Tone::Default
   end
 
   private function isJsKeyword(w: String) returns Bool
@@ -152,6 +224,24 @@ namespace spur.ui.rich
         return Tone::Accent
       end
       if isBashBuiltin(w)
+        return Tone::Teal
+      end
+      return Tone::Default
+    end
+    if lang == "wgsl"
+      if isWgslKeyword(w)
+        return Tone::Accent
+      end
+      if isWgslType(w) or stringLength(w) > 0 and isUpper(stringByteAt(w, 0))
+        return Tone::Teal
+      end
+      return Tone::Default
+    end
+    if lang == "glsl"
+      if isGlslKeyword(w)
+        return Tone::Accent
+      end
+      if isGlslType(w)
         return Tone::Teal
       end
       return Tone::Default
@@ -252,9 +342,338 @@ namespace spur.ui.rich
     let _ = addChild(edit tree, block, c)
   end
 
+  private function isHorizSpace(c: Int) returns Bool
+  do
+    return c == 32 or c == 9
+  end
+
+  private function isTomlKeyCont(c: Int) returns Bool
+  do
+    return isIdentCont(c) or c == 45 or c == 46
+  end
+
+  private function isFlagCont(c: Int) returns Bool
+  do
+    return isIdentCont(c) or c == 45
+  end
+
+  private function scanIdent(src: String, start: Int, n: Int) returns Int
+  do
+    var j = start
+    while j < n and isIdentCont(stringByteAt(src, j))
+      j = j + 1
+    end
+    return j
+  end
+
+  private function scanShaderNumSuffix(src: String, pos: Int, n: Int) returns Int
+  do
+    if pos >= n
+      return pos
+    end
+    let b = stringByteAt(src, pos)
+    if b == 102 or b == 70 or b == 117 or b == 85 or b == 105
+      if pos + 1 == n or not isIdentCont(stringByteAt(src, pos + 1))
+        return pos + 1
+      end
+    end
+    return pos
+  end
+
+  private function scanTomlSection(src: String, start: Int, limit: Int) returns Int
+  do
+    let isArray = start + 1 < limit and stringByteAt(src, start + 1) == 91
+    var j = start + 1
+    if isArray
+      j = start + 2
+    end
+    var endBracket = -1
+    while j < limit
+      let b = stringByteAt(src, j)
+      if b == 35
+        return -1
+      end
+      if b == 93
+        if isArray
+          if j + 1 < limit and stringByteAt(src, j + 1) == 93
+            endBracket = j + 2
+          else
+            return -1
+          end
+        else
+          endBracket = j + 1
+        end
+        j = limit
+      else
+        j = j + 1
+      end
+    end
+    if endBracket < 0
+      return -1
+    end
+    var tail = endBracket
+    while tail < limit and isHorizSpace(stringByteAt(src, tail))
+      tail = tail + 1
+    end
+    if tail < limit and stringByteAt(src, tail) != 35
+      return -1
+    end
+    return endBracket
+  end
+
+  private function scanBracketIndex(src: String, start: Int, limit: Int) returns Int
+  do
+    var j = start + 1
+    if j >= limit or not isDigit(stringByteAt(src, j))
+      return -1
+    end
+    while j < limit and isDigit(stringByteAt(src, j))
+      j = j + 1
+    end
+    if j < limit and stringByteAt(src, j) == 93
+      return j + 1
+    end
+    return -1
+  end
+
+  private function matchesPhrase(src: String, pos: Int, limit: Int, phrase: String) returns Bool
+  do
+    let m = stringLength(phrase)
+    if pos + m > limit
+      return false
+    end
+    var k = 0
+    while k < m
+      if stringByteAt(src, pos + k) != stringByteAt(phrase, k)
+        return false
+      end
+      k = k + 1
+    end
+    return pos + m == limit or not isIdentCont(stringByteAt(src, pos + m))
+  end
+
+  private function highlightToml(edit tree: UiTree, block: Int, source: String) effects [alloc]
+  do
+    let n = stringLength(source)
+    var plainStart = 0
+    var lineStart = 0
+    while lineStart < n
+      let lineEnd = scanLineComment(source, lineStart, n)
+      var i = lineStart
+      while i < lineEnd and isHorizSpace(stringByteAt(source, i))
+        i = i + 1
+      end
+      if i < lineEnd and stringByteAt(source, i) == 91
+        let secEnd = scanTomlSection(source, i, lineEnd)
+        if secEnd > i
+          if i > plainStart
+            emitCodeSpan(edit tree, block, stringSlice(source, plainStart, i), Tone::Default)
+          end
+          emitCodeSpan(edit tree, block, stringSlice(source, i, secEnd), Tone::Accent)
+          i = secEnd
+          plainStart = secEnd
+        end
+      end
+      while i < lineEnd
+        let c = stringByteAt(source, i)
+        var tokEnd = -1
+        var tokTone = Tone::Default
+        if c == 35
+          tokEnd = lineEnd
+          tokTone = Tone::Muted
+        else if c == 34
+          tokEnd = scanString(source, i, lineEnd, 34, true)
+          tokTone = Tone::Success
+        else if c == 39
+          tokEnd = scanString(source, i, lineEnd, 39, false)
+          tokTone = Tone::Success
+        else if isIdentStart(c)
+          var j = i + 1
+          while j < lineEnd and isTomlKeyCont(stringByteAt(source, j))
+            j = j + 1
+          end
+          var eq = j
+          while eq < lineEnd and isHorizSpace(stringByteAt(source, eq))
+            eq = eq + 1
+          end
+          if eq < lineEnd and stringByteAt(source, eq) == 61
+            tokEnd = j
+            tokTone = Tone::Teal
+          else
+            let w = stringSlice(source, i, j)
+            if w == "true" or w == "false"
+              tokEnd = j
+              tokTone = Tone::Ochre
+            else
+              i = j
+            end
+          end
+        else if isDigit(c) or c == 45 and i + 1 < lineEnd and isDigit(stringByteAt(source, i + 1))
+          tokEnd = scanNumber(source, i, lineEnd)
+          tokTone = Tone::Ochre
+        else
+          i = i + 1
+        end
+        if tokEnd > i
+          if i > plainStart
+            emitCodeSpan(edit tree, block, stringSlice(source, plainStart, i), Tone::Default)
+          end
+          emitCodeSpan(edit tree, block, stringSlice(source, i, tokEnd), tokTone)
+          i = tokEnd
+          plainStart = tokEnd
+        end
+      end
+      if lineEnd < n
+        lineStart = lineEnd + 1
+      else
+        lineStart = n
+      end
+    end
+    if n > plainStart
+      emitCodeSpan(edit tree, block, stringSlice(source, plainStart, n), Tone::Default)
+    end
+  end
+
+  private function highlightTerm(edit tree: UiTree, block: Int, source: String) effects [alloc]
+  do
+    let n = stringLength(source)
+    var plainStart = 0
+    var lineStart = 0
+    while lineStart < n
+      let lineEnd = scanLineComment(source, lineStart, n)
+      var i = lineStart
+      while i < lineEnd and isHorizSpace(stringByteAt(source, i))
+        i = i + 1
+      end
+      if i < lineEnd and (stringByteAt(source, i) == 36 or stringByteAt(source, i) == 62)
+        if i > plainStart
+          emitCodeSpan(edit tree, block, stringSlice(source, plainStart, i), Tone::Default)
+        end
+        emitCodeSpan(edit tree, block, stringSlice(source, i, i + 1), Tone::Ochre)
+        i = i + 1
+        plainStart = i
+        var expectCmd = true
+        while i < lineEnd
+          let c = stringByteAt(source, i)
+          var tokEnd = -1
+          var tokTone = Tone::Default
+          if c == 35 and (i == lineStart or isHorizSpace(stringByteAt(source, i - 1)))
+            tokEnd = lineEnd
+            tokTone = Tone::Muted
+          else if c == 34
+            tokEnd = scanString(source, i, lineEnd, 34, true)
+            tokTone = Tone::Success
+            expectCmd = false
+          else if c == 39
+            tokEnd = scanString(source, i, lineEnd, 39, false)
+            tokTone = Tone::Success
+            expectCmd = false
+          else if c == 124 or c == 59
+            expectCmd = true
+            i = i + 1
+          else if c == 38 and i + 1 < lineEnd and stringByteAt(source, i + 1) == 38
+            expectCmd = true
+            i = i + 2
+          else if c == 45 and i > lineStart and isHorizSpace(stringByteAt(source, i - 1)) and i + 2 < lineEnd and stringByteAt(source, i + 1) == 45 and isIdentStart(stringByteAt(source, i + 2))
+            var j = i + 2
+            while j < lineEnd and isFlagCont(stringByteAt(source, j))
+              j = j + 1
+            end
+            tokEnd = j
+            tokTone = Tone::Muted
+            expectCmd = false
+          else if isIdentStart(c)
+            let j = scanIdent(source, i + 1, lineEnd)
+            let w = stringSlice(source, i, j)
+            if expectCmd and isTermCommand(w)
+              tokEnd = j
+              tokTone = Tone::Teal
+            else
+              i = j
+            end
+            expectCmd = false
+          else
+            if not isHorizSpace(c)
+              expectCmd = false
+            end
+            i = i + 1
+          end
+          if tokEnd > i
+            if i > plainStart
+              emitCodeSpan(edit tree, block, stringSlice(source, plainStart, i), Tone::Default)
+            end
+            emitCodeSpan(edit tree, block, stringSlice(source, i, tokEnd), tokTone)
+            i = tokEnd
+            plainStart = tokEnd
+          end
+        end
+      else
+        while i < lineEnd
+          let c = stringByteAt(source, i)
+          var tokEnd = -1
+          var tokTone = Tone::Default
+          if c == 35
+            tokEnd = lineEnd
+            tokTone = Tone::Muted
+          else if c == 45 and i + 1 < lineEnd and stringByteAt(source, i + 1) == 62
+            tokEnd = i + 2
+            tokTone = Tone::Ochre
+          else if c == 91
+            let bEnd = scanBracketIndex(source, i, lineEnd)
+            if bEnd > i
+              tokEnd = bEnd
+              tokTone = Tone::Teal
+            else
+              i = i + 1
+            end
+          else if c == 48 and matchesPhrase(source, i, lineEnd, "0 errors")
+            tokEnd = i + 8
+            tokTone = Tone::Success
+          else if c == 48 and matchesPhrase(source, i, lineEnd, "0 failed")
+            tokEnd = i + 8
+            tokTone = Tone::Success
+          else if isDigit(c) or c == 45 and i + 1 < lineEnd and isDigit(stringByteAt(source, i + 1)) and (i == lineStart or not isIdentCont(stringByteAt(source, i - 1)))
+            tokEnd = scanNumber(source, i, lineEnd)
+            tokTone = Tone::Ochre
+          else if isIdentStart(c)
+            let j = scanIdent(source, i + 1, lineEnd)
+            let wordTone = classifyTermStatusWord(stringSlice(source, i, j))
+            if wordTone != Tone::Default
+              tokEnd = j
+              tokTone = wordTone
+            else
+              i = j
+            end
+          else
+            i = i + 1
+          end
+          if tokEnd > i
+            if i > plainStart
+              emitCodeSpan(edit tree, block, stringSlice(source, plainStart, i), Tone::Default)
+            end
+            emitCodeSpan(edit tree, block, stringSlice(source, i, tokEnd), tokTone)
+            i = tokEnd
+            plainStart = tokEnd
+          end
+        end
+      end
+      if lineEnd < n
+        lineStart = lineEnd + 1
+      else
+        lineStart = n
+      end
+    end
+    if n > plainStart
+      emitCodeSpan(edit tree, block, stringSlice(source, plainStart, n), Tone::Default)
+    end
+  end
+
   private function isSupportedLang(lang: String) returns Bool
   do
-    return lang == "spur" or lang == "js" or lang == "json" or lang == "bash"
+    if lang == "spur" or lang == "js" or lang == "json" or lang == "bash"
+      return true
+    end
+    return lang == "wgsl" or lang == "glsl" or lang == "toml" or lang == "term"
   end
 
   function highlightCode(edit tree: UiTree, lang: String, source: String) returns Int effects [alloc]
@@ -268,6 +687,16 @@ namespace spur.ui.rich
       emitCodeSpan(edit tree, block, source, Tone::Default)
       return block
     end
+    if lang == "toml"
+      highlightToml(edit tree, block, source)
+      return block
+    end
+    if lang == "term"
+      highlightTerm(edit tree, block, source)
+      return block
+    end
+    let isCCommentLang = lang == "js" or lang == "wgsl" or lang == "glsl"
+    let isShaderLang = lang == "wgsl" or lang == "glsl"
     var i = 0
     var plainStart = 0
     while i < n
@@ -277,19 +706,25 @@ namespace spur.ui.rich
       if lang == "spur" and c == 45 and i + 1 < n and stringByteAt(source, i + 1) == 45
         tokEnd = scanLineComment(source, i, n)
         tokTone = Tone::Muted
-      else if lang == "js" and c == 47 and i + 1 < n and stringByteAt(source, i + 1) == 47
+      else if isCCommentLang and c == 47 and i + 1 < n and stringByteAt(source, i + 1) == 47
         tokEnd = scanLineComment(source, i, n)
         tokTone = Tone::Muted
-      else if lang == "js" and c == 47 and i + 1 < n and stringByteAt(source, i + 1) == 42
+      else if isCCommentLang and c == 47 and i + 1 < n and stringByteAt(source, i + 1) == 42
         tokEnd = scanBlockComment(source, i, n)
         tokTone = Tone::Muted
       else if lang == "bash" and c == 35
         tokEnd = scanLineComment(source, i, n)
         tokTone = Tone::Muted
+      else if lang == "wgsl" and c == 64 and i + 1 < n and isIdentStart(stringByteAt(source, i + 1))
+        tokEnd = scanIdent(source, i + 2, n)
+        tokTone = Tone::Ochre
+      else if lang == "glsl" and c == 35 and i + 1 < n and isIdentStart(stringByteAt(source, i + 1))
+        tokEnd = scanIdent(source, i + 2, n)
+        tokTone = Tone::Ochre
       else if c == 34
         tokEnd = scanString(source, i, n, 34, true)
         tokTone = Tone::Success
-      else if c == 39 and lang != "json"
+      else if c == 39 and lang != "json" and lang != "glsl"
         tokEnd = scanString(source, i, n, 39, lang != "bash")
         tokTone = Tone::Success
       else if c == 96 and lang == "js"
@@ -297,15 +732,15 @@ namespace spur.ui.rich
         tokTone = Tone::Success
       else if isDigit(c) or lang == "json" and c == 45 and i + 1 < n and isDigit(stringByteAt(source, i + 1))
         tokEnd = scanNumber(source, i, n)
+        if isShaderLang
+          tokEnd = scanShaderNumSuffix(source, tokEnd, n)
+        end
         tokTone = Tone::Ochre
       else if lang == "bash" and c == 36 and i + 1 < n and (isIdentStart(stringByteAt(source, i + 1)) or stringByteAt(source, i + 1) == 123)
         tokEnd = scanBashVar(source, i, n)
         tokTone = Tone::Teal
       else if isIdentStart(c)
-        var j = i + 1
-        while j < n and isIdentCont(stringByteAt(source, j))
-          j = j + 1
-        end
+        let j = scanIdent(source, i + 1, n)
         let wordTone = classifyWord(lang, stringSlice(source, i, j))
         if wordTone != Tone::Default
           tokEnd = j

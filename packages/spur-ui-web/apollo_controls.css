@@ -92,6 +92,13 @@
 .spur-tone-warning { color: var(--spur-warn); }
 .spur-tone-success { color: var(--spur-success); }
 .spur-tone-danger { color: var(--spur-danger); }
+/* scoped syntax colors inside .spur-code (Apollo preset overrides via --spur-code-*; Neutral keeps --spur-* defaults) */
+.spur-code .spur-tone-accent { color: var(--spur-code-accent, var(--spur-accent)); }
+.spur-code .spur-tone-teal { color: var(--spur-code-teal, var(--spur-info)); }
+.spur-code .spur-tone-ochre { color: var(--spur-code-ochre, var(--spur-warn)); }
+.spur-code .spur-tone-success { color: var(--spur-code-success, var(--spur-success)); }
+.spur-code .spur-tone-danger { color: var(--spur-code-danger, var(--spur-danger)); }
+.spur-code .spur-tone-muted { color: var(--spur-code-muted, var(--spur-fg-muted)); }
 .spur-btn.spur-tone-accent { background: var(--spur-accent); color: var(--apollo-slate); }
 .spur-btn.spur-tone-teal { background: var(--spur-info); color: var(--spur-on-primary); }
 .spur-btn.spur-tone-ochre,

@@ -94,6 +94,13 @@
   --spur-danger: #e0533f;
   --spur-on-primary: #fff8ee;
   --spur-focus: #e9a77f;
+  /* Distinct 5-color Apollo Dark syntax palette (scoped to .spur-code). */
+  --spur-code-accent: #e57249;
+  --spur-code-teal: #66a3b8;
+  --spur-code-ochre: #dca54a;
+  --spur-code-success: #6fa36b;
+  --spur-code-danger: #f2646d;
+  --spur-code-muted: rgba(244, 235, 217, 0.56);
   color-scheme: dark;
 }
 
@@ -118,5 +125,12 @@
   --spur-danger: #b8392a;
   --spur-on-primary: #fff8ee;
   --spur-focus: var(--apollo-teal);
+  /* Distinct 5-color Apollo Light syntax palette (scoped to .spur-code). */
+  --spur-code-accent: #c4532b;
+  --spur-code-teal: #2b677a;
+  --spur-code-ochre: #a97a22;
+  --spur-code-success: #16794f;
+  --spur-code-danger: #c42b3a;
+  --spur-code-muted: rgba(23, 27, 32, 0.56);
   color-scheme: light;
 }

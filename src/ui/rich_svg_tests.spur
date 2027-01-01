@@ -146,6 +146,148 @@ namespace spur.ui.rich.tests
     assert(hasChildWithTone(t, blk, "ensures", Tone::Accent))
   end
 
+  test "highlightCode highlights extended Spur GPU, loop, type, and spec keywords" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let src = "type Id = Int\nextern law spec invariant\ngpu gpu_layout vertex fragment compute workgroup read\nwhile true do\n  if false then continue else break end\nend"
+    let blk = highlightCode(edit t, "spur", src)
+    assertEq(joinedChildText(t, blk), src)
+    assert(hasChildWithTone(t, blk, "gpu", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "gpu_layout", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "vertex", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "fragment", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "compute", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "workgroup", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "read", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "type", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "break", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "continue", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "law", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "spec", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "invariant", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "extern", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "Id", Tone::Teal))
+  end
+
+  test "highlightCode highlights wgsl shaders with attributes, keywords, types, comments, and numbers" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let src = "// shader\n/* block */\n@group(0) @binding(1) var<uniform> u: Uniforms;\n@vertex fn vs(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {\n  let s: f32 = 1.0f;\n  var ok: bool = true;\n  return vec4<f32>(p, s);\n}\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.5); }\n@compute var<storage, read_write> buf: u32;"
+    let blk = highlightCode(edit t, "wgsl", src)
+    assertEq(joinedChildText(t, blk), src)
+    assert(hasChildWithTone(t, blk, "// shader", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "/* block */", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "@group", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "@binding", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "@vertex", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "@location", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "@builtin", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "@fragment", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "@compute", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "fn", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "var", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "uniform", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "storage", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "read_write", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "return", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "true", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "Uniforms", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "vec3", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "vec4", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "f32", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "u32", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "bool", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "1.0f", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "0.5", Tone::Ochre))
+  end
+
+  test "highlightCode highlights glsl directives, keywords, types, builtins, and comments" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let src = "#version 300 es\n#define SCALE 2.0\n#include \"common.glsl\"\n// vert\n/* multi */\nprecision highp float;\nlayout(std140, location = 0) in vec3 pos;\nuniform mat4 mvp;\nuniform sampler2D tex;\nvoid main() {\n  gl_Position = mvp * vec4(pos, 1.0);\n}"
+    let blk = highlightCode(edit t, "glsl", src)
+    assertEq(joinedChildText(t, blk), src)
+    assert(hasChildWithTone(t, blk, "#version", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "#define", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "#include", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "\"common.glsl\"", Tone::Success))
+    assert(hasChildWithTone(t, blk, "// vert", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "/* multi */", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "precision", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "highp", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "layout", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "std140", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "location", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "uniform", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "void", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "float", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "vec3", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "vec4", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "mat4", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "sampler2D", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "gl_Position", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "300", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "2.0", Tone::Ochre))
+  end
+
+  test "highlightCode highlights toml sections, keys, strings, numbers, booleans, and comments" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let src = "# manifest\n[package] # meta\nname = \"spur-app\"\nstrict = true\nretries = 3\noffset = -1.5\npath = 'src/main.spur'\nfeatures = [\"web\", \"gpu\"]\n[[bin]]\napp-name = \"demo\""
+    let blk = highlightCode(edit t, "toml", src)
+    assertEq(joinedChildText(t, blk), src)
+    assert(hasChildWithTone(t, blk, "# manifest", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "# meta", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "[package]", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "[[bin]]", Tone::Accent))
+    assert(hasChildWithTone(t, blk, "name", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "strict", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "retries", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "app-name", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "\"spur-app\"", Tone::Success))
+    assert(hasChildWithTone(t, blk, "'src/main.spur'", Tone::Success))
+    assert(hasChildWithTone(t, blk, "\"web\"", Tone::Success))
+    assert(hasChildWithTone(t, blk, "true", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "3", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "-1.5", Tone::Ochre))
+  end
+
+  test "highlightCode highlights term command lines and verification status output" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let src = "# install and verify\n$ curl -fsSL \"https://spur-lang.org/install.sh\" | bash\n  > irm https://spur-lang.org/install.ps1\n$ spur3 test --native \"src/app.spur\"\n[1] check bank.spur -> OK (0 errors)\n[2] z3 transfer -> PROVED (12ms)\n[3] test 4 passed, 0 failed -> PASS PASSED\n[4] verify bad.spur -> FAIL FAILED ERROR: invariant violated (counterexample: x = -1)"
+    let blk = highlightCode(edit t, "term", src)
+    assertEq(joinedChildText(t, blk), src)
+    assert(hasChildWithTone(t, blk, "# install and verify", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "$", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, ">", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "curl", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "bash", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "irm", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "spur3", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "--native", Tone::Muted))
+    assert(hasChildWithTone(t, blk, "\"https://spur-lang.org/install.sh\"", Tone::Success))
+    assert(hasChildWithTone(t, blk, "\"src/app.spur\"", Tone::Success))
+    assert(hasChildWithTone(t, blk, "[1]", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "[2]", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "[3]", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "[4]", Tone::Teal))
+    assert(hasChildWithTone(t, blk, "->", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "OK", Tone::Success))
+    assert(hasChildWithTone(t, blk, "0 errors", Tone::Success))
+    assert(hasChildWithTone(t, blk, "PROVED", Tone::Success))
+    assert(hasChildWithTone(t, blk, "12", Tone::Ochre))
+    assert(hasChildWithTone(t, blk, "0 failed", Tone::Success))
+    assert(hasChildWithTone(t, blk, "PASS", Tone::Success))
+    assert(hasChildWithTone(t, blk, "PASSED", Tone::Success))
+    assert(hasChildWithTone(t, blk, "FAIL", Tone::Danger))
+    assert(hasChildWithTone(t, blk, "FAILED", Tone::Danger))
+    assert(hasChildWithTone(t, blk, "ERROR", Tone::Danger))
+    assert(hasChildWithTone(t, blk, "violated", Tone::Danger))
+    assert(hasChildWithTone(t, blk, "counterexample", Tone::Danger))
+    assert(hasChildWithTone(t, blk, "-1", Tone::Ochre))
+  end
+
   test "svgMulti encodes path circle rect line with multi-color fills and rejects invalid shapes" effects [alloc]
   do
     var t = uiTreeNew()

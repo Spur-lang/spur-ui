@@ -166,6 +166,22 @@ const cases = [
       assert.ok(cssResult.css.includes("--apollo-ochre:#dca54a"), "Apollo Dark ochre must be canonical S4-B #dca54a");
       assert.ok(cssResult.css.includes("--apollo-ochre:#c99536"), "Apollo Light ochre must remain #c99536");
       assert.ok(cssResult.css.includes("--spur-accent:#a97a22"), "Apollo Light accent must remain #a97a22");
+      assert.ok(cssResult.css.includes("--spur-code-accent:#e57249"), "Apollo Dark code keyword Terracotta must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-teal:#66a3b8"), "Apollo Dark code type Teal must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-ochre:#dca54a"), "Apollo Dark code number Ochre must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-success:#6fa36b"), "Apollo Dark code string Sage must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-danger:#f2646d"), "Apollo Dark code danger Coral must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-muted:rgba(244,235,217,0.56)"), "Apollo Dark code muted must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-accent:#c4532b"), "Apollo Light code keyword Terracotta must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-teal:#2b677a"), "Apollo Light code type Teal must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-ochre:#a97a22"), "Apollo Light code number Ochre must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-success:#16794f"), "Apollo Light code string Emerald must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-danger:#c42b3a"), "Apollo Light code danger Crimson must be bundled");
+      assert.ok(cssResult.css.includes("--spur-code-muted:rgba(23,27,32,0.56)"), "Apollo Light code muted must be bundled");
+      assert.ok(
+        cssResult.css.includes(".spur-code .spur-tone-accent{color:var(--spur-code-accent,var(--spur-accent))}"),
+        "scoped .spur-code syntax tone selector must be preserved",
+      );
       assert.ok(cssResult.css.includes("calc(100vw - 2rem)"), "calc() operator whitespace must be preserved");
       assert.ok(cssResult.css.includes("rgb(244 235 217 / 0.64)"), "rgb() space syntax must be preserved");
       assert.ok(cssResult.rawBytes < unminifiedBytes, "minified CSS must be smaller than combined sources");
