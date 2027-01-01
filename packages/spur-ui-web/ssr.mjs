@@ -7,7 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadSpur, resolveSpurApp } from "./app_boot.mjs";
 import { ALLOWED_ARIA_ROLES } from "./dom_a11y.mjs";
-import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES } from "./dom_build.mjs";
+import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES, safeRangeBound, safeRangeStep } from "./dom_build.mjs";
 import { compileCustomStyleRules, ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
 import { CONTAINERS, computeClassName, isSafeUrl, normalizeKind } from "./dom_style.mjs";
 import { isNode, keyOf, kids, nonEmpty, safeOrNull, strOrNull, tagFor, textOf } from "./dom_util.mjs";
@@ -283,7 +283,12 @@ function renderNode(node, parentK, selectValue, ctx, depth) {
 
   if (k === "input" || k === "textarea") {
     const val = strOrNull(node.value) ?? "";
-    if (k === "input" && val.length > 0) open += attrStr("value", val);
+    if (k === "input") {
+      open += attrStr("min", safeRangeBound(node.min));
+      open += attrStr("max", safeRangeBound(node.max));
+      open += attrStr("step", safeRangeStep(node.step));
+      if (val.length > 0) open += attrStr("value", val);
+    }
     open += attrStr("placeholder", strOrNull(node.placeholder));
     if (node.disabled === true) open += " disabled";
     if (node.readOnly === true) open += " readonly";

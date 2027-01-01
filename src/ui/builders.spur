@@ -23,6 +23,9 @@ namespace spur.ui
       placeholder: "",
       value: "",
       inputType: InputType::Text,
+      inputMin: "",
+      inputMax: "",
+      inputStep: "",
       dir: TextDir::Unset,
       checked: false,
       disabled: false,
@@ -426,75 +429,5 @@ namespace spur.ui
   function pushCmd(edit frame: UiFrame, cmd: AppCmd) effects [alloc]
   do
     listPush(edit frame.cmds, cmd)
-  end
-
-  function cmdNavigate(path: String, replace: Bool) returns AppCmd
-  do
-    return AppCmd::Navigate(path: path, replace: replace)
-  end
-
-  function cmdTitle(text: String) returns AppCmd
-  do
-    return AppCmd::Title(text: text)
-  end
-
-  function cmdKvGet(id: String, key: String) returns AppCmd
-  do
-    return AppCmd::KvGet(id: id, key: key)
-  end
-
-  function cmdKvSet(id: String, key: String, value: String) returns AppCmd
-  do
-    return AppCmd::KvSet(id: id, key: key, value: value)
-  end
-
-  function cmdKvDel(id: String, key: String) returns AppCmd
-  do
-    return AppCmd::KvDel(id: id, key: key)
-  end
-
-  function cmdDbGet(id: String, store: String, key: String) returns AppCmd
-  do
-    return AppCmd::DbGet(id: id, store: store, key: key)
-  end
-
-  function cmdDbPut(id: String, store: String, key: String, value: String) returns AppCmd
-  do
-    return AppCmd::DbPut(id: id, store: store, key: key, value: value)
-  end
-
-  function cmdDbDel(id: String, store: String, key: String) returns AppCmd
-  do
-    return AppCmd::DbDel(id: id, store: store, key: key)
-  end
-
-  function cmdDbList(id: String, store: String) returns AppCmd
-  do
-    return AppCmd::DbList(id: id, store: store)
-  end
-
-  function cmdHttpFetch(id: String, method: String, url: String, body: String) returns AppCmd
-  do
-    return AppCmd::HttpFetch(id: id, method: method, url: url, body: body)
-  end
-
-  function cmdCookieGet(id: String, name: String) returns AppCmd
-  do
-    return AppCmd::CookieGet(id: id, name: name)
-  end
-
-  function cmdCookieSet(id: String, name: String, value: String, maxAge: Int) returns AppCmd
-  do
-    return AppCmd::CookieSet(id: id, name: name, value: value, maxAge: maxAge)
-  end
-
-  function cmdPrefetchChunk(chunk: String) returns AppCmd
-  do
-    return AppCmd::PrefetchChunk(chunk: chunk)
-  end
-
-  function cmdClipboardCopy(id: String, text: String) returns AppCmd
-  do
-    return AppCmd::ClipboardCopy(id: id, text: text)
   end
 end

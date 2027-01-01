@@ -543,3 +543,129 @@ test("zero-flicker hydration removes <style data-spur-ssr-sheet=\"1\"> after liv
     app.destroy();
   }
 });
+
+test("loadSpur streams WASM via WebAssembly.instantiateStreaming with clean arrayBuffer fallback", async () => {
+  // 1) Streaming fast path: compiles directly from cloned Response without arrayBuffer() or bridge import
+  let arrayBufCalls = 0, importCalls = 0, cancelCalls = 0, streamCalls = 0;
+  const mockStreamWasm = {
+    instantiateStreaming: async (respPromise, imports) => {
+      streamCalls += 1;
+      assert.equal(typeof imports?.env?.print_text, "function");
+      assert.equal(typeof imports?.env?.print_int, "function");
+      await respPromise;
+      return {
+        instance: {
+          exports: {
+            "demo::stream::spurAppInit": () => JSON.stringify({ v: 1, title: "Streamed", tree: { k: "text", text: "ok" }, cmds: [] }),
+            "demo::stream::spurAppEvent": () => "",
+          },
+        },
+      };
+    },
+    instantiate: async () => { throw new Error("should not call instantiate when streaming succeeds"); },
+  };
+  const makeStreamResp = () => {
+    const resp = {
+      ok: true,
+      status: 200,
+      body: { cancel: async () => { cancelCalls += 1; } },
+      arrayBuffer: async () => { arrayBufCalls += 1; return new ArrayBuffer(4); },
+    };
+    resp.clone = () => resp;
+    return resp;
+  };
+  const doc1 = { title: "" };
+  const app1 = await mountSpurApp({
+    root: {},
+    wasmUrl: "/app.abc12345.wasm",
+    bridgeUrl: "/app.abc12345.wasm.mjs",
+    win: win(),
+    doc: doc1,
+    fetchImpl: async () => makeStreamResp(),
+    importImpl: async () => { importCalls += 1; return {}; },
+    instantiateImpl: mockStreamWasm,
+    dom: { patchTree() {}, attachDelegatedEvents: () => () => {} },
+    router: { navigate() {}, currentPath: () => "/" },
+  });
+  assert.equal(streamCalls, 1, "instantiateStreaming invoked");
+  assert.equal(arrayBufCalls, 0, "arrayBuffer skipped when streaming succeeds");
+  assert.equal(importCalls, 0, "bridge import skipped when streaming succeeds");
+  assert.equal(cancelCalls, 1, "unused response body tee cancelled");
+  assert.equal(doc1.title, "Streamed");
+  app1.destroy();
+
+  // 2) Wrong MIME / LinkError fallback to arrayBuffer() + bridge instantiateSpur
+  let fbStreamCalls = 0, fbArrayBufCalls = 0, fbBridgeCalls = 0;
+  const failingStreamWasm = {
+    instantiateStreaming: async () => { fbStreamCalls += 1; throw new TypeError("Incorrect response MIME type"); },
+    instantiate: async () => { throw new Error("bridge should instantiate when bridgeUrl is present"); },
+  };
+  const makeFbResp = () => {
+    const resp = {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => { fbArrayBufCalls += 1; return new Uint8Array([0, 97, 115, 109]).buffer; },
+    };
+    resp.clone = () => resp;
+    return resp;
+  };
+  const doc2 = { title: "" };
+  const app2 = await mountSpurApp({
+    root: {},
+    wasmUrl: "/app.abc12345.wasm",
+    win: win(),
+    doc: doc2,
+    fetchImpl: async () => makeFbResp(),
+    importImpl: async () => ({
+      instantiateSpur: async (bytes) => {
+        fbBridgeCalls += 1;
+        assert.equal(bytes.length, 4);
+        return {
+          spurAppInit: () => JSON.stringify({ v: 1, title: "FallbackBridge", tree: { k: "box" }, cmds: [] }),
+          spurAppEvent: () => "",
+        };
+      },
+    }),
+    instantiateImpl: failingStreamWasm,
+    dom: { patchTree() {}, attachDelegatedEvents: () => () => {} },
+    router: { navigate() {}, currentPath: () => "/" },
+  });
+  assert.equal(fbStreamCalls, 1);
+  assert.equal(fbArrayBufCalls, 1);
+  assert.equal(fbBridgeCalls, 1);
+  assert.equal(doc2.title, "FallbackBridge");
+  app2.destroy();
+
+  // 3) Bridgelss fallback (`bridgeUrl: null`) falls back to arrayBuffer() + WebAssembly.instantiate
+  let rawInstCalls = 0;
+  const doc3 = { title: "" };
+  const app3 = await mountSpurApp({
+    root: {},
+    wasmUrl: "/app.abc12345.wasm",
+    bridgeUrl: null,
+    win: win(),
+    doc: doc3,
+    fetchImpl: async () => makeFbResp(),
+    instantiateImpl: {
+      instantiateStreaming: async () => { throw new TypeError("no streaming"); },
+      instantiate: async (buf, imports) => {
+        rawInstCalls += 1;
+        assert.equal(buf.byteLength, 4);
+        assert.equal(typeof imports?.env?.print_text, "function");
+        return {
+          instance: {
+            exports: {
+              spurAppInit: () => JSON.stringify({ v: 1, title: "FallbackRaw", tree: { k: "box" }, cmds: [] }),
+              spurAppEvent: () => "",
+            },
+          },
+        };
+      },
+    },
+    dom: { patchTree() {}, attachDelegatedEvents: () => () => {} },
+    router: { navigate() {}, currentPath: () => "/" },
+  });
+  assert.equal(rawInstCalls, 1);
+  assert.equal(doc3.title, "FallbackRaw");
+  app3.destroy();
+});

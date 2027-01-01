@@ -192,6 +192,15 @@ namespace spur.ui.diff
     if stringLength(d) > 0
       listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: domId, attrId: 8, val: d))
     end
+    if stringLength(n.inputMin) > 0
+      listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: domId, attrId: 9, val: n.inputMin))
+    end
+    if stringLength(n.inputMax) > 0
+      listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: domId, attrId: 10, val: n.inputMax))
+    end
+    if stringLength(n.inputStep) > 0
+      listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: domId, attrId: 11, val: n.inputStep))
+    end
     if n.hasSx
       let sxJson = encodeSxJson(n.hasSx, n.sx)
       if stringLength(sxJson) > 0
@@ -340,9 +349,9 @@ namespace spur.ui.diff
     if nodeFlags(prev) != nodeFlags(next)
       listPush(edit ctx.ops, PatchOp::SetFlags(nodeId: prevId, flags: nodeFlags(next)))
     end
-    let pa = [prev.id, prev.href, prev.src, prev.alt, prev.placeholder, prev.ariaLabel, inputTypeName(prev.inputType), textDirName(prev.dir)]
-    let na = [next.id, next.href, next.src, next.alt, next.placeholder, next.ariaLabel, inputTypeName(next.inputType), textDirName(next.dir)]
-    for i in 0..8
+    let pa = [prev.id, prev.href, prev.src, prev.alt, prev.placeholder, prev.ariaLabel, inputTypeName(prev.inputType), textDirName(prev.dir), prev.inputMin, prev.inputMax, prev.inputStep]
+    let na = [next.id, next.href, next.src, next.alt, next.placeholder, next.ariaLabel, inputTypeName(next.inputType), textDirName(next.dir), next.inputMin, next.inputMax, next.inputStep]
+    for i in 0..11
       if arrayGet(pa, i) != arrayGet(na, i)
         listPush(edit ctx.ops, PatchOp::SetAttr(nodeId: prevId, attrId: i + 1, val: arrayGet(na, i)))
       end

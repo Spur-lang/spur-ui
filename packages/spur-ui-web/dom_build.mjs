@@ -17,6 +17,22 @@ export const ALLOWED_INPUT_TYPES = new Set([
   "text", "password", "email", "number", "search", "url", "tel", "date", "time", "range", "color",
 ]);
 export const ALLOWED_DIRS = new Set(["ltr", "rtl", "auto"]);
+const NUM_BOUND_RE = /^-?\d+(?:\.\d+)?$/;
+
+export function safeRangeBound(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? String(v) : null;
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  if (s.length === 0 || s.length > 32 || !NUM_BOUND_RE.test(s)) return null;
+  return Number.isFinite(Number(s)) ? s : null;
+}
+
+export function safeRangeStep(v) {
+  if (typeof v === "string" && v.trim() === "any") return "any";
+  const s = safeRangeBound(v);
+  if (s === null) return null;
+  return Number(s) > 0 ? s : null;
+}
 
 /** `button` / `link` / `text` with no children render `text`; `code` manages its inner `<code>` children. */
 export const textOnly = (k, node) =>
@@ -189,7 +205,11 @@ export function updateEl(el, node, k, tag) {
       if (k === "input") {
         const rawType = typeof node.inputType === "string" ? node.inputType : "";
         setAttr(el, "type", ALLOWED_INPUT_TYPES.has(rawType) ? rawType : "text");
+        setAttr(el, "min", safeRangeBound(node.min));
+        setAttr(el, "max", safeRangeBound(node.max));
+        setAttr(el, "step", safeRangeStep(node.step));
       }
+      // Set type/min/max/step before value so browsers do not clamp range values against stale bounds.
       // Only write when different: keeps focus, caret and selection intact.
       const v = strOrNull(node.value) ?? "";
       if (el.value !== v) el.value = v;

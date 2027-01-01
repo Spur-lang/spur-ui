@@ -430,6 +430,49 @@ test("readOnly flag (bit 3), inputType (attr 7), dir (attr 8), and SetEvMask (op
   assert.throws(() => decodeBinaryPatch(badFlags), /flags/i);
 });
 
+test("range input min/max/step (attrs 9, 10, 11) apply, validate, clear, and reject invalid attrId", () => {
+  const { doc, root } = mount();
+  const patcher = createBinaryPatcher(root, { doc });
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.CREATE_NODE, nodeId: 0, kindId: KIND_ID.col },
+    { op: OP.CREATE_NODE, nodeId: 1, kindId: KIND_ID.input, id: "slider", value: "250" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.INPUT_TYPE, val: "range" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.MIN, val: "0" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.MAX, val: "500" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.STEP, val: "5" },
+    { op: OP.APPEND_CHILD, parentId: 0, childId: 1 },
+    { op: OP.SET_ROOT, rootId: 0 },
+  ]));
+
+  const slider = patcher.getNode(1);
+  assert.equal(slider.getAttribute("type"), "range");
+  assert.equal(slider.getAttribute("min"), "0");
+  assert.equal(slider.getAttribute("max"), "500");
+  assert.equal(slider.getAttribute("step"), "5");
+  assert.equal(slider.value, "250");
+
+  // Update, allow "any" step, and reject hostile values (clearing attribute).
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.MIN, val: "-10.5" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.MAX, val: "10\" onclick=x" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.STEP, val: "any" },
+  ]));
+  assert.equal(slider.getAttribute("min"), "-10.5");
+  assert.equal(slider.hasAttribute("max"), false);
+  assert.equal(slider.getAttribute("step"), "any");
+
+  // Clear bounds cleanly
+  patcher.applyBinaryPatch(encodeOps([
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.MIN, val: "" },
+    { op: OP.SET_ATTR, nodeId: 1, attrId: ATTR.STEP, val: "0" },
+  ]));
+  assert.equal(slider.hasAttribute("min"), false);
+  assert.equal(slider.hasAttribute("step"), false);
+
+  const badAttr = encodeOps([{ op: OP.SET_ATTR, nodeId: 1, attrId: 12, val: "1" }]);
+  assert.throws(() => decodeBinaryPatch(badAttr), /invalid attr id/i);
+});
+
 test("link reload (bit 4) and newTab (bit 5) flags in CreateNode and SetFlags", () => {
   const { doc, root } = mount();
   const patcher = createBinaryPatcher(root, { doc });

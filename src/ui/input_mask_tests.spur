@@ -1,7 +1,13 @@
 namespace spur.ui.input_mask_tests
   use spur::ui
 
+  use spur::ui::diff
+
+  use spur::ui::kit
+
   use spur::ui::mask
+
+  use spur::ui::prerender
 
   test "inputTypeName covers all 11 InputType variants and omits default Text" effects none
   do
@@ -191,5 +197,109 @@ namespace spur.ui.input_mask_tests
     assertEq(maskCurrency("$0.05", "$"), "$0.05")
     assertEq(maskCurrency("123456789", "€"), "€1,234,567.89")
     assertEq(maskCurrency("99999", ""), "999.99")
+  end
+
+  test "rangeInput, setRangeBounds, setInputBounds, and labeledRange serialize across JSON, lite, diff, and SSR" effects [alloc]
+  do
+    var t = uiTreeNew()
+    let root = col(edit t, defaultStyle())
+    let slider = rangeInput(edit t, "vol", 50, rangeBounds(0, 100, 5), defaultStyle())
+    let dec = inputOf(edit t, InputType::Range, "", "0.5", defaultStyle())
+    let _ = setId(edit t, dec, "gain")
+    assertEq(setInputBounds(edit t, dec, "-1.5", "1.5", "0.25"), true)
+    assertEq(setInputBounds(edit t, -1, "0", "10", "1"), false)
+    let labeled = labeledRange(edit t, "zoom", "Zoom", 200, rangeBounds(50, 400, 25))
+    let plain = input(edit t, "plain", "hi", "Name", defaultStyle())
+    let _ = addChild(edit t, root, slider)
+    let _ = addChild(edit t, root, dec)
+    let _ = addChild(edit t, root, labeled)
+    let _ = addChild(edit t, root, plain)
+
+    let rec = listGet(t.nodes, slider)
+    assert(rec.inputType == InputType::Range)
+    assertEq(rec.value, "50")
+    assertEq(rec.inputMin, "0")
+    assertEq(rec.inputMax, "100")
+    assertEq(rec.inputStep, "5")
+
+    let frame = frameNew("range-test", t, root)
+    let wire = encodeFrame(frame)
+    assert(stdlib::text::contains(wire, "\"inputType\":\"range\""))
+    assert(stdlib::text::contains(wire, "\"min\":\"0\""))
+    assert(stdlib::text::contains(wire, "\"max\":\"100\""))
+    assert(stdlib::text::contains(wire, "\"step\":\"5\""))
+    assert(stdlib::text::contains(wire, "\"min\":\"-1.5\""))
+    assert(stdlib::text::contains(wire, "\"max\":\"1.5\""))
+    assert(stdlib::text::contains(wire, "\"step\":\"0.25\""))
+    assert(stdlib::text::contains(wire, "\"min\":\"50\""))
+    assert(stdlib::text::contains(wire, "\"max\":\"400\""))
+    assert(stdlib::text::contains(wire, "\"step\":\"25\""))
+
+    let lite = encodeFrameLite(frame)
+    assert(stdlib::text::contains(lite, "\"min\":\"0\",\"max\":\"100\",\"step\":\"5\""))
+    assert(stdlib::text::contains(lite, "\"min\":\"-1.5\",\"max\":\"1.5\",\"step\":\"0.25\""))
+
+    let html = renderNodeHtml(t, slider)
+    assert(stdlib::text::contains(html, "type=\"range\""))
+    assert(stdlib::text::contains(html, "min=\"0\""))
+    assert(stdlib::text::contains(html, "max=\"100\""))
+    assert(stdlib::text::contains(html, "step=\"5\""))
+    assert(stdlib::text::contains(html, "value=\"50\""))
+
+    let plainHtml = renderNodeHtml(t, plain)
+    assert(not stdlib::text::contains(plainHtml, " min="))
+    assert(not stdlib::text::contains(plainHtml, " max="))
+    assert(not stdlib::text::contains(plainHtml, " step="))
+
+    -- Hostile or invalid strings are sanitized to empty
+    assertEq(setInputBounds(edit t, dec, "bad", "1\" onclick=x", "0"), true)
+    let cleaned = listGet(t.nodes, dec)
+    assertEq(cleaned.inputMin, "")
+    assertEq(cleaned.inputMax, "")
+    assertEq(cleaned.inputStep, "")
+    assertEq(setInputBounds(edit t, dec, "0", "1", "any"), true)
+    assertEq(listGet(t.nodes, dec).inputStep, "any")
+
+    -- Binary diff emits SetAttr 9/10/11 on mount and updates on delta diff
+    let empty = uiTreeNew()
+    let mountBatch = diffTrees(empty, -1, t, root)
+    let mountBytes = encodePatchBinary(mountBatch)
+    assert(isOk(decodePatchBinary(mountBytes)))
+
+    var t2 = uiTreeNew()
+    let r2 = col(edit t2, defaultStyle())
+    let s2 = rangeInput(edit t2, "vol", 75, rangeBounds(10, 200, 10), defaultStyle())
+    assertEq(setInputMin(edit t2, s2, 20), true)
+    assertEq(setInputMax(edit t2, s2, 250), true)
+    assertEq(setInputStep(edit t2, s2, 0), true)
+    let _ = addChild(edit t2, r2, s2)
+    let delta = diffTrees(t, slider, t2, s2)
+    var sawMin = false
+    var sawMax = false
+    var sawStepClear = false
+    for i in 0..listLength(delta.ops)
+      match listGet(delta.ops, i)
+        case PatchOp::SetAttr(_, attrId, val)
+          if attrId == 9 and val == "20"
+            sawMin = true
+          end
+          if attrId == 10 and val == "250"
+            sawMax = true
+          end
+          if attrId == 11 and val == ""
+            sawStepClear = true
+          end
+        else
+          let _ = 0
+      end
+    end
+    assert(sawMin)
+    assert(sawMax)
+    assert(sawStepClear)
+    let deltaBytes = encodePatchBinary(delta)
+    assert(isOk(decodePatchBinary(deltaBytes)))
+    uiTreeDrop(take empty)
+    uiTreeDrop(take t2)
+    uiTreeDrop(take t)
   end
 end

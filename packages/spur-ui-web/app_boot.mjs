@@ -211,21 +211,89 @@ export function resolveSpurApp(raw) {
   return Object.assign(Object.create(null), source, extras);
 }
 
+/** Build the standard Spur WASM import object (`env.print_text`, `env.print_int`, plus caller `wasmImports`). */
+function createSpurHostImports(getExports, wasmImports) {
+  const hasObj = wasmImports !== null && typeof wasmImports === "object";
+  const hasNestedEnv = hasObj && Object.hasOwn(wasmImports, "env");
+  const envExtras = hasObj ? (hasNestedEnv ? (wasmImports.env ?? {}) : wasmImports) : {};
+  const env = {
+    print_text: (start, size) => {
+      const mem = getExports()?.memory;
+      if (mem?.buffer) console.log(textDecoder.decode(new Uint8Array(mem.buffer, start, size)));
+    },
+    print_int: (value) => console.log(String(value)),
+    ...envExtras,
+  };
+  return hasNestedEnv ? { ...wasmImports, env } : { env };
+}
+
 /**
- * Fetch + instantiate the Spur app through its generated `.wasm.mjs` bridge. Relative `wasmUrl` /
- * `bridgeUrl` resolve against the page, so `./app.wasm.mjs` never becomes `/spur-ui-web/app.wasm.mjs`.
- * Supports `instantiateSpur` (primary) and `instantiateSal` (fallback), preserving top-level
- * wrapped functions over raw `loaded.exports`.
+ * Attempt streaming compilation + instantiation (`WebAssembly.instantiateStreaming`) while the
+ * response body downloads, returning raw exports when Spur app entrypoints are present or `null`
+ * to fall back to `arrayBuffer()` + bridge / `WebAssembly.instantiate`.
  */
-export async function loadSpur({ wasmUrl, bridgeUrl, fetchImpl, importImpl, wasmImports, base }) {
+async function tryInstantiateStreaming(resp, wasmImports, instantiateImpl) {
+  if (typeof instantiateImpl?.instantiateStreaming !== "function" || typeof resp?.clone !== "function") {
+    return null;
+  }
+  let raw = null;
+  const importObject = createSpurHostImports(() => raw, wasmImports);
+  try {
+    const res = await instantiateImpl.instantiateStreaming(resp.clone(), importObject);
+    const exports = res?.instance?.exports ?? res?.exports ?? null;
+    if (!exports) return null;
+    raw = exports;
+    const top = findAppFns(exports);
+    if (!top.init && !top.event && !top.initBin && !top.eventBin) return null;
+    try { resp.body?.cancel?.()?.catch?.(() => {}); } catch { /* ignore body cancel errors */ }
+    return exports;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch + instantiate the Spur app. Prefers `WebAssembly.instantiateStreaming` so `app.<h>.wasm`
+ * compiles while downloading, with automatic fallback to `resp.arrayBuffer()` + the generated
+ * `.wasm.mjs` bridge (`instantiateSpur` / `instantiateSal`) or `WebAssembly.instantiate` when
+ * streaming is unavailable, the MIME type is not `application/wasm`, or the module requires extra
+ * bridge host imports. Relative `wasmUrl` / `bridgeUrl` resolve against the page.
+ */
+export async function loadSpur({
+  wasmUrl,
+  bridgeUrl,
+  fetchImpl,
+  importImpl,
+  wasmImports,
+  base,
+  instantiateImpl = globalThis.WebAssembly,
+  streaming = true,
+}) {
   if (typeof wasmUrl !== "string" || wasmUrl === "") throw new Error("mountSpurApp requires spur or wasmUrl");
   const wasm = resolveAgainst(wasmUrl, base);
-  const bridge = resolveAgainst(bridgeUrl ?? `${wasmUrl}.mjs`, base);
-  const [mod, resp] = await Promise.all([importImpl(bridge), fetchImpl(wasm, { credentials: "same-origin" })]);
+  const hasBridge = bridgeUrl !== null && bridgeUrl !== false && bridgeUrl !== "";
+  const resp = await fetchImpl(wasm, { credentials: "same-origin" });
   if (!resp || !resp.ok) throw new Error(`Failed to fetch Spur WASM (${resp?.status ?? 0}): ${wasm}`);
+
+  if (streaming !== false) {
+    const streamed = await tryInstantiateStreaming(resp, wasmImports, instantiateImpl);
+    if (streamed !== null) return streamed;
+  }
+
+  if (!hasBridge) {
+    let raw = null;
+    const importObject = createSpurHostImports(() => raw, wasmImports);
+    const res = await instantiateImpl.instantiate(await resp.arrayBuffer(), importObject);
+    const exports = res?.instance?.exports ?? res?.exports ?? res;
+    raw = exports;
+    return exports;
+  }
+
+  const bridge = resolveAgainst(bridgeUrl ?? `${wasmUrl}.mjs`, base);
+  const [mod, buf] = await Promise.all([importImpl(bridge), resp.arrayBuffer()]);
   const instantiate = mod?.instantiateSpur ?? mod?.instantiateSal;
   if (typeof instantiate !== "function") throw new Error(`${bridge} does not export instantiateSpur or instantiateSal`);
-  const loaded = await instantiate(new Uint8Array(await resp.arrayBuffer()), wasmImports);
+  const loaded = await instantiate(new Uint8Array(buf), wasmImports);
   const top = findAppFns(loaded);
   if (top.init || top.event || top.initBin || top.eventBin) return loaded;
   return loaded?.exports ?? loaded;

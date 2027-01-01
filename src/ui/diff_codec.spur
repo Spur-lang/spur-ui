@@ -161,7 +161,7 @@ namespace spur.ui.diff
       case 4
         Ok(PatchOp::SetFlags(nodeId: id, flags: try rdByte(data, edit pos, 0, 63)))
       case 5
-        Ok(PatchOp::SetAttr(nodeId: id, attrId: try rdByte(data, edit pos, 1, 8), val: try rdStr(data, edit pos)))
+        Ok(PatchOp::SetAttr(nodeId: id, attrId: try rdByte(data, edit pos, 1, 11), val: try rdStr(data, edit pos)))
       case 6
         Ok(PatchOp::SetStyle(nodeId: id, styleJson: try rdStr(data, edit pos)))
       case 7

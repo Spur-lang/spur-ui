@@ -300,6 +300,22 @@ namespace spur.ui.kit
     return toggle(edit tree, id, label, checked, styleGap(defaultStyle(), Space::Sm))
   end
 
+  function labeledRange(edit tree: UiTree, id: String, label: String, value: Int, bounds: RangeBounds) returns Int
+    effects [alloc]
+  do
+    let wrap = col(edit tree, styleGap(defaultStyle(), Space::Xs))
+    if stringLength(label) > 0
+      let lbl = fieldLabel(edit tree, label)
+      let _ = addChild(edit tree, wrap, lbl)
+    end
+    let ctrl = rangeInput(edit tree, id, value, bounds, fieldStyle())
+    if stringLength(label) > 0
+      let _ = setAriaLabel(edit tree, ctrl, label)
+    end
+    let _ = addChild(edit tree, wrap, ctrl)
+    return wrap
+  end
+
   function labeledSelect(
     edit tree: UiTree,
     id: String,

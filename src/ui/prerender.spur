@@ -300,6 +300,9 @@ namespace spur.ui.prerender
     pushCondAttr(edit out, k == NodeKind::Input and stringLength(rawIt) > 0, "type", rawIt)
     pushCommonAttrs(edit out, n, edit col)
     if k == NodeKind::Input or k == NodeKind::Textarea
+      pushCondAttr(edit out, k == NodeKind::Input and stringLength(n.inputMin) > 0, "min", n.inputMin)
+      pushCondAttr(edit out, k == NodeKind::Input and stringLength(n.inputMax) > 0, "max", n.inputMax)
+      pushCondAttr(edit out, k == NodeKind::Input and stringLength(n.inputStep) > 0, "step", n.inputStep)
       pushCondAttr(edit out, k == NodeKind::Input and stringLength(n.value) > 0, "value", n.value)
       pushAttr(edit out, "placeholder", n.placeholder)
     else if k == NodeKind::Image

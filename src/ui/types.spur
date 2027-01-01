@@ -50,6 +50,12 @@ namespace spur.ui
     Auto
   end
 
+  record RangeBounds
+    min: Int
+    max: Int
+    step: Int
+  end
+
   record UiNodeRec
     kind: NodeKind
     key: String
@@ -61,6 +67,9 @@ namespace spur.ui
     placeholder: String
     value: String
     inputType: InputType
+    inputMin: String
+    inputMax: String
+    inputStep: String
     dir: TextDir
     checked: Bool
     disabled: Bool
@@ -429,40 +438,5 @@ namespace spur.ui
     ensures result == 8
   do
     return 8
-  end
-
-  function nodeCount(tree: UiTree) returns Int
-    ensures result >= 0
-  do
-    return listLength(tree.nodes)
-  end
-
-  function isNodeId(tree: UiTree, id: Int) returns Bool
-  do
-    return id >= 0 and id < listLength(tree.nodes)
-  end
-
-  function nodeAt(tree: UiTree, id: Int) returns Option<UiNodeRec>
-  do
-    if not isNodeId(tree, id)
-      return None
-    end
-    return Some(listGet(tree.nodes, id))
-  end
-
-  function childIds(tree: UiTree, id: Int) returns List<Int> effects [alloc]
-  do
-    var out: List<Int> = listNew()
-    if not isNodeId(tree, id)
-      return out
-    end
-    var c = listGet(tree.nodes, id).firstChild
-    var guard = listLength(tree.nodes)
-    while c >= 0 and guard > 0
-      listPush(edit out, c)
-      c = listGet(tree.nodes, c).nextSibling
-      guard = guard - 1
-    end
-    return out
   end
 end

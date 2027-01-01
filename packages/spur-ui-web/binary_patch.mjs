@@ -3,7 +3,7 @@
 import { UI_KINDS, computeClassName, isSafeUrl } from "./dom_style.mjs";
 import { ensureCustomStyleClass, isSafeColor } from "./dom_custom_style.mjs";
 import { applyA11y, syncReferencedA11yIds } from "./dom_a11y.mjs";
-import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES } from "./dom_build.mjs";
+import { ALLOWED_DIRS, ALLOWED_INPUT_TYPES, safeRangeBound, safeRangeStep } from "./dom_build.mjs";
 import { syncDialog } from "./dom_forms.mjs";
 import { META, nonEmpty, setAttr, setProp, setText, tagFor } from "./dom_util.mjs";
 
@@ -46,6 +46,9 @@ export const ATTR = Object.freeze({
   ARIA: 6,
   INPUT_TYPE: 7,
   DIR: 8,
+  MIN: 9,
+  MAX: 10,
+  STEP: 11,
 });
 
 export const KIND_BY_ID = Object.freeze([...UI_KINDS]);
@@ -246,7 +249,7 @@ export function decodeBinaryPatch(bytesOrBuffer) {
       case OP.SET_ATTR: {
         const nodeId = r.readU32();
         const attrId = r.readU8();
-        if (attrId < ATTR.ID || attrId > ATTR.DIR) throw new Error(`invalid attr id: ${attrId}`);
+        if (attrId < ATTR.ID || attrId > ATTR.STEP) throw new Error(`invalid attr id: ${attrId}`);
         ops[i] = { op: opTag, tag: "SetAttr", nodeId, attrId, val: r.readStr() };
         break;
       }
@@ -567,10 +570,29 @@ export function createBinaryPatcher(rootEl, opts = {}) {
       case ATTR.INPUT_TYPE:
         if (meta.k === "input") {
           setAttr(el, "type", ALLOWED_INPUT_TYPES.has(val) ? val : "text");
+          if (meta.value !== "" && el.value !== meta.value) el.value = meta.value;
         }
         break;
       case ATTR.DIR:
         setAttr(el, "dir", ALLOWED_DIRS.has(val) ? val : null);
+        break;
+      case ATTR.MIN:
+        if (meta.k === "input") {
+          setAttr(el, "min", safeRangeBound(val));
+          if (meta.value !== "" && el.value !== meta.value) el.value = meta.value;
+        }
+        break;
+      case ATTR.MAX:
+        if (meta.k === "input") {
+          setAttr(el, "max", safeRangeBound(val));
+          if (meta.value !== "" && el.value !== meta.value) el.value = meta.value;
+        }
+        break;
+      case ATTR.STEP:
+        if (meta.k === "input") {
+          setAttr(el, "step", safeRangeStep(val));
+          if (meta.value !== "" && el.value !== meta.value) el.value = meta.value;
+        }
         break;
       default:
         throw new Error(`invalid attr id: ${attrId}`);

@@ -89,12 +89,11 @@ namespace spur.ui
     putOptStr(edit doc, o, "placeholder", n.placeholder)
     putOptStr(edit doc, o, "value", n.value)
     putOptStr(edit doc, o, "inputType", inputTypeName(n.inputType))
-    if n.checked
-      putBool(edit doc, o, "checked", true)
-    end
-    if n.disabled
-      putBool(edit doc, o, "disabled", true)
-    end
+    putOptStr(edit doc, o, "min", n.inputMin)
+    putOptStr(edit doc, o, "max", n.inputMax)
+    putOptStr(edit doc, o, "step", n.inputStep)
+    putOptBool(edit doc, o, "checked", n.checked)
+    putOptBool(edit doc, o, "disabled", n.disabled)
     putOptBool(edit doc, o, "readOnly", n.readOnly)
     putOptBool(edit doc, o, "reload", n.reload)
     putOptBool(edit doc, o, "newTab", n.newTab)
@@ -105,9 +104,7 @@ namespace spur.ui
     putOptStr(edit doc, o, "chunk", n.chunk)
     putOptStr(edit doc, o, "aria", n.ariaLabel)
     putOptStr(edit doc, o, "dir", textDirName(n.dir))
-    if n.open
-      putBool(edit doc, o, "open", true)
-    end
+    putOptBool(edit doc, o, "open", n.open)
     putOptStr(edit doc, o, "viewBox", n.viewBox)
     putOptStr(edit doc, o, "svgPath", n.svgPath)
     if listLength(n.shapes) > 0
@@ -176,6 +173,73 @@ namespace spur.ui
     let _ = listDrop(take arrOf)
     let _ = listDrop(take order)
     return rootObj
+  end
+
+  private function encodeCmdExt(edit doc: stdlib::json::JsonDoc, o: Int, cmd: AppCmd) effects [alloc]
+  do
+    match cmd
+      case AppCmd::SetTheme(theme)
+        putStr(edit doc, o, "k", "set_theme")
+        putStr(edit doc, o, "value", theme)
+      case AppCmd::SetThemeTokens(value)
+        putStr(edit doc, o, "k", "set_theme_tokens")
+        putStr(edit doc, o, "value", value)
+      case AppCmd::SetTimeout(id, ms)
+        putStr(edit doc, o, "k", "set_timeout")
+        putStr(edit doc, o, "id", id)
+        putInt(edit doc, o, "ms", ms)
+      case AppCmd::CancelTimer(id)
+        putStr(edit doc, o, "k", "cancel_timer")
+        putStr(edit doc, o, "id", id)
+      case AppCmd::Focus(id)
+        putStr(edit doc, o, "k", "focus")
+        putStr(edit doc, o, "id", id)
+      case AppCmd::ScrollTo(target, behavior)
+        putStr(edit doc, o, "k", "scroll_to")
+        putStr(edit doc, o, "target", target)
+        putStr(edit doc, o, "value", behavior)
+      case AppCmd::SetMeta(key, value)
+        putStr(edit doc, o, "k", "set_meta")
+        putStr(edit doc, o, "key", key)
+        putStr(edit doc, o, "value", value)
+      case AppCmd::ShortcutAdd(id, combo)
+        putStr(edit doc, o, "k", "shortcut_add")
+        putStr(edit doc, o, "id", id)
+        putStr(edit doc, o, "value", combo)
+      case AppCmd::ShortcutDel(id)
+        putStr(edit doc, o, "k", "shortcut_del")
+        putStr(edit doc, o, "id", id)
+      case AppCmd::WsConnect(id, url)
+        putStr(edit doc, o, "k", "ws_connect")
+        putStr(edit doc, o, "id", id)
+        putStr(edit doc, o, "url", url)
+      case AppCmd::WsSend(id, value)
+        putStr(edit doc, o, "k", "ws_send")
+        putStr(edit doc, o, "id", id)
+        putStr(edit doc, o, "value", value)
+      case AppCmd::WsClose(id)
+        putStr(edit doc, o, "k", "ws_close")
+        putStr(edit doc, o, "id", id)
+      case AppCmd::SseConnect(id, url)
+        putStr(edit doc, o, "k", "sse_connect")
+        putStr(edit doc, o, "id", id)
+        putStr(edit doc, o, "url", url)
+      case AppCmd::SseClose(id)
+        putStr(edit doc, o, "k", "sse_close")
+        putStr(edit doc, o, "id", id)
+      case AppCmd::PickFile(id, accept)
+        putStr(edit doc, o, "k", "pick_file")
+        putStr(edit doc, o, "id", id)
+        putStr(edit doc, o, "accept", accept)
+      case AppCmd::DownloadBlob(id, filename, mime, content)
+        putStr(edit doc, o, "k", "download_blob")
+        putStr(edit doc, o, "id", id)
+        putStr(edit doc, o, "filename", filename)
+        putStr(edit doc, o, "mime", mime)
+        putStr(edit doc, o, "content", content)
+      else
+        let _ = 0
+    end
   end
 
   private function encodeCmd(edit doc: stdlib::json::JsonDoc, cmd: AppCmd) returns Int effects [alloc]

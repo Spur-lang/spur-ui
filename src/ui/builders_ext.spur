@@ -1,4 +1,180 @@
 namespace spur.ui
+  function nodeCount(tree: UiTree) returns Int
+    ensures result >= 0
+  do
+    return listLength(tree.nodes)
+  end
+
+  function isNodeId(tree: UiTree, id: Int) returns Bool
+  do
+    return id >= 0 and id < listLength(tree.nodes)
+  end
+
+  function nodeAt(tree: UiTree, id: Int) returns Option<UiNodeRec>
+  do
+    if not isNodeId(tree, id)
+      return None
+    end
+    return Some(listGet(tree.nodes, id))
+  end
+
+  function childIds(tree: UiTree, id: Int) returns List<Int> effects [alloc]
+  do
+    var out: List<Int> = listNew()
+    if not isNodeId(tree, id)
+      return out
+    end
+    var c = listGet(tree.nodes, id).firstChild
+    var guard = listLength(tree.nodes)
+    while c >= 0 and guard > 0
+      listPush(edit out, c)
+      c = listGet(tree.nodes, c).nextSibling
+      guard = guard - 1
+    end
+    return out
+  end
+
+  function rangeBounds(min: Int, max: Int, step: Int) returns RangeBounds
+  do
+    return RangeBounds(min: min, max: max, step: step)
+  end
+
+  private function isValidBoundNum(s: String) returns Bool
+  do
+    let n = stringLength(s)
+    if n == 0 or n > 32
+      return false
+    end
+    var i = if stringByteAt(s, 0) == 45
+      1
+    else
+      0
+    end
+    var digits = 0
+    var seenDot = false
+    var afterDot = 0
+    while i < n
+      let c = stringByteAt(s, i)
+      if c >= 48 and c <= 57
+        digits = digits + 1
+        if seenDot
+          afterDot = afterDot + 1
+        end
+      else if c == 46 and not seenDot and digits > 0
+        seenDot = true
+      else
+        return false
+      end
+      i = i + 1
+    end
+    return digits > 0 and (not seenDot or afterDot > 0)
+  end
+
+  private function isValidStepStr(s: String) returns Bool
+  do
+    if s == "any"
+      return true
+    end
+    if not isValidBoundNum(s) or stringByteAt(s, 0) == 45
+      return false
+    end
+    for i in 0..stringLength(s)
+      let c = stringByteAt(s, i)
+      if c >= 49 and c <= 57
+        return true
+      end
+    end
+    return false
+  end
+
+  function setInputBounds(edit tree: UiTree, nodeId: Int, minVal: String, maxVal: String, stepVal: String) returns Bool
+    effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.inputMin = if isValidBoundNum(minVal)
+      minVal
+    else
+      ""
+    end
+    n.inputMax = if isValidBoundNum(maxVal)
+      maxVal
+    else
+      ""
+    end
+    n.inputStep = if isValidStepStr(stepVal)
+      stepVal
+    else
+      ""
+    end
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setRangeBounds(edit tree: UiTree, nodeId: Int, bounds: RangeBounds) returns Bool effects [alloc]
+  do
+    let stepStr = if bounds.step > 0
+      stdlib::text::formatInt64(bounds.step as Int64)
+    else
+      ""
+    end
+    return setInputBounds(edit tree, nodeId, stdlib::text::formatInt64(bounds.min as Int64), stdlib::text::formatInt64(bounds.max as Int64), stepStr)
+  end
+
+  function setInputMin(edit tree: UiTree, nodeId: Int, minVal: Int) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.inputMin = stdlib::text::formatInt64(minVal as Int64)
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setInputMax(edit tree: UiTree, nodeId: Int, maxVal: Int) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.inputMax = stdlib::text::formatInt64(maxVal as Int64)
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function setInputStep(edit tree: UiTree, nodeId: Int, stepVal: Int) returns Bool effects [alloc]
+  do
+    if not isNodeId(tree, nodeId)
+      return false
+    end
+    var n = listGet(tree.nodes, nodeId)
+    n.inputStep = if stepVal > 0
+      stdlib::text::formatInt64(stepVal as Int64)
+    else
+      ""
+    end
+    listSet(edit tree.nodes, nodeId, n)
+    return true
+  end
+
+  function rangeInput(edit tree: UiTree, id: String, value: Int, bounds: RangeBounds, style: UiStyle) returns Int
+    effects [alloc]
+  do
+    var n = blankNode(NodeKind::Input, style)
+    n.id = id
+    n.inputType = InputType::Range
+    n.value = stdlib::text::formatInt64(value as Int64)
+    n.inputMin = stdlib::text::formatInt64(bounds.min as Int64)
+    n.inputMax = stdlib::text::formatInt64(bounds.max as Int64)
+    if bounds.step > 0
+      n.inputStep = stdlib::text::formatInt64(bounds.step as Int64)
+    end
+    return pushNode(edit tree, n)
+  end
+
   function inputOf(edit tree: UiTree, kind: InputType, placeholder: String, value: String, style: UiStyle) returns Int
     effects [alloc]
   do
@@ -94,6 +270,76 @@ namespace spur.ui
     return pushNode(edit tree, n)
   end
 
+  function cmdNavigate(path: String, replace: Bool) returns AppCmd
+  do
+    return AppCmd::Navigate(path: path, replace: replace)
+  end
+
+  function cmdTitle(text: String) returns AppCmd
+  do
+    return AppCmd::Title(text: text)
+  end
+
+  function cmdKvGet(id: String, key: String) returns AppCmd
+  do
+    return AppCmd::KvGet(id: id, key: key)
+  end
+
+  function cmdKvSet(id: String, key: String, value: String) returns AppCmd
+  do
+    return AppCmd::KvSet(id: id, key: key, value: value)
+  end
+
+  function cmdKvDel(id: String, key: String) returns AppCmd
+  do
+    return AppCmd::KvDel(id: id, key: key)
+  end
+
+  function cmdDbGet(id: String, store: String, key: String) returns AppCmd
+  do
+    return AppCmd::DbGet(id: id, store: store, key: key)
+  end
+
+  function cmdDbPut(id: String, store: String, key: String, value: String) returns AppCmd
+  do
+    return AppCmd::DbPut(id: id, store: store, key: key, value: value)
+  end
+
+  function cmdDbDel(id: String, store: String, key: String) returns AppCmd
+  do
+    return AppCmd::DbDel(id: id, store: store, key: key)
+  end
+
+  function cmdDbList(id: String, store: String) returns AppCmd
+  do
+    return AppCmd::DbList(id: id, store: store)
+  end
+
+  function cmdHttpFetch(id: String, method: String, url: String, body: String) returns AppCmd
+  do
+    return AppCmd::HttpFetch(id: id, method: method, url: url, body: body)
+  end
+
+  function cmdCookieGet(id: String, name: String) returns AppCmd
+  do
+    return AppCmd::CookieGet(id: id, name: name)
+  end
+
+  function cmdCookieSet(id: String, name: String, value: String, maxAge: Int) returns AppCmd
+  do
+    return AppCmd::CookieSet(id: id, name: name, value: value, maxAge: maxAge)
+  end
+
+  function cmdPrefetchChunk(chunk: String) returns AppCmd
+  do
+    return AppCmd::PrefetchChunk(chunk: chunk)
+  end
+
+  function cmdClipboardCopy(id: String, text: String) returns AppCmd
+  do
+    return AppCmd::ClipboardCopy(id: id, text: text)
+  end
+
   function cmdSetTheme(theme: String) returns AppCmd
   do
     return AppCmd::SetTheme(theme: theme)
@@ -172,72 +418,5 @@ namespace spur.ui
   function cmdDownloadBlob(id: String, filename: String, mime: String, content: String) returns AppCmd
   do
     return AppCmd::DownloadBlob(id: id, filename: filename, mime: mime, content: content)
-  end
-
-  private function encodeCmdExt(edit doc: stdlib::json::JsonDoc, o: Int, cmd: AppCmd) effects [alloc]
-  do
-    match cmd
-      case AppCmd::SetTheme(theme)
-        putStr(edit doc, o, "k", "set_theme")
-        putStr(edit doc, o, "value", theme)
-      case AppCmd::SetThemeTokens(value)
-        putStr(edit doc, o, "k", "set_theme_tokens")
-        putStr(edit doc, o, "value", value)
-      case AppCmd::SetTimeout(id, ms)
-        putStr(edit doc, o, "k", "set_timeout")
-        putStr(edit doc, o, "id", id)
-        putInt(edit doc, o, "ms", ms)
-      case AppCmd::CancelTimer(id)
-        putStr(edit doc, o, "k", "cancel_timer")
-        putStr(edit doc, o, "id", id)
-      case AppCmd::Focus(id)
-        putStr(edit doc, o, "k", "focus")
-        putStr(edit doc, o, "id", id)
-      case AppCmd::ScrollTo(target, behavior)
-        putStr(edit doc, o, "k", "scroll_to")
-        putStr(edit doc, o, "target", target)
-        putStr(edit doc, o, "value", behavior)
-      case AppCmd::SetMeta(key, value)
-        putStr(edit doc, o, "k", "set_meta")
-        putStr(edit doc, o, "key", key)
-        putStr(edit doc, o, "value", value)
-      case AppCmd::ShortcutAdd(id, combo)
-        putStr(edit doc, o, "k", "shortcut_add")
-        putStr(edit doc, o, "id", id)
-        putStr(edit doc, o, "value", combo)
-      case AppCmd::ShortcutDel(id)
-        putStr(edit doc, o, "k", "shortcut_del")
-        putStr(edit doc, o, "id", id)
-      case AppCmd::WsConnect(id, url)
-        putStr(edit doc, o, "k", "ws_connect")
-        putStr(edit doc, o, "id", id)
-        putStr(edit doc, o, "url", url)
-      case AppCmd::WsSend(id, value)
-        putStr(edit doc, o, "k", "ws_send")
-        putStr(edit doc, o, "id", id)
-        putStr(edit doc, o, "value", value)
-      case AppCmd::WsClose(id)
-        putStr(edit doc, o, "k", "ws_close")
-        putStr(edit doc, o, "id", id)
-      case AppCmd::SseConnect(id, url)
-        putStr(edit doc, o, "k", "sse_connect")
-        putStr(edit doc, o, "id", id)
-        putStr(edit doc, o, "url", url)
-      case AppCmd::SseClose(id)
-        putStr(edit doc, o, "k", "sse_close")
-        putStr(edit doc, o, "id", id)
-      case AppCmd::PickFile(id, accept)
-        putStr(edit doc, o, "k", "pick_file")
-        putStr(edit doc, o, "id", id)
-        putStr(edit doc, o, "accept", accept)
-      case AppCmd::DownloadBlob(id, filename, mime, content)
-        putStr(edit doc, o, "k", "download_blob")
-        putStr(edit doc, o, "id", id)
-        putStr(edit doc, o, "filename", filename)
-        putStr(edit doc, o, "mime", mime)
-        putStr(edit doc, o, "content", content)
-      else
-        let _ = 0
-    end
   end
 end
