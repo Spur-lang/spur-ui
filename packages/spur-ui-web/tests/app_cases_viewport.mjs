@@ -313,3 +313,58 @@ test("mountSpurApp with viewportEvents: true delivers boot + live resize/media v
   assert.equal(timers.live.size, 0);
   assert.equal(seen.length, 4, "no late viewport event after destroy()");
 });
+
+test("mountSpurApp without viewportEvents: true attaches zero resize/media listeners and dispatches zero viewport events", async () => {
+  for (const opts of [{}, { viewportEvents: false }]) {
+    const w = viewportWin({
+      innerWidth: 390,
+      innerHeight: 844,
+      media: { "(pointer: coarse)": true },
+    });
+    const timers = fakeTimers();
+    const seen = [];
+    const spur = {
+      spurAppInit: (path) => {
+        seen.push(["init", path]);
+        return JSON.stringify({ v: 1, tree: { k: "col" }, cmds: [] });
+      },
+      spurAppEvent: (raw) => {
+        const ev = JSON.parse(raw);
+        seen.push([ev.kind, ev.id, ev.value]);
+        return "";
+      },
+    };
+
+    const app = await mountSpurApp({
+      root: {},
+      spur,
+      win: w,
+      doc: { title: "" },
+      dom: { patchTree() {}, attachDelegatedEvents: () => () => {} },
+      router: { navigate() {}, currentPath: () => "/scroll-safe" },
+      cmdOptions: { ...timers },
+      ...opts,
+    });
+
+    assert.equal(app.viewportWatcher, null, "no viewport watcher instantiated by default");
+    assert.equal(w.resizeListenerCount(), 0, "no window resize listener attached");
+    assert.equal(w.mediaListenerCount(), 0, "no matchMedia listeners attached");
+    assert.equal(seen.length, 1, "only init runs at boot");
+    assert.deepEqual(seen[0], ["init", "/scroll-safe"]);
+
+    // Mobile URL-bar scroll resize bursts and media toggles dispatch zero viewport events
+    w.innerHeight = 760;
+    w.fireResize();
+    w.innerHeight = 844;
+    w.fireResize();
+    w.setMedia("(prefers-color-scheme: dark)", true);
+    timers.fireAll();
+    assert.equal(seen.length, 1, "resize/media changes dispatch zero viewport events");
+    assert.equal(app.emitViewport(), false, "emitViewport is a safe no-op when watcher is disabled");
+
+    // destroy() cleans up safely without a viewport watcher
+    app.destroy();
+    assert.equal(w.resizeListenerCount(), 0);
+    assert.equal(w.mediaListenerCount(), 0);
+  }
+});

@@ -94,6 +94,58 @@ test("syntax-highlighted code renders tone-styled <span> children inside <pre><c
   assert.equal(codeEl.textContent, "return \"hi\"");
 });
 
+test("syntax-highlighted code preserves existing <span> DOM nodes when tokens are unchanged and rebuilds on change", () => {
+  const { root } = mount();
+  const makeCode = (tokens) => ({
+    k: "code",
+    s: { surface: "code", pad: "md", radius: "md", size: "sm", mono: true },
+    c: tokens,
+  });
+
+  const v1 = makeCode([
+    { k: "span", text: "fn", s: { tone: "accent" } },
+    { k: "span", text: " main()" },
+    { k: "span", text: " -> Int", s: { tone: "teal" } },
+  ]);
+  const pre = patchTree(root, null, v1);
+  const codeEl = pre.firstChild;
+  const prevSpans = [...codeEl.childNodes];
+  const writesAfterInit = codeEl.textWrites;
+  assert.equal(prevSpans.length, 3);
+
+  // Patching with a freshly allocated identical tree must skip wiping/recreating spans
+  const v1Clone = JSON.parse(JSON.stringify(v1));
+  assert.equal(patchTree(root, v1, v1Clone), pre);
+  assert.equal(codeEl.childNodes.length, 3);
+  assert.equal(codeEl.childNodes[0], prevSpans[0], "first <span> DOM node reference preserved");
+  assert.equal(codeEl.childNodes[1], prevSpans[1], "second <span> DOM node reference preserved");
+  assert.equal(codeEl.childNodes[2], prevSpans[2], "third <span> DOM node reference preserved");
+  assert.equal(codeEl.textWrites, writesAfterInit, "codeEl.textContent is not wiped on identical patch");
+
+  // Changing a token's text rebuilds children and updates text
+  const v2 = makeCode([
+    { k: "span", text: "fn", s: { tone: "accent" } },
+    { k: "span", text: " run()" },
+    { k: "span", text: " -> Int", s: { tone: "teal" } },
+  ]);
+  patchTree(root, v1Clone, v2);
+  assert.notEqual(codeEl.childNodes[0], prevSpans[0], "changed token triggers rebuild");
+  assert.equal(codeEl.childNodes[1].textContent, " run()");
+  assert.equal(pre.textContent, "fn run() -> Int");
+  const v2Spans = [...codeEl.childNodes];
+
+  // Changing only a token's class/tone also rebuilds children
+  const v3 = makeCode([
+    { k: "span", text: "fn", s: { tone: "ochre" } },
+    { k: "span", text: " run()" },
+    { k: "span", text: " -> Int", s: { tone: "teal" } },
+  ]);
+  patchTree(root, v2, v3);
+  assert.notEqual(codeEl.childNodes[0], v2Spans[0], "changed token class triggers rebuild");
+  assert.equal(codeEl.childNodes[0].className, "spur-span spur-tone-ochre");
+  assert.equal(pre.textContent, "fn run() -> Int");
+});
+
 test("multi-color / multi-shape SVG renders path, circle, rect, line with validated colors", () => {
   const { root } = mount();
   const v1 = {

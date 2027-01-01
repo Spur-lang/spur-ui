@@ -140,7 +140,39 @@ function createSvgShape(doc, sh) {
   return null;
 }
 
+function sameSx(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (a[k] !== b[k]) return false;
+  return true;
+}
+
+function codeKidsEqual(prevKids, nextKids) {
+  if (!Array.isArray(prevKids) || !Array.isArray(nextKids) || prevKids.length !== nextKids.length) {
+    return false;
+  }
+  for (let i = 0; i < nextKids.length; i += 1) {
+    const a = prevKids[i];
+    const b = nextKids[i];
+    if (a === b) continue;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    if (normalizeKind(a.k) !== normalizeKind(b.k)) return false;
+    if (textOf(a) !== textOf(b)) return false;
+    if (a.cls !== b.cls) return false;
+    if (computeClassName(a) !== computeClassName(b)) return false;
+    if (strOrNull(a.id) !== strOrNull(b.id) || keyOf(a) !== keyOf(b)) return false;
+    if (nonEmpty(a.aria) !== nonEmpty(b.aria) || a.dir !== b.dir || a.ev !== b.ev) return false;
+    if (a.href !== b.href || !sameSx(a.sx, b.sx)) return false;
+    if (kids(a).length > 0 || kids(b).length > 0) return false;
+  }
+  return true;
+}
+
 export function updateEl(el, node, k, tag) {
+  const prevNode = META.get(el)?.node ?? null;
   META.set(el, { node, k, tag, island: strOrNull(node.island), chunk: strOrNull(node.chunk) });
   const baseCls = computeClassName(node);
   const customCls = node.sx ? ensureCustomStyleClass(el.ownerDocument, node.sx) : "";
@@ -185,14 +217,21 @@ export function updateEl(el, node, k, tag) {
     case "code": {
       const codeEl = el.firstChild;
       const codeKids = kids(node);
+      const prevKids = kids(prevNode);
       if (codeKids.length > 0) {
+        if (codeEl.childNodes.length === codeKids.length && codeKidsEqual(prevKids, codeKids)) {
+          break;
+        }
         codeEl.textContent = "";
         const subSt = { doc: el.ownerDocument, ctx: {}, mounts: [], updates: [], dialogs: [] };
         for (const child of codeKids) codeEl.appendChild(createEl(child, subSt, "code"));
       } else {
         const txt = textOf(node);
-        if (codeEl.childNodes.length > 0) codeEl.textContent = txt;
-        else setText(codeEl, txt);
+        if (prevKids.length > 0 || (codeEl.children?.length ?? codeEl.childNodes.length) > 0) {
+          codeEl.textContent = txt;
+        } else {
+          setText(codeEl, txt);
+        }
       }
       break;
     }

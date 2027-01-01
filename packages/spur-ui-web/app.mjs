@@ -138,26 +138,28 @@ export async function mountSpurApp(options = {}) {
   }
   const ownsRouter = router !== options.router;
   const detachEvents = dom.attachDelegatedEvents(root, loop.dispatch);
-  const viewportWatcher = createViewportWatcher({
-    win,
-    onViewport: (ev) => loop.dispatch(ev),
-    debounceMs: options.viewportDebounceMs ?? 50,
-    setTimeoutImpl: options.cmdOptions?.setTimeoutImpl ?? win?.setTimeout?.bind(win),
-    clearTimeoutImpl: options.cmdOptions?.clearTimeoutImpl ?? win?.clearTimeout?.bind(win),
-  });
+  const viewportWatcher = options.viewportEvents === true
+    ? createViewportWatcher({
+        win,
+        onViewport: (ev) => loop.dispatch(ev),
+        debounceMs: options.viewportDebounceMs ?? 50,
+        setTimeoutImpl: options.cmdOptions?.setTimeoutImpl ?? win?.setTimeout?.bind(win),
+        clearTimeoutImpl: options.cmdOptions?.clearTimeoutImpl ?? win?.clearTimeout?.bind(win),
+      })
+    : null;
 
   function navigate(path, opts = {}) {
     if (!destroyed) router.navigate(path, { replace: opts.replace === true });
   }
 
   loop.init(options.initialPath ?? router.currentPath?.() ?? locationPath(win));
-  if (options.viewportEvents === true) viewportWatcher.emitNow();
+  if (viewportWatcher !== null) viewportWatcher.emitNow();
 
   function destroy() {
     if (destroyed) return;
     destroyed = true;
     loop.stop();
-    viewportWatcher.detach();
+    viewportWatcher?.detach();
     runner.dispose();
     if (typeof detachEvents === "function") detachEvents();
     if (ownsRouter) router.destroy?.();
@@ -166,7 +168,7 @@ export async function mountSpurApp(options = {}) {
 
   return {
     dispatch: loop.dispatch, navigate, destroy, islands, chunks, spur, sal: spur,
-    viewportWatcher, emitViewport: () => viewportWatcher.emitNow(),
+    viewportWatcher, emitViewport: () => viewportWatcher?.emitNow() ?? false,
     transport: useBinary ? "binary" : "json",
     get tree() { return prevTree; }, get trapped() { return loop.trapped; }, get appState() { return loop.appState; },
   };
