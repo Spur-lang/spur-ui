@@ -5,13 +5,14 @@
 //   dev    Serve a staged web bundle locally with SSE live-reload on file changes.
 //   init   Scaffold a clean starter Spur UI application (`app.spur`).
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createDevServer } from "./dev_server.mjs";
-import { bundleApolloCss, bundleRuntimeJs } from "./bundle_runtime.mjs";
+import { bundleApolloCss, bundleRuntimeWithLazyChunks } from "./bundle_runtime.mjs";
 import { isSafeColor } from "./dom_custom_style.mjs";
 import { prerenderWasmRoutes } from "./ssr.mjs";
 
@@ -35,7 +36,56 @@ export const RESERVED_OUTPUTS = Object.freeze([
 const RESERVED_SET = new Set(RESERVED_OUTPUTS);
 const STYLESHEET_EXTS = new Set([".css"]);
 const FAVICON_EXTS = new Set([".svg", ".png", ".ico", ".webp"]);
+const COMPOUND_HASH_EXTS = [".wasm.mjs", ".min.mjs", ".min.css", ".min.js"];
 const PRESET_RE = /^[a-z0-9-]{1,32}$/;
+
+/** Return deterministic 8-char lowercase hex SHA-256 content hash. */
+export function contentHash8(data) {
+  return crypto.createHash("sha256").update(data).digest("hex").slice(0, 8);
+}
+
+/** Insert an 8-char content hash before the file's extension (preserving compound extensions like `.wasm.mjs` and `.min.mjs`). */
+export function fingerprintFilename(filename, hash) {
+  const slashIdx = filename.lastIndexOf("/");
+  const dir = slashIdx >= 0 ? filename.slice(0, slashIdx + 1) : "";
+  const base = slashIdx >= 0 ? filename.slice(slashIdx + 1) : filename;
+  const lower = base.toLowerCase();
+  for (const ext of COMPOUND_HASH_EXTS) {
+    if (lower.endsWith(ext) && base.length > ext.length) {
+      const stem = base.slice(0, base.length - ext.length);
+      const origExt = base.slice(base.length - ext.length);
+      return `${dir}${stem}.${hash}${origExt}`;
+    }
+  }
+  const dotIdx = base.lastIndexOf(".");
+  if (dotIdx <= 0) return `${dir}${base}.${hash}`;
+  return `${dir}${base.slice(0, dotIdx)}.${hash}${base.slice(dotIdx)}`;
+}
+
+function serializeInlineJson(value) {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("&", "\\u0026")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+function normalizeAssetMap(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("assetMap must be a plain object mapping logical asset names to relative paths");
+  }
+  const sorted = {};
+  for (const key of Object.keys(raw).sort()) {
+    const val = raw[key];
+    if (typeof val !== "string" || val.length === 0 || hasControlChars(val)) {
+      throw new Error(`invalid assetMap value for \`${key}\``);
+    }
+    sorted[key] = val;
+  }
+  return sorted;
+}
 const RGB_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/;
 const NAMESPACE_LINE_RE = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b/;
 const ENTRY_FN_LINE_RE = /^\s*function\s+(spurAppInit|spurAppEvent|spurAppInitBin|spurAppEventBin|salAppInit|salAppEvent)\s*\(/;
@@ -222,14 +272,32 @@ export function renderIndexHtml({
   themeColor = "",
   headHtml = "",
   bundle = false,
+  hashAssets = false,
+  assetMap = null,
 } = {}) {
   const validPreset = validatePreset(preset);
   const validThemeColor = validateThemeColor(themeColor);
   if (typeof headHtml !== "string") {
     throw new Error("headHtml must be a string");
   }
-  const runtimeCssHref = bundle ? "./spur-ui-web/spur-ui.min.css" : "./spur-ui-web/apollo.css";
-  const runtimeJsHref = bundle ? "./spur-ui-web/spur-ui.min.mjs" : "./spur-ui-web/app.mjs";
+  const normalizedAssetMap = normalizeAssetMap(assetMap);
+  const resolveMappedHref = (logicalKey, fallbackHref) => {
+    const mapped = normalizedAssetMap?.[logicalKey];
+    if (typeof mapped !== "string" || mapped.length === 0) return fallbackHref;
+    return mapped.startsWith("./") || mapped.startsWith("/") ? mapped : `./${mapped}`;
+  };
+  const runtimeCssKey = bundle ? "spur-ui.min.css" : "apollo.css";
+  const runtimeJsKey = bundle ? "spur-ui.min.mjs" : "app.mjs";
+  const runtimeCssHref = resolveMappedHref(
+    runtimeCssKey,
+    bundle ? "./spur-ui-web/spur-ui.min.css" : "./spur-ui-web/apollo.css",
+  );
+  const runtimeJsHref = resolveMappedHref(
+    runtimeJsKey,
+    bundle ? "./spur-ui-web/spur-ui.min.mjs" : "./spur-ui-web/app.mjs",
+  );
+  const wasmHref = resolveMappedHref("app.wasm", "./app.wasm");
+  const loaderHref = resolveMappedHref("app.wasm.mjs", "./app.wasm.mjs");
   const htmlTag = validPreset
     ? `<html lang="en" data-spur-preset="${escapeHtmlText(validPreset)}">`
     : '<html lang="en">';
@@ -249,6 +317,9 @@ export function renderIndexHtml({
   const ssrStyleLine = ssrCss.length > 0
     ? `<style data-spur-ssr-sheet="1">${escapeStyleText(ssrCss)}</style>\n`
     : "";
+  const assetsScriptLine = hashAssets
+    ? `<script>window.__SPUR_ASSETS__=${serializeInlineJson(normalizedAssetMap ?? {})};</script>\n`
+    : "";
   const extraHead = headHtml.length > 0
     ? (headHtml.endsWith("\n") ? headHtml : `${headHtml}\n`)
     : "";
@@ -267,18 +338,18 @@ ${htmlTag}
 <base href="${escapeHtmlText(base)}">
 <meta name="viewport" content="${viewport}">
 ${themeColorLine}${descLine}<title>${escapeHtmlText(title)}</title>
-${iconLine}<link rel="stylesheet" href="${runtimeCssHref}">
-${extraSheets}${ssrStyleLine}<link rel="modulepreload" href="${runtimeJsHref}">
-<link rel="modulepreload" href="./app.wasm.mjs">
-${extraHead}</head>
+${iconLine}<link rel="stylesheet" href="${escapeHtmlText(runtimeCssHref)}">
+${extraSheets}${ssrStyleLine}<link rel="modulepreload" href="${escapeHtmlText(runtimeJsHref)}">
+<link rel="modulepreload" href="${escapeHtmlText(loaderHref)}">
+${assetsScriptLine}${extraHead}</head>
 ${bodyTag}
 ${appMount}
 <script type="module">
-import { mountSpurApp } from "${runtimeJsHref}";
+import { mountSpurApp } from ${serializeInlineJson(runtimeJsHref)};
 mountSpurApp({
   root: "#app",
-  wasmUrl: new URL("./app.wasm", document.baseURI).href,
-  bridgeUrl: new URL("./app.wasm.mjs", document.baseURI).href,
+  wasmUrl: new URL(${serializeInlineJson(wasmHref)}, document.baseURI).href,
+  bridgeUrl: new URL(${serializeInlineJson(loaderHref)}, document.baseURI).href,
   manifestUrl: new URL("./web-manifest.json", document.baseURI).href,
 }).catch((err) => console.error("[spur-ui-web]", err));
 </script>
@@ -294,24 +365,29 @@ export function renderRedirects(base = "/") {
 export function renderWebManifestJson({
   title = "Spur App",
   base = "/",
+  appWasm = "app.wasm",
+  appLoader = "app.wasm.mjs",
   appWasmBytes = 0,
   appLoaderBytes = 0,
   appEntries = [],
   chunks = {},
   shaders = {},
   assets = [],
+  hashAssets = false,
+  assetMap = null,
   runtimeSource = "packages/spur-ui-web",
   runtimeFiles = [],
   stylesheets = [],
   favicon = null,
 } = {}) {
+  const normalizedAssetMap = normalizeAssetMap(assetMap);
   const doc = {
     format: 1,
     title,
     base,
     app: {
-      wasm: "app.wasm",
-      loader: "app.wasm.mjs",
+      wasm: appWasm,
+      loader: appLoader,
       wasm_bytes: appWasmBytes,
       loader_bytes: appLoaderBytes,
       entries: appEntries,
@@ -319,6 +395,7 @@ export function renderWebManifestJson({
     chunks,
     shaders,
     assets,
+    ...(hashAssets ? { hash_assets: true, asset_map: normalizedAssetMap ?? {} } : {}),
     runtime: {
       source: runtimeSource,
       files: runtimeFiles,
@@ -360,12 +437,13 @@ function copyAssetTree(srcPath, destRoot, relPrefix, outAssetList) {
   throw new Error(`asset must be a regular file or directory: ${srcPath}`);
 }
 
-function copyRuntimeFiles(runtimeDir, stagingDir) {
+function copyRuntimeFiles(runtimeDir, stagingDir, { hashAssets = false } = {}) {
   const destDir = path.join(stagingDir, "spur-ui-web");
   fs.mkdirSync(destDir, { recursive: true });
   const entries = fs.readdirSync(runtimeDir).sort();
   const seenFolded = new Set();
   const copied = [];
+  const assetMapEntries = {};
   for (const name of entries) {
     if (name.startsWith(".") || NODE_ONLY_FILES.has(name)) continue;
     const ext = path.extname(name).toLowerCase();
@@ -380,22 +458,66 @@ function copyRuntimeFiles(runtimeDir, stagingDir) {
       throw new Error(`runtime files collide case-insensitively: ${name}`);
     }
     seenFolded.add(folded);
-    fs.copyFileSync(src, path.join(destDir, name));
-    copied.push(name);
+    let outName = name;
+    if (hashAssets && name === "apollo.css") {
+      const buf = fs.readFileSync(src);
+      outName = fingerprintFilename("apollo.css", contentHash8(buf));
+      fs.writeFileSync(path.join(destDir, outName), buf);
+      assetMapEntries["apollo.css"] = `./spur-ui-web/${outName}`;
+    } else {
+      fs.copyFileSync(src, path.join(destDir, outName));
+      if (hashAssets && name === "app.mjs") {
+        assetMapEntries["app.mjs"] = `./spur-ui-web/${outName}`;
+      }
+    }
+    copied.push(outName);
   }
   copied.sort();
-  return copied;
+  return { runtimeFiles: copied, assetMapEntries };
 }
 
-function writeBundledRuntimeFiles(runtimeDir, stagingDir) {
+function writeBundledRuntimeFiles(runtimeDir, stagingDir, { hashAssets = false } = {}) {
   const destDir = path.join(stagingDir, "spur-ui-web");
   fs.mkdirSync(destDir, { recursive: true });
   const cssBundle = bundleApolloCss(runtimeDir);
-  const jsBundle = bundleRuntimeJs(runtimeDir);
-  fs.writeFileSync(path.join(destDir, "spur-ui.min.css"), cssBundle.css, "utf8");
-  fs.writeFileSync(path.join(destDir, "spur-ui.min.mjs"), jsBundle.js, "utf8");
+  const cssFileName = hashAssets
+    ? fingerprintFilename("spur-ui.min.css", contentHash8(cssBundle.css))
+    : "spur-ui.min.css";
+  fs.writeFileSync(path.join(destDir, cssFileName), cssBundle.css, "utf8");
+
+  const jsPack = bundleRuntimeWithLazyChunks(runtimeDir, {
+    filenameFor: hashAssets
+      ? (logicalName, code) => fingerprintFilename(logicalName, contentHash8(code))
+      : null,
+  });
+  const jsBundle = jsPack.main;
+  const jsFileName = hashAssets
+    ? fingerprintFilename("spur-ui.min.mjs", contentHash8(jsBundle.js))
+    : "spur-ui.min.mjs";
+  fs.writeFileSync(path.join(destDir, jsFileName), jsBundle.js, "utf8");
+
+  const runtimeFiles = [cssFileName, jsFileName];
+  const assetMapEntries = {
+    "spur-ui.min.css": `./spur-ui-web/${cssFileName}`,
+    "spur-ui.min.mjs": `./spur-ui-web/${jsFileName}`,
+  };
+  const lazyChunks = {};
+  for (const chunk of jsPack.chunks) {
+    fs.writeFileSync(path.join(destDir, chunk.fileName), chunk.js, "utf8");
+    runtimeFiles.push(chunk.fileName);
+    assetMapEntries[chunk.logicalName] = `./spur-ui-web/${chunk.fileName}`;
+    lazyChunks[chunk.logicalName] = {
+      file: chunk.fileName,
+      rawBytes: chunk.rawBytes,
+      gzipBytes: chunk.gzipBytes,
+      moduleCount: chunk.moduleCount,
+    };
+  }
+  runtimeFiles.sort();
+
   return {
-    runtimeFiles: ["spur-ui.min.css", "spur-ui.min.mjs"],
+    runtimeFiles,
+    assetMapEntries,
     bundleStats: {
       css: {
         rawBytes: cssBundle.rawBytes,
@@ -407,6 +529,7 @@ function writeBundledRuntimeFiles(runtimeDir, stagingDir) {
         gzipBytes: jsBundle.gzipBytes,
         moduleCount: jsBundle.moduleCount,
       },
+      lazyChunks,
     },
   };
 }
@@ -478,6 +601,7 @@ export function stageWebDist({
   headHtml = "",
   bundle = false,
   gzip = false,
+  hashAssets = false,
 } = {}) {
   if (typeof outDir !== "string" || outDir.trim() === "") {
     throw new Error("stageWebDist requires outDir");
@@ -596,16 +720,23 @@ export function stageWebDist({
   try {
     const useBundle = Boolean(bundle);
     const useGzip = Boolean(gzip);
+    const useHashAssets = Boolean(hashAssets);
     let runtimeFiles;
     let bundleStats = null;
+    const rawAssetMap = {};
     if (useBundle) {
-      const bundled = writeBundledRuntimeFiles(realRuntime, stagingDir);
+      const bundled = writeBundledRuntimeFiles(realRuntime, stagingDir, { hashAssets: useHashAssets });
       runtimeFiles = bundled.runtimeFiles;
       bundleStats = bundled.bundleStats;
+      if (useHashAssets) Object.assign(rawAssetMap, bundled.assetMapEntries);
     } else {
-      runtimeFiles = copyRuntimeFiles(realRuntime, stagingDir);
+      const copied = copyRuntimeFiles(realRuntime, stagingDir, { hashAssets: useHashAssets });
+      runtimeFiles = copied.runtimeFiles;
+      if (useHashAssets) Object.assign(rawAssetMap, copied.assetMapEntries);
     }
 
+    let appWasmFile = "app.wasm";
+    let appLoaderFile = "app.wasm.mjs";
     let appWasmBytes = 0;
     let appLoaderBytes = 0;
     let hasWasm = false;
@@ -613,22 +744,36 @@ export function stageWebDist({
     if (wasmPath) {
       const absWasm = path.resolve(wasmPath);
       const wasmBuf = fs.readFileSync(absWasm);
-      fs.writeFileSync(path.join(stagingDir, "app.wasm"), wasmBuf);
+      if (useHashAssets) {
+        appWasmFile = fingerprintFilename("app.wasm", contentHash8(wasmBuf));
+        rawAssetMap["app.wasm"] = `./${appWasmFile}`;
+      }
+      fs.writeFileSync(path.join(stagingDir, appWasmFile), wasmBuf);
       appWasmBytes = wasmBuf.length;
       hasWasm = true;
       const effectiveLoader = loaderPath || (fs.existsSync(`${absWasm}.mjs`) ? `${absWasm}.mjs` : "");
       if (effectiveLoader) {
         const loaderBuf = fs.readFileSync(path.resolve(effectiveLoader));
-        fs.writeFileSync(path.join(stagingDir, "app.wasm.mjs"), loaderBuf);
+        if (useHashAssets) {
+          appLoaderFile = fingerprintFilename("app.wasm.mjs", contentHash8(loaderBuf));
+          rawAssetMap["app.wasm.mjs"] = `./${appLoaderFile}`;
+        }
+        fs.writeFileSync(path.join(stagingDir, appLoaderFile), loaderBuf);
         appLoaderBytes = loaderBuf.length;
         hasLoader = true;
       }
     } else if (loaderPath) {
       const loaderBuf = fs.readFileSync(path.resolve(loaderPath));
-      fs.writeFileSync(path.join(stagingDir, "app.wasm.mjs"), loaderBuf);
+      if (useHashAssets) {
+        appLoaderFile = fingerprintFilename("app.wasm.mjs", contentHash8(loaderBuf));
+        rawAssetMap["app.wasm.mjs"] = `./${appLoaderFile}`;
+      }
+      fs.writeFileSync(path.join(stagingDir, appLoaderFile), loaderBuf);
       appLoaderBytes = loaderBuf.length;
       hasLoader = true;
     }
+
+    const assetMap = useHashAssets ? normalizeAssetMap(rawAssetMap) : null;
 
     const copiedAssets = [];
     for (const asset of plannedAssets) {
@@ -660,6 +805,8 @@ export function stageWebDist({
       themeColor: validThemeColor,
       headHtml,
       bundle: useBundle,
+      hashAssets: useHashAssets,
+      assetMap,
     });
     fs.writeFileSync(path.join(stagingDir, "index.html"), indexHtml, "utf8");
     fs.writeFileSync(path.join(stagingDir, "404.html"), indexHtml, "utf8");
@@ -680,6 +827,8 @@ export function stageWebDist({
         themeColor: validThemeColor,
         headHtml,
         bundle: useBundle,
+        hashAssets: useHashAssets,
+        assetMap,
       });
       const destPath = path.join(stagingDir, page.relPath);
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
@@ -690,8 +839,8 @@ export function stageWebDist({
     const gzipFiles = [];
     if (useGzip) {
       writeGzipSibling(stagingDir, "index.html", gzipFiles);
-      if (hasWasm) writeGzipSibling(stagingDir, "app.wasm", gzipFiles);
-      if (hasLoader) writeGzipSibling(stagingDir, "app.wasm.mjs", gzipFiles);
+      if (hasWasm) writeGzipSibling(stagingDir, appWasmFile, gzipFiles);
+      if (hasLoader) writeGzipSibling(stagingDir, appLoaderFile, gzipFiles);
       for (const file of runtimeFiles) {
         writeGzipSibling(stagingDir, path.join("spur-ui-web", file), gzipFiles);
       }
@@ -704,10 +853,14 @@ export function stageWebDist({
     const manifestJson = renderWebManifestJson({
       title,
       base,
+      appWasm: appWasmFile,
+      appLoader: appLoaderFile,
       appWasmBytes,
       appLoaderBytes,
       appEntries,
       assets: copiedAssets,
+      hashAssets: useHashAssets,
+      assetMap,
       runtimeSource: "packages/spur-ui-web",
       runtimeFiles,
       stylesheets: normalizedSheets,
@@ -744,6 +897,8 @@ export function stageWebDist({
       bundleStats,
       gzipFiles,
       manifest: JSON.parse(manifestJson),
+      hashAssets: useHashAssets,
+      assetMap,
     };
   } finally {
     if (!committed) {
@@ -868,6 +1023,7 @@ export function parseArgs(argv) {
     routes: [],
     bundle: false,
     gzip: false,
+    hashAssets: false,
     stageOnly: false,
     spurBin: process.env.SPUR_BIN || "spur3",
     stdlib: process.env.SPUR_STDLIB || "",
@@ -990,6 +1146,10 @@ export function parseArgs(argv) {
         opts.gzip = true;
         i += 1;
         break;
+      case "--hash":
+        opts.hashAssets = true;
+        i += 1;
+        break;
       case "--stage-only":
         opts.stageOnly = true;
         i += 1;
@@ -1056,8 +1216,9 @@ Common options:
   --prerender-html F   HTML fragment file to inject inside #app (data-spur-ssr=1)
   --prerender          Automatically prerender compiled WASM routes into Zero-FOUC HTML+CSS
   --routes LIST        Comma-separated routes for --prerender (default: /)
-  --bundle             Bundle & minify runtime into spur-ui.min.mjs + spur-ui.min.css (2 files)
+  --bundle             Bundle & minify runtime (spur-ui.min.mjs, spur-ui.min.css, and lazy GPU/GFX chunks)
   --gzip               Emit level-9 pre-compressed .gz siblings for instant CDN serving
+  --hash               Emit 8-char SHA-256 content-hashed asset filenames, manifest map, and window.__SPUR_ASSETS__
   --stage-only         Skip invoking spur3 compiler during \`build\`
   --spur-bin PATH      Path to spur3 binary (default: spur3)
   --stdlib DIR         Path to Spur stdlib directory
@@ -1166,6 +1327,7 @@ async function runCli(argv) {
         prerenderRoutes,
         bundle: opts.bundle,
         gzip: opts.gzip,
+        hashAssets: opts.hashAssets,
       });
       let sizeSuffix = "";
       if (staged.bundleStats) {
@@ -1174,18 +1336,18 @@ async function runCli(argv) {
         sizeSuffix += `, spur-ui.min.css: ${(css.rawBytes / 1024).toFixed(1)} KB raw / ${(css.gzipBytes / 1024).toFixed(1)} KB gzip`;
       }
       if (staged.manifest.app.wasm_bytes > 0) {
-        const wasmBytes = fs.readFileSync(path.join(staged.outDir, "app.wasm"));
+        const wasmBytes = fs.readFileSync(path.join(staged.outDir, staged.manifest.app.wasm));
         const rawKb = (wasmBytes.length / 1024).toFixed(1);
         const gzipBytes = zlib.gzipSync(wasmBytes, { level: 9 }).length;
         const gzipKb = (gzipBytes / 1024).toFixed(1);
-        sizeSuffix += `, app.wasm: ${rawKb} KB raw / ${gzipKb} KB gzip`;
+        sizeSuffix += `, ${staged.manifest.app.wasm}: ${rawKb} KB raw / ${gzipKb} KB gzip`;
       }
       if (staged.manifest.app.loader_bytes > 0) {
-        const loaderBytes = fs.readFileSync(path.join(staged.outDir, "app.wasm.mjs"));
+        const loaderBytes = fs.readFileSync(path.join(staged.outDir, staged.manifest.app.loader));
         const rawKb = (loaderBytes.length / 1024).toFixed(1);
         const gzipBytes = zlib.gzipSync(loaderBytes, { level: 9 }).length;
         const gzipKb = (gzipBytes / 1024).toFixed(1);
-        sizeSuffix += `, app.wasm.mjs: ${rawKb} KB raw / ${gzipKb} KB gzip`;
+        sizeSuffix += `, ${staged.manifest.app.loader}: ${rawKb} KB raw / ${gzipKb} KB gzip`;
       }
       if (staged.gzipFiles.length > 0) {
         sizeSuffix += `, ${staged.gzipFiles.length} .gz file(s)`;

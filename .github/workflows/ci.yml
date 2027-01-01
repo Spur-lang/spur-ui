@@ -90,6 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           node packages/spur-ui-web/tests/bundle_runtime_test.mjs
+          node packages/spur-ui-web/tests/hash_assets_test.mjs
           node packages/spur-ui-web/tests/cmds_test.mjs
           node packages/spur-ui-web/tests/dom_test.mjs
           node packages/spur-ui-web/tests/gpu_test.mjs

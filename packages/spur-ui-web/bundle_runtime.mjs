@@ -12,7 +12,7 @@ const NODE_ONLY_FILES = new Set([
   "bundle_runtime.mjs",
 ]);
 
-const DEFAULT_LAZY_EXTERNALS = Object.freeze([
+export const DEFAULT_LAZY_EXTERNALS = Object.freeze([
   "./gpu.mjs",
   "./island_gfx.mjs",
 ]);
@@ -659,12 +659,14 @@ function scanExportedVarNames(tokens, declStartIdx) {
   return names;
 }
 
-function transformModule(realRoot, realFile, lazyExternalSet) {
+function transformModule(realRoot, realFile, lazyExternalSet, lazyRewriteMap) {
   const src = fs.readFileSync(realFile, "utf8");
   const tokens = tokenizeJs(src);
   const outTokens = [];
   const deps = [];
   const depSeen = new Set();
+  const usedLazyExternals = [];
+  const usedLazySeen = new Set();
   const localExports = [];
   const exportedNames = [];
   const exportedSet = new Set();
@@ -673,6 +675,12 @@ function transformModule(realRoot, realFile, lazyExternalSet) {
     if (!depSeen.has(dep.id)) {
       depSeen.add(dep.id);
       deps.push(dep);
+    }
+  };
+  const recordLazyExternal = (dep) => {
+    if (!usedLazySeen.has(dep.id)) {
+      usedLazySeen.add(dep.id);
+      usedLazyExternals.push(dep);
     }
   };
   const recordExport = (exported, local = null) => {
@@ -712,7 +720,15 @@ function transformModule(realRoot, realFile, lazyExternalSet) {
       const spec = parseStringLiteral(tokens[i + 2].value);
       if (spec.startsWith("./") || spec.startsWith("../")) {
         const dep = resolveDep(realRoot, realFile, spec);
-        if (!lazyExternalSet.has(dep.id)) {
+        if (lazyExternalSet.has(dep.id)) {
+          recordLazyExternal(dep);
+          const rewritten = lazyRewriteMap?.get(dep.id);
+          if (rewritten) {
+            pushSnippet(`import(${JSON.stringify(rewritten)})`, tok.newlineBefore);
+            i += 4;
+            continue;
+          }
+        } else {
           recordDep(dep);
           pushSnippet(`Promise.resolve(__sr(${JSON.stringify(dep.id)}))`, tok.newlineBefore);
           i += 4;
@@ -908,7 +924,22 @@ function transformModule(realRoot, realFile, lazyExternalSet) {
     body += (body.length > 0 && !body.endsWith("\n") && !body.endsWith(";") ? "\n" : "") + tail;
   }
 
-  return { deps, body, exportedNames };
+  return { deps, usedLazyExternals, body, exportedNames };
+}
+
+function normalizeCanonicalSpec(spec) {
+  if (typeof spec !== "string" || spec.trim() === "") {
+    throw new Error(`lazy external specifier cannot be empty`);
+  }
+  return spec.startsWith("./") ? spec : `./${spec.replace(/^\/+/, "")}`;
+}
+
+function defaultMinChunkName(canonicalId) {
+  const rel = canonicalId.startsWith("./") ? canonicalId.slice(2) : canonicalId;
+  if (rel.endsWith(".min.mjs")) return rel;
+  if (rel.endsWith(".mjs")) return `${rel.slice(0, -4)}.min.mjs`;
+  if (rel.endsWith(".js")) return `${rel.slice(0, -3)}.min.js`;
+  return `${rel}.min.mjs`;
 }
 
 /**
@@ -916,25 +947,43 @@ function transformModule(realRoot, realFile, lazyExternalSet) {
  * collision-free module-factory registry, minify comments/whitespace safely, and
  * re-export the entry module's top-level ESM bindings.
  *
- * Returns `{ js, rawBytes, gzipBytes, moduleCount }`.
+ * Returns `{ js, rawBytes, gzipBytes, moduleCount, lazyExternals }`.
  */
 export function bundleRuntimeJs(
   runtimeDir,
-  { entry = "app.mjs", lazyExternals = DEFAULT_LAZY_EXTERNALS } = {},
+  { entry = "app.mjs", lazyExternals = DEFAULT_LAZY_EXTERNALS, lazyRewrites = null } = {},
 ) {
   const realRoot = fs.realpathSync(path.resolve(runtimeDir));
   const entryRealFile = ensureContainedFile(realRoot, path.join(realRoot, entry), "JS entry");
   const entryId = toCanonicalId(realRoot, entryRealFile);
-  const lazyExternalSet = new Set(lazyExternals);
+  const lazyExternalSet = new Set(Array.from(lazyExternals, normalizeCanonicalSpec));
+  const lazyRewriteMap = new Map();
+  if (lazyRewrites instanceof Map) {
+    for (const [k, v] of lazyRewrites.entries()) {
+      const id = normalizeCanonicalSpec(k);
+      lazyExternalSet.add(id);
+      lazyRewriteMap.set(id, String(v));
+    }
+  } else if (lazyRewrites && typeof lazyRewrites === "object") {
+    for (const [k, v] of Object.entries(lazyRewrites)) {
+      const id = normalizeCanonicalSpec(k);
+      lazyExternalSet.add(id);
+      lazyRewriteMap.set(id, String(v));
+    }
+  }
 
   const visited = new Set();
   const ordered = [];
+  const referencedLazy = new Set();
   let entryExports = [];
 
   function visit(realFile, id) {
     if (visited.has(id)) return;
     visited.add(id);
-    const mod = transformModule(realRoot, realFile, lazyExternalSet);
+    const mod = transformModule(realRoot, realFile, lazyExternalSet, lazyRewriteMap);
+    for (const lazyDep of mod.usedLazyExternals) {
+      referencedLazy.add(lazyDep.id);
+    }
     for (const dep of mod.deps) {
       visit(dep.realFile, dep.id);
     }
@@ -963,5 +1012,67 @@ export function bundleRuntimeJs(
   const buf = Buffer.from(js, "utf8");
   const rawBytes = buf.length;
   const gzipBytes = zlib.gzipSync(buf, { level: 9 }).length;
-  return { js, rawBytes, gzipBytes, moduleCount: ordered.length };
+  return {
+    js,
+    rawBytes,
+    gzipBytes,
+    moduleCount: ordered.length,
+    lazyExternals: Array.from(referencedLazy).sort(),
+  };
+}
+
+/**
+ * Bundle the main runtime ESM entrypoint together with self-contained minified
+ * lazy island chunks (e.g. `gpu.min.mjs`, `island_gfx.min.mjs`) and rewrite
+ * dynamic `import(...)` specifiers inside the main bundle to point at the
+ * emitted lazy chunk filenames.
+ *
+ * Optional `filenameFor(logicalName, code)` lets callers fingerprint lazy chunk
+ * filenames before rewriting imports inside the main bundle so content hashes
+ * cascade deterministically.
+ */
+export function bundleRuntimeWithLazyChunks(
+  runtimeDir,
+  { entry = "app.mjs", lazyExternals = DEFAULT_LAZY_EXTERNALS, filenameFor = null } = {},
+) {
+  const realRoot = fs.realpathSync(path.resolve(runtimeDir));
+  const normalizedExternals = Array.from(new Set(Array.from(lazyExternals, normalizeCanonicalSpec))).sort();
+  const builtChunks = new Map();
+  const lazyRewrites = new Map();
+
+  for (const canonicalId of normalizedExternals) {
+    const relEntry = canonicalId.slice(2);
+    const candidate = path.resolve(realRoot, relEntry);
+    if (!fs.existsSync(candidate)) continue;
+    ensureContainedFile(realRoot, candidate, `lazy chunk ${canonicalId}`);
+    const chunkBundle = bundleRuntimeJs(realRoot, { entry: relEntry, lazyExternals: [] });
+    const logicalName = defaultMinChunkName(canonicalId);
+    const fileName = typeof filenameFor === "function"
+      ? filenameFor(logicalName, chunkBundle.js)
+      : logicalName;
+    builtChunks.set(canonicalId, {
+      id: canonicalId,
+      logicalName,
+      fileName,
+      js: chunkBundle.js,
+      rawBytes: chunkBundle.rawBytes,
+      gzipBytes: chunkBundle.gzipBytes,
+      moduleCount: chunkBundle.moduleCount,
+    });
+    lazyRewrites.set(canonicalId, `./${fileName}`);
+  }
+
+  const main = bundleRuntimeJs(realRoot, {
+    entry,
+    lazyExternals: normalizedExternals,
+    lazyRewrites,
+  });
+
+  const chunks = [];
+  for (const usedId of main.lazyExternals) {
+    const chunk = builtChunks.get(usedId);
+    if (chunk) chunks.push(chunk);
+  }
+  chunks.sort((a, b) => a.fileName.localeCompare(b.fileName));
+  return { main, chunks };
 }

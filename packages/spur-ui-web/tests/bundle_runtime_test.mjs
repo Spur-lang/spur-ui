@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { bundleApolloCss, bundleRuntimeJs } from "../bundle_runtime.mjs";
+import { bundleApolloCss, bundleRuntimeJs, bundleRuntimeWithLazyChunks } from "../bundle_runtime.mjs";
 import { parseArgs, renderIndexHtml, stageWebDist } from "../cli.mjs";
 import { KIND_BY_ID, OP } from "../binary_patch.mjs";
 import { FakeNode, fire, mount } from "./dom_shim.mjs";
@@ -325,14 +325,16 @@ const cases = [
     },
   },
   {
-    name: "stageWebDist({ bundle: true, gzip: true }) emits 2 runtime files + .gz siblings, wires HTML, and parseArgs handles --bundle/--gzip",
+    name: "stageWebDist({ bundle: true, gzip: true }) emits bundled runtime + lazy GPU/GFX chunks + .gz siblings, wires HTML, and lazy chunks import cleanly in Node",
     async fn() {
       const cliOpts = parseArgs(["build", "--stage-only", "--bundle", "--gzip", "-o", "dist"]);
       assert.equal(cliOpts.bundle, true);
       assert.equal(cliOpts.gzip, true);
+      assert.equal(cliOpts.hashAssets, false);
       const defaultOpts = parseArgs(["build", "--stage-only"]);
       assert.equal(defaultOpts.bundle, false);
       assert.equal(defaultOpts.gzip, false);
+      assert.equal(defaultOpts.hashAssets, false);
 
       const bundledHtml = renderIndexHtml({ title: "Bundled", bundle: true });
       assert.match(bundledHtml, /<link rel="stylesheet" href="\.\/spur-ui-web\/spur-ui\.min\.css">/);
@@ -364,17 +366,80 @@ const cases = [
           gzip: true,
         });
 
-        assert.deepEqual(staged.runtimeFiles, ["spur-ui.min.css", "spur-ui.min.mjs"]);
-        assert.deepEqual(staged.manifest.runtime.files, ["spur-ui.min.css", "spur-ui.min.mjs"]);
+        const expectedRuntimeFiles = [
+          "gpu.min.mjs",
+          "island_gfx.min.mjs",
+          "spur-ui.min.css",
+          "spur-ui.min.mjs",
+        ];
+        assert.equal(staged.hashAssets, false);
+        assert.deepEqual(staged.runtimeFiles, expectedRuntimeFiles);
+        assert.deepEqual(staged.manifest.runtime.files, expectedRuntimeFiles);
         assert.ok(staged.bundleStats.js.rawBytes > 0 && staged.bundleStats.css.rawBytes > 0);
+        assert.ok(staged.bundleStats.js.gzipBytes < 45 * 1024, `spur-ui.min.mjs gzip should stay lean, got ${staged.bundleStats.js.gzipBytes}`);
+        assert.ok(staged.bundleStats.lazyChunks["gpu.min.mjs"].moduleCount >= 6);
+        assert.equal(staged.bundleStats.lazyChunks["island_gfx.min.mjs"].moduleCount, 1);
 
         const runtimeEntries = fs.readdirSync(path.join(outDir, "spur-ui-web")).sort();
         assert.deepEqual(runtimeEntries, [
+          "gpu.min.mjs",
+          "gpu.min.mjs.gz",
+          "island_gfx.min.mjs",
+          "island_gfx.min.mjs.gz",
           "spur-ui.min.css",
           "spur-ui.min.css.gz",
           "spur-ui.min.mjs",
           "spur-ui.min.mjs.gz",
         ]);
+
+        // Verify spur-ui.min.mjs rewrites lazy dynamic imports to staged lazy chunks (zero 404s)
+        const mainBundleSrc = fs.readFileSync(path.join(outDir, "spur-ui-web", "spur-ui.min.mjs"), "utf8");
+        assert.ok(mainBundleSrc.includes('import("./gpu.min.mjs")'), "main bundle must import ./gpu.min.mjs");
+        assert.ok(mainBundleSrc.includes('import("./island_gfx.min.mjs")'), "main bundle must import ./island_gfx.min.mjs");
+        assert.ok(!mainBundleSrc.includes('import("./gpu.mjs")'), "unbundled ./gpu.mjs import must be rewritten");
+        assert.ok(!mainBundleSrc.includes('import("./island_gfx.mjs")'), "unbundled ./island_gfx.mjs import must be rewritten");
+
+        // Actually import bundled main + lazy GPU/GFX chunks in Node
+        const gpuMod = await import(pathToFileURL(path.join(outDir, "spur-ui-web", "gpu.min.mjs")).href);
+        assert.equal(typeof gpuMod.mountSpurGpu, "function");
+        assert.equal(gpuMod.mountSalGpu, gpuMod.mountSpurGpu);
+        assert.equal(typeof gpuMod.readGpuProps, "function");
+        assert.equal(typeof gpuMod.ACT, "object");
+
+        const gfxMod = await import(pathToFileURL(path.join(outDir, "spur-ui-web", "island_gfx.min.mjs")).href);
+        assert.equal(typeof gfxMod.mountSpurGfx, "function");
+        assert.equal(typeof gfxMod.createSpurGfxIsland, "function");
+
+        // Exercise built-in lazy spur-gfx island through the staged spur-ui.min.mjs bundle
+        const mainMod = await import(pathToFileURL(path.join(outDir, "spur-ui-web", "spur-ui.min.mjs")).href);
+        const { doc, root } = mount();
+        const win = makeFakeWin(doc);
+        const app = await mainMod.mountSpurApp({
+          root,
+          win,
+          doc,
+          spur: {
+            spurAppInit: () => JSON.stringify({
+              v: 1,
+              title: "Gfx Island",
+              tree: {
+                k: "island",
+                island: "spur-gfx",
+                chunk: JSON.stringify({ width: 320, height: 180 }),
+              },
+            }),
+            spurAppEvent: () => "",
+          },
+        });
+        // Wait for async lazy island import to resolve and mount canvas
+        await new Promise((r) => setTimeout(r, 30));
+        const islandEl = root.firstChild;
+        assert.ok(islandEl, "island host element rendered");
+        assert.ok(
+          islandEl.childNodes.some((c) => c.tagName === "CANVAS"),
+          "lazy spur-gfx chunk resolved from spur-ui.min.mjs and mounted <canvas>",
+        );
+        app.destroy();
 
         const indexHtml = fs.readFileSync(path.join(outDir, "index.html"), "utf8");
         const fallbackHtml = fs.readFileSync(path.join(outDir, "404.html"), "utf8");
@@ -392,6 +457,8 @@ const cases = [
           "app.wasm.mjs",
           "docs/index.html",
           "index.html",
+          "spur-ui-web/gpu.min.mjs",
+          "spur-ui-web/island_gfx.min.mjs",
           "spur-ui-web/spur-ui.min.css",
           "spur-ui-web/spur-ui.min.mjs",
         ];
@@ -402,17 +469,32 @@ const cases = [
           assert.deepEqual(zlib.gunzipSync(gz), orig, `${rel}.gz must round-trip cleanly`);
         }
 
-        // Verify bundle without gzip writes literally only 2 files in spur-ui-web/
+        // Verify bundle without gzip writes only the 4 bundled files in spur-ui-web/
         const outNoGz = path.join(tmp, "dist-no-gz");
         stageWebDist({ outDir: outNoGz, title: "Bundled Only", bundle: true, gzip: false });
         assert.deepEqual(
           fs.readdirSync(path.join(outNoGz, "spur-ui-web")).sort(),
-          ["spur-ui.min.css", "spur-ui.min.mjs"],
+          expectedRuntimeFiles,
         );
         assert.equal(fs.existsSync(path.join(outNoGz, "index.html.gz")), false);
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    name: "bundleRuntimeWithLazyChunks supports custom filenameFor fingerprinting with cascading import rewrites",
+    async fn() {
+      const pack = bundleRuntimeWithLazyChunks(RUNTIME_DIR, {
+        filenameFor: (logicalName) => logicalName.replace(".min.mjs", ".deadbeef.min.mjs"),
+      });
+      assert.equal(pack.chunks.length, 2);
+      assert.deepEqual(
+        pack.chunks.map((c) => c.fileName),
+        ["gpu.deadbeef.min.mjs", "island_gfx.deadbeef.min.mjs"],
+      );
+      assert.ok(pack.main.js.includes('import("./gpu.deadbeef.min.mjs")'));
+      assert.ok(pack.main.js.includes('import("./island_gfx.deadbeef.min.mjs")'));
     },
   },
 ];
