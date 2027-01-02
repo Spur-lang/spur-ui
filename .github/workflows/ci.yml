@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SPUR3_SEED_URL: https://github.com/Spur-lang/spur/releases/download/seed-v1/spur3-linux-x86_64
-      SPUR3_SEED_SHA256: a93ca55653fea1888c8ee476885a55d8be802b7457ac38ba2f1af4e63bec444b
+      SPUR3_SEED_URL: https://github.com/Spur-lang/spur/releases/download/seed-v2/spur3-linux-x86_64
+      SPUR3_SEED_SHA256: f5f5a99b3fc0651610e7ee4ac5316ec4df91e10428866cc66070a6df458eeec5
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
