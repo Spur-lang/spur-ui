@@ -87,7 +87,7 @@ function normalizeAssetMap(raw) {
   return sorted;
 }
 const RGB_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/;
-const NAMESPACE_LINE_RE = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b/;
+const NAMESPACE_LINE_RE = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_]*(?:(?:::|\.)[A-Za-z_][A-Za-z0-9_]*)*)\b/;
 const ENTRY_FN_LINE_RE = /^\s*function\s+(spurAppInit|spurAppEvent|spurAppInitBin|spurAppEventBin|salAppInit|salAppEvent)\s*\(/;
 
 /**
@@ -918,7 +918,7 @@ export function scaffoldApp(targetDir, { title = "Spur Starter App" } = {}) {
   fs.mkdirSync(absDir, { recursive: true });
   const safeTitle = String(title).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
   const appPath = path.join(absDir, "app.spur");
-  const source = `namespace starter.web_app
+  const source = `namespace starter::web_app
   use spur::ui
   use spur::ui::app
   use spur::ui::kit

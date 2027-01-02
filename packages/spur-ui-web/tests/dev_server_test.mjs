@@ -280,11 +280,16 @@ const cases = [
         assert.equal(dir, path.resolve(target));
         assert.ok(fs.existsSync(appFile));
         const source = fs.readFileSync(appFile, "utf8");
+        assert.match(source, /^namespace starter::web_app\b/);
         assert.match(source, /use spur::ui::app/);
         assert.match(source, /use spur::ui::kit/);
         assert.match(source, /function spurAppInit\(/);
         assert.match(source, /function spurAppEvent\(/);
         assert.match(source, /My Counter/);
+        assert.deepEqual(detectSpurAppEntries(source), [
+          "starter::web_app::spurAppInit",
+          "starter::web_app::spurAppEvent",
+        ]);
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
@@ -387,7 +392,7 @@ const cases = [
     name: "detectSpurAppEntries extracts qualified entrypoints for standard JSON, binary *Bin, and legacy salApp* apps",
     async fn() {
       const jsonApp = `
-namespace examples.counter
+namespace examples::counter
   use spur::ui::app
   -- function spurAppInit(ignored: String) returns String
   private function helper() returns Int
@@ -409,8 +414,20 @@ end
         "examples::counter::spurAppEvent",
       ]);
 
+      const nestedNsApp = `
+namespace acme::web::studio
+  function spurAppInit(route: String) returns String effects [alloc]
+  do
+    return ""
+  end
+end
+`;
+      assert.deepEqual(detectSpurAppEntries(nestedNsApp), [
+        "acme::web::studio::spurAppInit",
+      ]);
+
       const binApp = `
-namespace smoke.bin_counter
+namespace smoke::bin_counter
   function spurAppInitBin(route: String) returns Bytes effects [alloc]
   do
     return bytesNew()

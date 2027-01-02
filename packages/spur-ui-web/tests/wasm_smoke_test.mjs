@@ -516,7 +516,7 @@ async function runZeroFoucSsrHydrationSmokeTest({ spur3Bin, stdlibDir, libFiles,
 
 async function runBinaryPatchTransportSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave }) {
   const entryFile = path.join(tmpDir, "bin_counter_app.spur");
-  const binAppSource = `namespace smoke.bin_counter
+  const binAppSource = `namespace smoke::bin_counter
   use spur::ui
   use spur::ui::app
   use spur::ui::diff
@@ -642,7 +642,7 @@ end
 
 async function runCounterLiteSmokeTest({ spur3Bin, stdlibDir, libFiles, tmpDir, hasWasmOptWave }) {
   const entryFile = path.join(tmpDir, "counter_lite_app.spur");
-  const liteAppSource = `namespace smoke.counter_lite
+  const liteAppSource = `namespace smoke::counter_lite
   use spur::ui
   use spur::ui::app
 
