@@ -1,4 +1,4 @@
-namespace spur.ui.forms
+namespace spur::ui::forms
   use spur::ui
 
   use spur::ui::a11y

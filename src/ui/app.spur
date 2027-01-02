@@ -1,4 +1,4 @@
-namespace spur.ui.app
+namespace spur::ui::app
   use spur::ui
 
   record Page

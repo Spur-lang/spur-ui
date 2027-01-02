@@ -1,4 +1,4 @@
-namespace spur.ui.router
+namespace spur::ui::router
   private function isUnreserved(c: Int) returns Bool
   do
     return c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 45 or c == 46 or c == 95 or c == 126

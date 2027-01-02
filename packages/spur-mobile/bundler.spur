@@ -1,4 +1,4 @@
-namespace packages.spur_mobile.bundler
+namespace packages::spur_mobile::bundler
   use packages::spur_mobile::manifest
 
   use stdlib::text

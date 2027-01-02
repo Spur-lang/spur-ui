@@ -1,4 +1,4 @@
-namespace spur.ui.datagrid
+namespace spur::ui::datagrid
   use spur::ui
 
   use spur::ui::kit

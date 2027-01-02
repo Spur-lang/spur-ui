@@ -1,4 +1,4 @@
-namespace spur.ui.a11y_tests
+namespace spur::ui::a11y_tests
   use spur::ui
 
   use spur::ui::kit

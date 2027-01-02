@@ -1,4 +1,4 @@
-namespace spur.ui.prerender
+namespace spur::ui::prerender
   use spur::ui
 
   use spur::ui::route

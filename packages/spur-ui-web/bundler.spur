@@ -1,4 +1,4 @@
-namespace packages.spur_ui_web.bundler
+namespace packages::spur_ui_web::bundler
   use packages::spur_ui_web::manifest
 
   use stdlib::text

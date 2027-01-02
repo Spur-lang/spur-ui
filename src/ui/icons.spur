@@ -1,4 +1,4 @@
-namespace spur.ui.icons
+namespace spur::ui::icons
   use spur::ui
 
   use spur::ui::layout

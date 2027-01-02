@@ -1,4 +1,4 @@
-namespace spur.ui.style_compose_tests
+namespace spur::ui::style_compose_tests
   use spur::ui
 
   private function parseJsonOk(raw: String) returns Bool effects [alloc]

@@ -1,4 +1,4 @@
-namespace spur.ui.palette
+namespace spur::ui::palette
   use spur::ui
 
   use spur::ui::kit

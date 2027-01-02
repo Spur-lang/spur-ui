@@ -1,4 +1,4 @@
-namespace spur.ui.nav
+namespace spur::ui::nav
   -- Pure-Spur cross-platform mobile/desktop navigation stack and multi-tab
   -- navigator with system Back dispatch (Android Back / iOS edge swipe).
 
@@ -65,14 +65,14 @@ namespace spur.ui.nav
 
   function navPush(stack: NavStack, path: String) returns NavStack effects [alloc]
   do
-    var next = listClone(stack.entries)
+    var next = stack.entries
     listPush(edit next, path)
     return NavStack(entries: next)
   end
 
   function navReplace(stack: NavStack, path: String) returns NavStack effects [alloc]
   do
-    var next = listClone(stack.entries)
+    var next = stack.entries
     let n = listLength(next)
     if n <= 0
       listPush(edit next, path)
@@ -110,7 +110,7 @@ namespace spur.ui.nav
 
   private function cloneTabEntry(entry: TabEntry) returns TabEntry effects [alloc]
   do
-    return TabEntry(name: entry.name, stack: NavStack(entries: listClone(entry.stack.entries)))
+    return TabEntry(name: entry.name, stack: NavStack(entries: entry.stack.entries))
   end
 
   private function cloneTabs(tabs: List<TabEntry>) returns List<TabEntry> effects [alloc]

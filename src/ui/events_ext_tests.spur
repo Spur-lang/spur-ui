@@ -1,4 +1,4 @@
-namespace spur.ui.events_ext_tests
+namespace spur::ui::events_ext_tests
   use spur::ui
 
   use spur::ui::app

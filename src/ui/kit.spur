@@ -1,4 +1,4 @@
-namespace spur.ui.kit
+namespace spur::ui::kit
   use spur::ui
 
   record SelectChoice

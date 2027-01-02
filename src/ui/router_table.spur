@@ -1,4 +1,4 @@
-namespace spur.ui.router
+namespace spur::ui::router
   record RouteEntry
     name: String
     pattern: String

@@ -1,4 +1,4 @@
-namespace packages.spur_mobile.tests
+namespace packages::spur_mobile::tests
   use packages::spur_mobile::manifest
 
   use packages::spur_mobile::bundler

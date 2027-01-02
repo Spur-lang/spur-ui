@@ -1,4 +1,4 @@
-namespace spur.ui.business_tests
+namespace spur::ui::business_tests
   use spur::ui
 
   use spur::ui::forms

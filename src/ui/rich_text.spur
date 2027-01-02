@@ -1,4 +1,4 @@
-namespace spur.ui.rich
+namespace spur::ui::rich
   use spur::ui
 
   choice InlineRun

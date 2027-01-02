@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   function wireVersion() returns Int
     ensures result == 1
   do

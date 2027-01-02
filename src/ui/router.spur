@@ -1,4 +1,4 @@
-namespace spur.ui.router
+namespace spur::ui::router
   use stdlib::text
 
   -- Pure-Spur URL/screen router and Copy-on-Write (CoW) navigation state model
@@ -99,7 +99,7 @@ namespace spur.ui.router
         return Err(RouteError::DuplicateRoute)
       end
     end
-    var updated = listClone(router.routes)
+    var updated = router.routes
     listPush(edit updated, definition)
     return Ok(Router(routes: updated))
   end
@@ -203,7 +203,7 @@ namespace spur.ui.router
     if state.cursor < 0 or listLength(state.history) == 0
       return navigate(state, matched)
     end
-    var nextHistory = listClone(state.history)
+    var nextHistory = state.history
     let _ = listSet(edit nextHistory, state.cursor, matched)
     return UiState(history: nextHistory, cursor: state.cursor, revision: state.revision + 1, title: state.title)
   end
@@ -213,7 +213,7 @@ namespace spur.ui.router
     if state.cursor <= 0
       return Err(RouteError::CannotGoBack)
     end
-    return Ok(UiState(history: listClone(state.history), cursor: state.cursor - 1, revision: state.revision + 1, title: state.title))
+    return Ok(UiState(history: state.history, cursor: state.cursor - 1, revision: state.revision + 1, title: state.title))
   end
 
   function goForward(state: UiState) returns Result<UiState, RouteError> effects [alloc]
@@ -221,12 +221,12 @@ namespace spur.ui.router
     if state.cursor < 0 or state.cursor + 1 >= listLength(state.history)
       return Err(RouteError::CannotGoForward)
     end
-    return Ok(UiState(history: listClone(state.history), cursor: state.cursor + 1, revision: state.revision + 1, title: state.title))
+    return Ok(UiState(history: state.history, cursor: state.cursor + 1, revision: state.revision + 1, title: state.title))
   end
 
   function withTitle(state: UiState, title: String) returns UiState effects [alloc]
   do
-    return UiState(history: listClone(state.history), cursor: state.cursor, revision: state.revision + 1, title: title)
+    return UiState(history: state.history, cursor: state.cursor, revision: state.revision + 1, title: title)
   end
 
   function currentEntry(state: UiState) returns Result<RouteMatch, RouteError>

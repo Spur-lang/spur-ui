@@ -1,4 +1,4 @@
-namespace spur.ui.viewport_nav_tests
+namespace spur::ui::viewport_nav_tests
   use spur::ui
 
   use spur::ui::app

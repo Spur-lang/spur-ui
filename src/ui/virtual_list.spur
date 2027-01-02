@@ -1,4 +1,4 @@
-namespace spur.ui.virtual
+namespace spur::ui::virtual
   use spur::ui
 
   -- Pure-Spur scroll/pointer event parsers and O(visible) scroll-linked VirtualList.

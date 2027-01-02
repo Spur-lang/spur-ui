@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   private function litePushQuoted(edit out: Bytes, s: String) effects [alloc]
   do
     let hex = "0123456789abcdef"

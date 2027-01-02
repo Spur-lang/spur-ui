@@ -1,4 +1,4 @@
-namespace spur.ui.testing
+namespace spur::ui::testing
   use spur::ui
 
   function findById(tree: UiTree, id: String) returns Option<Int>

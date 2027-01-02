@@ -1,4 +1,4 @@
-namespace spur.ui.rich.tests
+namespace spur::ui::rich::tests
   use spur::ui
 
   use spur::ui::rich

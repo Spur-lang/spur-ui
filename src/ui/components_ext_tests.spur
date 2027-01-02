@@ -1,4 +1,4 @@
-namespace spur.ui.components_ext_tests
+namespace spur::ui::components_ext_tests
   use spur::ui
 
   use spur::ui::kit

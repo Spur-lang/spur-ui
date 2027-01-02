@@ -1,4 +1,4 @@
-namespace spur.ui.kit.tests
+namespace spur::ui::kit::tests
   use spur::ui
 
   use spur::ui::kit

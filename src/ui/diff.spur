@@ -1,4 +1,4 @@
-namespace spur.ui.diff
+namespace spur::ui::diff
   use spur::ui
 
   choice PatchOp

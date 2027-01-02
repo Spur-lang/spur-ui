@@ -1,4 +1,4 @@
-namespace examples.custom_studio
+namespace examples::custom_studio
   use spur::ui
 
   use spur::ui::kit

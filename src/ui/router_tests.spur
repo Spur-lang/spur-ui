@@ -1,4 +1,4 @@
-namespace spur.ui.router
+namespace spur::ui::router
   private function buildSampleRouter() returns Result<Router, RouteError> effects [alloc]
   do
     let r0 = newRouter()

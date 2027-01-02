@@ -1,4 +1,4 @@
-namespace spur.ui.prerender_tests
+namespace spur::ui::prerender_tests
   use spur::ui
 
   use spur::ui::prerender

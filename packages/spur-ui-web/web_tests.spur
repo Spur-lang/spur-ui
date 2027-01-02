@@ -1,4 +1,4 @@
-namespace packages.spur_ui_web.tests
+namespace packages::spur_ui_web::tests
   use packages::spur_ui_web::manifest
 
   use packages::spur_ui_web::bundler

@@ -1,4 +1,4 @@
-namespace spur.ui.custom_tests
+namespace spur::ui::custom_tests
   use spur::ui
 
   use spur::ui::theme

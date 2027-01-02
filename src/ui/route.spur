@@ -1,4 +1,4 @@
-namespace spur.ui.route
+namespace spur::ui::route
   record ParsedUrl
     path: String
     segments: List<String>

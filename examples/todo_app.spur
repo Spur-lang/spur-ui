@@ -1,4 +1,4 @@
-namespace examples.todo
+namespace examples::todo
   use spur::ui
 
   use spur::ui::kit

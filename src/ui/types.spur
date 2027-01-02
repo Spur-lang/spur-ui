@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   choice NodeKind
     Row
     Col

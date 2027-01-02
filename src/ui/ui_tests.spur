@@ -1,4 +1,4 @@
-namespace spur.ui.demo
+namespace spur::ui::demo
   use spur::ui
 
   record TodoState
@@ -101,7 +101,7 @@ namespace spur.ui.demo
   end
 end
 
-namespace spur.ui
+namespace spur::ui
   private function parsedOk(wire: String) returns Bool effects [alloc]
   do
     return match stdlib::json::parse(wire)

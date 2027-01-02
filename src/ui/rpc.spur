@@ -1,4 +1,4 @@
-namespace spur.ui.rpc
+namespace spur::ui::rpc
   use spur::ui
 
   -- Typed full-stack RPC client helpers built on AppCmd::HttpFetch & AppCmd::WsSend.

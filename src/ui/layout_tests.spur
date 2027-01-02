@@ -1,4 +1,4 @@
-namespace spur.ui.layout_tests
+namespace spur::ui::layout_tests
   use spur::ui
 
   use spur::ui::kit

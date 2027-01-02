@@ -1,4 +1,4 @@
-namespace spur.ui.dnd
+namespace spur::ui::dnd
   use spur::ui
 
   use spur::ui::layout

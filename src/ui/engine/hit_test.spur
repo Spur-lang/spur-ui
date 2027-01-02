@@ -1,4 +1,4 @@
-namespace spur.ui.engine
+namespace spur::ui::engine
   use spur::ui
 
   function rectContains(r: LayoutRect, x: Int, y: Int) returns Bool

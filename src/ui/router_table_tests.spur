@@ -1,4 +1,4 @@
-namespace spur.ui.router
+namespace spur::ui::router
   function sampleTable() returns RouteTable effects [alloc]
   do
     var t = routeTableNew("layout/404")

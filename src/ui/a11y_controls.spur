@@ -1,4 +1,4 @@
-namespace spur.ui.a11y
+namespace spur::ui::a11y
   use spur::ui
 
   use spur::ui::kit

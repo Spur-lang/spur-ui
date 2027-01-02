@@ -1,4 +1,4 @@
-namespace examples.counter
+namespace examples::counter
   use spur::ui
 
   use spur::ui::kit

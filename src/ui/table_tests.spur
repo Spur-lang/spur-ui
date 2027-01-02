@@ -1,4 +1,4 @@
-namespace spur.ui.table_tests
+namespace spur::ui::table_tests
   use spur::ui
 
   use spur::ui::kit

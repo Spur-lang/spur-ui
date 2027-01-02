@@ -1,4 +1,4 @@
-namespace spur.ui.diff
+namespace spur::ui::diff
   use spur::ui
 
   private function writeTagId(edit w: stdlib::bytes::ByteWriter, tag: Int, id: Int) effects [alloc]

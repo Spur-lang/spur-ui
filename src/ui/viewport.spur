@@ -1,4 +1,4 @@
-namespace spur.ui.viewport
+namespace spur::ui::viewport
   choice SizeClass
     Compact
     Medium

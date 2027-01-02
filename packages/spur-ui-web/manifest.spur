@@ -1,4 +1,4 @@
-namespace packages.spur_ui_web.manifest
+namespace packages::spur_ui_web::manifest
   use stdlib::text
 
   -- Pure-Spur Web SPA packaging manifest types, strict validation, and HTML escaping helpers
@@ -69,7 +69,7 @@ namespace packages.spur_ui_web.manifest
 
   function webBinaryFile(path: String, binaryOctets: List<UInt8>) returns WebBundleFile effects [alloc]
   do
-    return WebBundleFile(path: path, content: "", binaryOctets: listClone(binaryOctets), isBinary: true)
+    return WebBundleFile(path: path, content: "", binaryOctets: binaryOctets, isBinary: true)
   end
 
   function defaultWebAppConfig(title: String) returns WebAppConfig effects [alloc]

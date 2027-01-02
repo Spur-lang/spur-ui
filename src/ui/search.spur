@@ -1,4 +1,4 @@
-namespace spur.ui.search
+namespace spur::ui::search
   record SearchItem
     id: String
     title: String

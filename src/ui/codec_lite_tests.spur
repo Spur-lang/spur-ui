@@ -1,4 +1,4 @@
-namespace spur.ui.codec_lite_tests
+namespace spur::ui::codec_lite_tests
   use spur::ui
 
   use spur::ui::app

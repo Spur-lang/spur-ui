@@ -1,4 +1,4 @@
-namespace spur.ui.devtools
+namespace spur::ui::devtools
   -- Pure-Spur MVU time-travel debugger timeline with CoW snapshots and JSON replay.
 
   record DevEntry
@@ -156,7 +156,7 @@ namespace spur.ui.devtools
     if index < -1 or index >= listLength(tl.entries)
       return Err("timeline index out of range")
     end
-    return Ok(DevTimeline(entries: listClone(tl.entries), cursor: index, maxEntries: tl.maxEntries, initialState: tl.initialState))
+    return Ok(DevTimeline(entries: tl.entries, cursor: index, maxEntries: tl.maxEntries, initialState: tl.initialState))
   end
 
   function timelineStepBack(tl: DevTimeline) returns Result<DevTimeline, String> effects [alloc]

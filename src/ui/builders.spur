@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   function uiTreeNew() returns UiTree effects [alloc]
   do
     return UiTree(nodes: listNew())

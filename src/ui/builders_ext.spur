@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   function nodeCount(tree: UiTree) returns Int
     ensures result >= 0
   do

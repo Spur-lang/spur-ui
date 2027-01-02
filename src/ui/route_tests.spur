@@ -1,4 +1,4 @@
-namespace spur.ui.route
+namespace spur::ui::route
   private function sampleHref(i: UInt8) returns String
   do
     return match i % 16

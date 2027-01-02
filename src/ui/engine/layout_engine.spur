@@ -1,4 +1,4 @@
-namespace spur.ui.engine
+namespace spur::ui::engine
   use spur::ui
 
   use spur::ui::viewport

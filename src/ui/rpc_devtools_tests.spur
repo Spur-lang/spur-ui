@@ -1,4 +1,4 @@
-namespace spur.ui.rpc_devtools_tests
+namespace spur::ui::rpc_devtools_tests
   use spur::ui
 
   use spur::ui::devtools

@@ -1,4 +1,4 @@
-namespace packages.spur_mobile.manifest
+namespace packages::spur_mobile::manifest
   use stdlib::text
 
   -- Mobile packaging manifest types, strict cross-platform validation, and escaping helpers
@@ -58,7 +58,7 @@ namespace packages.spur_mobile.manifest
 
   function mobileBinaryFile(path: String, binaryOctets: List<UInt8>) returns MobileBundleFile effects [alloc]
   do
-    return MobileBundleFile(path: path, content: "", binaryOctets: listClone(binaryOctets), isBinary: true)
+    return MobileBundleFile(path: path, content: "", binaryOctets: binaryOctets, isBinary: true)
   end
 
   function defaultMobileAppConfig(appName: String, bundleId: String) returns MobileAppConfig effects [alloc]

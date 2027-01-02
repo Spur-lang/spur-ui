@@ -1,4 +1,4 @@
-namespace spur.ui.input_mask_tests
+namespace spur::ui::input_mask_tests
   use spur::ui
 
   use spur::ui::diff

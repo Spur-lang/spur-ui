@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   private function extParsedOk(wire: String) returns Bool effects [alloc]
   do
     return match stdlib::json::parse(wire)

@@ -1,4 +1,4 @@
-namespace spur.ui.table
+namespace spur::ui::table
   use spur::ui
 
   use spur::ui::kit

@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   function sxBg(p: StylePatch, color: UiColor) returns StylePatch
   do
     var out = p

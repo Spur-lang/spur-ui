@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   private function liteSkipWs(raw: String, edit pos: Int)
   do
     while pos < stringLength(raw) and (stringByteAt(raw, pos) == 32 or stringByteAt(raw, pos) == 9 or stringByteAt(raw, pos) == 10 or stringByteAt(raw, pos) == 13)

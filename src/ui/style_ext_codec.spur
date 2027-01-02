@@ -1,4 +1,4 @@
-namespace spur.ui
+namespace spur::ui
   function shadowName(s: UiShadow) returns String
   do
     return match s

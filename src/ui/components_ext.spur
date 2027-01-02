@@ -1,4 +1,4 @@
-namespace spur.ui.components
+namespace spur::ui::components
   use spur::ui
 
   use spur::ui::kit

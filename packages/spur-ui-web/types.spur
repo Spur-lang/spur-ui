@@ -1,4 +1,4 @@
-namespace spur.ui.web
+namespace spur::ui::web
   record WebInput
     pointerX: Int32
     pointerY: Int32
